@@ -8,12 +8,15 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  RefreshCcw,
   Server,
+  Workflow,
   ShieldAlert,
   XCircle,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { MetricTile } from '@/components/MetricTile';
 import { ProviderBadge } from '@/components/ProviderIcon';
 import { PageSkeleton } from '@/components/Skeleton';
 import { useToast } from '@/components/ToastProvider';
@@ -50,6 +53,29 @@ interface ActivityLog {
   createdAt: string;
 }
 
+interface WorkflowSummary {
+  id: string;
+  enabled: boolean;
+  paused: boolean;
+}
+
+interface TokenSummary {
+  revokedAt: string | null;
+  expiresAt: string | null;
+}
+
+async function readPlatformStatus(): Promise<'ok' | 'degraded' | 'unavailable'> {
+  try {
+    // Unlike apiFetch, preserve the useful JSON from a degraded /health (503).
+    const response = await fetch('/health', { cache: 'no-store' });
+    const data = (await response.json()) as { status?: string };
+    if (data.status === 'ok' || data.status === 'degraded') return data.status;
+  } catch {
+    // Health status is secondary to the authenticated workspace snapshot.
+  }
+  return 'unavailable';
+}
+
 export default function OverviewPage() {
   const { toast } = useToast();
   const [integrations, setIntegrations] = useState<IntegrationItem[]>([]);
@@ -57,56 +83,119 @@ export default function OverviewPage() {
   const [logs, setLogs] = useState<ActivityLog[]>([]);
   const [pendingApprovals, setPendingApprovals] = useState(0);
   const [activeTokens, setActiveTokens] = useState(0);
+  const [workflows, setWorkflows] = useState<WorkflowSummary[]>([]);
+  const [platformStatus, setPlatformStatus] = useState<'ok' | 'degraded' | 'unavailable'>('unavailable');
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [copied, setCopied] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    Promise.all([
-      apiFetch<{ integrations: IntegrationItem[] }>('/api/integrations'),
-      apiFetch<{ endpoints: EndpointItem[] }>('/api/mcp/endpoints'),
-      apiFetch<{ logs: ActivityLog[] }>('/api/activity?limit=12'),
-      apiFetch<{ approvals: Array<{ id: string }> }>('/api/approvals?status=pending'),
-      apiFetch<{ tokens: Array<{ revokedAt: string | null }> }>('/api/mcp/tokens'),
-    ])
-      .then(([intRes, epRes, actRes, appRes, tokRes]) => {
-        setIntegrations(intRes.integrations);
-        setEndpoint(epRes.endpoints[0] ?? null);
-        setLogs(actRes.logs);
-        setPendingApprovals(appRes.approvals.length);
-        setActiveTokens(tokRes.tokens.filter((t) => !t.revokedAt).length);
-      })
-      .finally(() => setLoading(false));
+  const loadOverview = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const [intRes, epRes, actRes, appRes, tokRes, wfRes, healthStatus] = await Promise.all([
+        apiFetch<{ integrations: IntegrationItem[] }>('/api/integrations'),
+        apiFetch<{ endpoints: EndpointItem[] }>('/api/mcp/endpoints'),
+        apiFetch<{ logs: ActivityLog[] }>('/api/activity?limit=12'),
+        apiFetch<{ approvals: Array<{ id: string }> }>('/api/approvals?status=pending'),
+        apiFetch<{ tokens: TokenSummary[] }>('/api/mcp/tokens'),
+        apiFetch<{ workflows: WorkflowSummary[] }>('/api/workflows'),
+        readPlatformStatus(),
+      ]);
+      setIntegrations(intRes.integrations);
+      setEndpoint(epRes.endpoints[0] ?? null);
+      setLogs(actRes.logs);
+      setPendingApprovals(appRes.approvals.length);
+      const now = Date.now();
+      setActiveTokens(
+        tokRes.tokens.filter((t) => !t.revokedAt && (!t.expiresAt || Date.parse(t.expiresAt) > now)).length
+      );
+      setWorkflows(wfRes.workflows);
+      setPlatformStatus(healthStatus);
+      setLastUpdated(new Date());
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load workspace data.');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadOverview();
+  }, [loadOverview]);
 
   const connectedCount = integrations.filter((i) => i.connection.status === 'connected').length;
   const totalToolsReady = integrations.reduce((acc, i) => acc + i.toolsAvailableCount, 0);
   const failedLogs = logs.filter((l) => l.status === 'failed' || l.status === 'denied');
+  const activeWorkflows = workflows.filter((w) => w.enabled && !w.paused).length;
   const progressPct = integrations.length
     ? Math.round((connectedCount / integrations.length) * 100)
     : 0;
 
   const copyUrl = async () => {
     if (!endpoint) return;
-    await navigator.clipboard.writeText(endpoint.url);
-    setCopied(true);
-    toast.success('Copied MCP endpoint URL.');
-    setTimeout(() => setCopied(false), 1800);
+    try {
+      await navigator.clipboard.writeText(endpoint.url);
+      setCopied(true);
+      toast.success('Copied MCP endpoint URL.');
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      toast.error('Could not access clipboard. You can select the URL directly.');
+    }
   };
 
   if (loading) {
     return <PageSkeleton rows={3} />;
   }
 
+  if (error && !lastUpdated) {
+    return (
+      <div className="ab-panel mx-auto max-w-xl p-8 text-center" role="alert">
+        <AlertTriangle className="mx-auto h-8 w-8 text-amber-600" />
+        <h1 className="mt-4 text-xl font-semibold">Overview unavailable</h1>
+        <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">{error}</p>
+        <button
+          type="button"
+          onClick={() => void loadOverview()}
+          disabled={refreshing}
+          className="mt-5 inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+        >
+          <RefreshCcw className="h-4 w-4" />
+          Retry loading
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-5">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Overview</h1>
-          <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-            Real-time status of connected providers, MCP endpoint health, and recent executions.
+          <div className="ab-eyebrow mb-2">Workspace / Control center</div>
+          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Overview</h1>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-500 dark:text-zinc-400">
+            Your connected services, automation activity, and approvals in one place.
           </p>
+          {lastUpdated && (
+            <p className="mt-2 text-xs text-zinc-400 dark:text-zinc-500">
+              Last updated at {lastUpdated.toLocaleTimeString()} · Refresh for the latest snapshot
+            </p>
+          )}
         </div>
-        <div className="flex gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void loadOverview()}
+            disabled={refreshing}
+            aria-label="Refresh overview"
+            className="inline-flex items-center gap-2 rounded-lg border border-zinc-300 bg-white px-3.5 py-2 text-sm font-medium text-zinc-700 transition hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-wait disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+          >
+            <RefreshCcw className={refreshing ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} />
+            Refresh
+          </button>
           <Link
             href="/integrations"
             className="rounded-lg border border-zinc-300 bg-white px-3.5 py-2 text-sm font-medium shadow-2xs transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800"
@@ -121,6 +210,13 @@ export default function OverviewPage() {
           </Link>
         </div>
       </div>
+
+      {error && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+          <span>Could not refresh the snapshot: {error}. Showing previously loaded data.</span>
+          <button type="button" onClick={() => void loadOverview()} className="font-semibold underline underline-offset-2">Retry</button>
+        </div>
+      )
 
       {pendingApprovals > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-200">
@@ -140,80 +236,41 @@ export default function OverviewPage() {
         </div>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-              Connected Providers
-            </span>
-            <span className="rounded-lg bg-indigo-500/10 p-1.5 text-indigo-600 dark:text-indigo-400">
-              <Blocks className="h-3.5 w-3.5" />
-            </span>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <MetricTile
+          label="Connected providers"
+          value={`${connectedCount} / ${integrations.length}`}
+          detail={`${totalToolsReady} provider tools authorized by available scopes`}
+          icon={Blocks}
+        >
+          <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800" aria-hidden="true">
+            <div className="h-full rounded-full bg-indigo-600 dark:bg-indigo-400" style={{ width: `${progressPct}%` }} />
           </div>
-          <div className="mt-2.5 text-2xl font-semibold tracking-tight">
-            {connectedCount} / {integrations.length}
-          </div>
-          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
-            <div
-              className="h-full rounded-full bg-indigo-600 transition-all dark:bg-indigo-500"
-              style={{ width: `${progressPct}%` }}
-            />
-          </div>
-          <div className="mt-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-            {totalToolsReady} tool(s) authorized
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-              MCP Gateway Status
-            </span>
-            <span className="rounded-lg bg-emerald-500/10 p-1.5 text-emerald-600 dark:text-emerald-400">
-              <Server className="h-3.5 w-3.5" />
-            </span>
-          </div>
-          <div className="mt-2.5 flex items-center gap-2 text-2xl font-semibold tracking-tight">
-            <span>{endpoint?.enabled ? 'Active' : 'Disabled'}</span>
-          </div>
-          <div className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-            {activeTokens} active client token(s)
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-              Recent Executions
-            </span>
-            <span className="rounded-lg bg-sky-500/10 p-1.5 text-sky-600 dark:text-sky-400">
-              <Activity className="h-3.5 w-3.5" />
-            </span>
-          </div>
-          <div className="mt-2.5 text-2xl font-semibold tracking-tight">{logs.length}</div>
-          <div className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-            In latest activity window
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-              Failed / Denied Actions
-            </span>
-            <span className="rounded-lg bg-rose-500/10 p-1.5 text-rose-600 dark:text-rose-400">
-              <ShieldAlert className="h-3.5 w-3.5" />
-            </span>
-          </div>
-          <div className="mt-2.5 text-2xl font-semibold tracking-tight">{failedLogs.length}</div>
-          <div className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-            Server-enforced blocks &amp; errors
-          </div>
-        </div>
+        </MetricTile>
+        <MetricTile
+          label="MCP gateway"
+          value={endpoint?.enabled ? 'Enabled' : 'Disabled'}
+          detail={`${activeTokens} unexpired client token(s) · API ${platformStatus}`}
+          icon={Server}
+          tone={platformStatus === 'ok' && endpoint?.enabled ? 'positive' : 'caution'}
+        />
+        <MetricTile
+          label="Active workflows"
+          value={`${activeWorkflows} / ${workflows.length}`}
+          detail="Enabled and not paused"
+          icon={Workflow}
+        />
+        <MetricTile
+          label="Attention needed"
+          value={pendingApprovals + failedLogs.length}
+          detail={`${pendingApprovals} pending approval(s) · ${failedLogs.length} failed/denied in latest 12 executions`}
+          icon={ShieldAlert}
+          tone={pendingApprovals + failedLogs.length > 0 ? 'caution' : 'positive'}
+        />
       </div>
 
       {endpoint && (
-        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
+        <div className="ab-panel p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="flex items-center gap-2 text-xs font-medium text-zinc-500 dark:text-zinc-400">
@@ -229,6 +286,7 @@ export default function OverviewPage() {
             <button
               type="button"
               onClick={copyUrl}
+              aria-label="Copy endpoint URL"
               className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-medium transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800"
             >
               {copied ? (
@@ -289,7 +347,7 @@ export default function OverviewPage() {
       )}
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
+        <div className="ab-panel p-5">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-sm font-semibold">Provider Connections</h2>
             <Link
@@ -333,9 +391,9 @@ export default function OverviewPage() {
           </div>
         </div>
 
-        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
+        <div className="ab-panel p-5">
           <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-sm font-semibold">Recent Executions</h2>
+            <h2 className="text-sm font-semibold">Recent executions</h2>
             <Link
               href="/activity"
               className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
