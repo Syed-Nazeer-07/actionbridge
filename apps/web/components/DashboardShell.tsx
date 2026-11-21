@@ -1,0 +1,385 @@
+'use client';
+
+import {
+  Activity,
+  Blocks,
+  Compass,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Moon,
+  Search,
+  Server,
+  Settings,
+  ShieldCheck,
+  Sun,
+  Workflow,
+  X,
+} from 'lucide-react';
+import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
+import { apiFetch } from '@/lib/api';
+import { CommandPalette } from './CommandPalette';
+import { ActionBridgeLogo } from './ProviderIcon';
+import { useTheme } from './ThemeProvider';
+
+export interface CurrentUser {
+  id: string;
+  email: string;
+  name: string;
+}
+
+interface HealthSummary {
+  status: string;
+  providersCount: number;
+  toolsCount: number;
+  database?: { ok: boolean; dialect: string };
+}
+
+const ROUTE_TITLES: Record<string, string> = {
+  '/overview': 'Overview',
+  '/integrations': 'Integrations',
+  '/mcp': 'MCP Server',
+  '/explorer': 'Tool Explorer',
+  '/approvals': 'Action Approvals',
+  '/workflows': 'Workflows',
+  '/activity': 'Activity Log',
+  '/settings': 'Settings',
+};
+
+export function DashboardShell({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const { theme, toggleTheme } = useTheme();
+
+  const [user, setUser] = useState<CurrentUser | null>(null);
+  const [loadingAuth, setLoadingAuth] = useState(true);
+  const [pendingApprovals, setPendingApprovals] = useState(0);
+  const [health, setHealth] = useState<HealthSummary | null>(null);
+  const [endpointUrl, setEndpointUrl] = useState<string | undefined>(undefined);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      try {
+        const me = await apiFetch<{ user: CurrentUser }>('/api/auth/me');
+        if (!active) return;
+        setUser(me.user);
+
+        const [approvalsRes, healthRes, epRes] = await Promise.all([
+          apiFetch<{ approvals: Array<{ id: string }> }>('/api/approvals?status=pending').catch(
+            () => ({ approvals: [] })
+          ),
+          apiFetch<HealthSummary>('/health').catch(() => null),
+          apiFetch<{ endpoints: Array<{ url: string }> }>('/api/mcp/endpoints').catch(() => ({
+            endpoints: [],
+          })),
+        ]);
+        if (!active) return;
+        setPendingApprovals(approvalsRes.approvals.length);
+        setHealth(healthRes);
+        setEndpointUrl(epRes.endpoints[0]?.url);
+      } catch {
+        if (active) {
+          router.replace(`/login?next=${encodeURIComponent(pathname || '/overview')}`);
+        }
+      } finally {
+        if (active) setLoadingAuth(false);
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [pathname, router]);
+
+  const handleLogout = async () => {
+    try {
+      await apiFetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore
+    }
+    router.replace('/login');
+  };
+
+  const navGroups = [
+    {
+      label: 'Platform',
+      items: [
+        { href: '/overview', label: 'Overview', icon: LayoutDashboard },
+        { href: '/integrations', label: 'Integrations', icon: Blocks },
+        { href: '/mcp', label: 'MCP Server', icon: Server },
+        { href: '/explorer', label: 'Tool Explorer', icon: Compass },
+      ],
+    },
+    {
+      label: 'Governance',
+      items: [
+        {
+          href: '/approvals',
+          label: 'Approvals',
+          icon: ShieldCheck,
+          badge: pendingApprovals > 0 ? pendingApprovals : undefined,
+        },
+        { href: '/activity', label: 'Activity', icon: Activity },
+      ],
+    },
+    {
+      label: 'Automation',
+      items: [{ href: '/workflows', label: 'Workflows', icon: Workflow }],
+    },
+    {
+      label: 'Account',
+      items: [{ href: '/settings', label: 'Settings', icon: Settings }],
+    },
+  ];
+
+  if (loadingAuth) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-zinc-50 dark:bg-[#09090b]">
+        <div className="flex items-center gap-3 rounded-xl border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-600 shadow-xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
+          <ActionBridgeLogo className="h-6 w-6 animate-pulse" />
+          <span>Verifying session...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) return null;
+
+  const initials = user.name
+    .split(/\s+/)
+    .map((n) => n[0] ?? '')
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
+  const pageTitle = ROUTE_TITLES[pathname] ?? 'Dashboard';
+
+  const sidebarContent = (
+    <div className="flex h-full flex-col justify-between border-r border-zinc-200 bg-white px-3 py-4 dark:border-zinc-800/80 dark:bg-[#111114]">
+      <div>
+        <div className="mb-5 flex items-center justify-between px-2">
+          <Link href="/overview" className="flex items-center gap-2.5">
+            <ActionBridgeLogo className="h-7 w-7 shadow-xs" />
+            <div>
+              <div className="text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+                ActionBridge
+              </div>
+              <div className="font-mono text-[10px] uppercase tracking-wider text-zinc-400">
+                MCP Gateway
+              </div>
+            </div>
+          </Link>
+          <button
+            type="button"
+            onClick={() => setMobileOpen(false)}
+            className="rounded-md p-1 text-zinc-500 hover:bg-zinc-100 lg:hidden dark:hover:bg-zinc-800"
+            aria-label="Close navigation"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setPaletteOpen(true)}
+          className="mb-5 flex w-full items-center justify-between rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-500 transition-colors hover:border-zinc-300 hover:text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900/80 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-200"
+        >
+          <span className="flex items-center gap-2">
+            <Search className="h-3.5 w-3.5" />
+            <span>Quick jump...</span>
+          </span>
+          <kbd className="rounded border border-zinc-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 dark:border-zinc-700 dark:bg-zinc-800">
+            Ctrl K
+          </kbd>
+        </button>
+
+        <nav className="space-y-5" aria-label="Primary Navigation">
+          {navGroups.map((group) => (
+            <div key={group.label}>
+              <div className="mb-1.5 px-3 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+                {group.label}
+              </div>
+              <div className="space-y-0.5">
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = pathname === item.href;
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      onClick={() => setMobileOpen(false)}
+                      className={`group flex items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium transition-all ${
+                        active
+                          ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-500/20 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-400/20'
+                          : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Icon
+                          className={`h-4 w-4 shrink-0 ${
+                            active
+                              ? 'text-indigo-600 dark:text-indigo-400'
+                              : 'text-zinc-400 group-hover:text-zinc-600 dark:text-zinc-500 dark:group-hover:text-zinc-300'
+                          }`}
+                        />
+                        {item.label}
+                      </span>
+                      {item.badge !== undefined && (
+                        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-700 ring-1 ring-inset ring-amber-500/25 dark:text-amber-300">
+                          {item.badge}
+                        </span>
+                      )}
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </nav>
+      </div>
+
+      <div className="space-y-3 border-t border-zinc-200 pt-4 dark:border-zinc-800/80">
+        {health && (
+          <div className="rounded-xl border border-zinc-200 bg-zinc-50/80 px-3 py-2.5 text-xs dark:border-zinc-800 dark:bg-zinc-950/70">
+            <div className="flex items-center justify-between">
+              <span className="font-medium text-zinc-700 dark:text-zinc-300">Gateway Health</span>
+              <span
+                className={`inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold ${
+                  health.database?.ok
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-rose-600 dark:text-rose-400'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    health.database?.ok ? 'bg-emerald-500' : 'bg-rose-500'
+                  }`}
+                />
+                {health.database?.ok ? 'ONLINE' : 'DEGRADED'}
+              </span>
+            </div>
+            <div className="mt-1 font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+              {health.providersCount} providers · {health.toolsCount} tools
+            </div>
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-2 px-1">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-600/10 text-xs font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-600/20 dark:bg-indigo-500/20 dark:text-indigo-300">
+              {initials || 'AB'}
+            </div>
+            <div className="min-w-0">
+              <div className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                {user.name}
+              </div>
+              <div className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+                {user.email}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label="Toggle theme"
+              title="Toggle theme"
+              className="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            >
+              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              aria-label="Sign out"
+              title="Sign out"
+              className="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:text-zinc-400 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex min-h-screen bg-zinc-50 dark:bg-[#09090b]">
+      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 lg:block">{sidebarContent}</aside>
+
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div className="w-64">{sidebarContent}</div>
+          <div
+            className="flex-1 bg-zinc-950/60 backdrop-blur-xs"
+            onClick={() => setMobileOpen(false)}
+          />
+        </div>
+      )}
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-zinc-200/80 bg-white/85 px-4 py-3 backdrop-blur-md lg:px-8 dark:border-zinc-800/80 dark:bg-[#09090b]/85">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              aria-label="Open navigation"
+              className="rounded-lg p-1.5 text-zinc-600 hover:bg-zinc-100 lg:hidden dark:text-zinc-300 dark:hover:bg-zinc-800"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+              <span className="hidden font-mono sm:inline">actionbridge</span>
+              <span className="hidden sm:inline">/</span>
+              <span className="font-medium text-zinc-900 dark:text-zinc-100">{pageTitle}</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="hidden items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-500 hover:border-zinc-300 hover:text-zinc-700 sm:inline-flex dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:border-zinc-700"
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span>Command</span>
+              <kbd className="font-mono text-[10px]">Ctrl+K</kbd>
+            </button>
+            {health && (
+              <span className="hidden items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-mono text-[11px] font-medium text-emerald-700 md:inline-flex dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                MCP Ready
+              </span>
+            )}
+          </div>
+        </header>
+
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
+          {children}
+        </main>
+      </div>
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        endpointUrl={endpointUrl}
+      />
+    </div>
+  );
+}

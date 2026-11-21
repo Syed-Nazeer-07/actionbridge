@@ -1,0 +1,25 @@
+{
+  "name": "@actionbridge/workflows",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@actionbridge/db": "1.0.0",
+    "@actionbridge/mcp-server": "1.0.0",
+    "@actionbridge/providers": "1.0.0",
+    "@actionbridge/shared": "1.0.0",
+    "zod": "^4.6.0"
+  }
+}

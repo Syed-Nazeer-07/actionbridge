@@ -1,0 +1,36 @@
+import type { AppDatabase, DatabaseHandle } from '@actionbridge/db';
+import type { ToolExecutionEngine } from '@actionbridge/mcp-server';
+import type { ProviderRegistry, TokenManager } from '@actionbridge/providers';
+import type { KeyringConfig } from '@actionbridge/shared';
+import type { WorkflowEngine } from '@actionbridge/workflows';
+import type { MetricsCollector } from './metrics.js';
+
+export interface QueueCheckResult {
+  driver: 'redis' | 'memory';
+  ok: boolean;
+  latencyMs?: number;
+  error?: string;
+}
+
+export interface ApiContext {
+  dbHandle: DatabaseHandle;
+  db: AppDatabase;
+  registry: ProviderRegistry;
+  keyring: KeyringConfig;
+  tokenManager: TokenManager;
+  toolEngine: ToolExecutionEngine;
+  workflowEngine: WorkflowEngine;
+  metrics: MetricsCollector;
+  fetchImpl: typeof fetch;
+  env: NodeJS.ProcessEnv;
+  getApiBaseUrl: () => string;
+  getAppBaseUrl: () => string;
+  dispatchWorkflowRun: (params: {
+    runId: string;
+    workflowId: string;
+    userId: string;
+    maxAttempts?: number;
+    backoffMs?: number;
+  }) => Promise<void>;
+  checkQueueHealth: () => Promise<QueueCheckResult>;
+}

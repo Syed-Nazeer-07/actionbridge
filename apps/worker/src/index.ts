@@ -1,0 +1,60 @@
+import { pino } from 'pino';
+import { createDatabase, runMigrations } from '@actionbridge/db';
+import { ToolExecutionEngine } from '@actionbridge/mcp-server';
+import { createDefaultProviderRegistry } from '@actionbridge/providers';
+import { WorkflowEngine } from '@actionbridge/workflows';
+import { WorkflowQueueManager } from './queue.js';
+import { WorkflowScheduler } from './scheduler.js';
+
+async function main() {
+  const logger = pino({
+    level: process.env.LOG_LEVEL ?? 'info',
+    redact: ['*.token', '*.accessToken', '*.refreshToken', '*.password'],
+  });
+
+  const dbHandle = await createDatabase();
+  await runMigrations(dbHandle);
+
+  const registry = createDefaultProviderRegistry();
+  const toolEngine = new ToolExecutionEngine({
+    db: dbHandle.db,
+    registry,
+  });
+  const workflowEngine = new WorkflowEngine({
+    db: dbHandle.db,
+    toolEngine,
+  });
+
+  const queueManager = new WorkflowQueueManager({
+    driver: process.env.QUEUE_DRIVER === 'memory' ? 'memory' : 'redis',
+    redisUrl: process.env.REDIS_URL,
+    workflowEngine,
+    logger,
+  });
+
+  await queueManager.startWorker();
+
+  const scheduler = new WorkflowScheduler({
+    db: dbHandle.db,
+    workflowEngine,
+    queueManager,
+    logger,
+  });
+  scheduler.start(30_000);
+
+  const shutdown = async (signal: string) => {
+    logger.info({ signal }, 'Shutting down ActionBridge worker');
+    scheduler.stop();
+    await queueManager.close();
+    await dbHandle.close();
+    process.exit(0);
+  };
+
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+}
+
+main().catch((err) => {
+  console.error('Worker fatal error:', err);
+  process.exit(1);
+});

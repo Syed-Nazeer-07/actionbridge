@@ -1,0 +1,359 @@
+import { and, eq } from 'drizzle-orm';
+import {
+  workflows,
+  workflowRuns,
+  workflowStepRuns,
+  type AppDatabase,
+} from '@actionbridge/db';
+import type { ToolExecutionEngine } from '@actionbridge/mcp-server';
+import {
+  AppError,
+  redactSecrets,
+  type WorkflowStep,
+} from '@actionbridge/shared';
+import { evaluateConditions } from './conditions.js';
+import { resolveTemplateValue } from './template.js';
+
+export type WorkflowRow = typeof workflows.$inferSelect;
+export type WorkflowRunRow = typeof workflowRuns.$inferSelect;
+
+export interface WorkflowExecutionResult {
+  runId: string;
+  workflowId: string;
+  status: 'succeeded' | 'retrying' | 'failed';
+  attempt: number;
+  errorMessage?: string;
+  stepOutputs: Record<string, unknown>;
+}
+
+export class WorkflowEngine {
+  private readonly db: AppDatabase;
+  private readonly toolEngine: ToolExecutionEngine;
+
+  constructor(options: { db: AppDatabase; toolEngine: ToolExecutionEngine }) {
+    this.db = options.db;
+    this.toolEngine = options.toolEngine;
+  }
+
+  async enqueueRun(params: {
+    workflow: WorkflowRow;
+    triggerSource: string;
+    triggerPayload: Record<string, unknown>;
+    triggerEventId?: string;
+  }): Promise<{ run: WorkflowRunRow; deduplicated: boolean }> {
+    if (params.triggerEventId) {
+      const [existing] = await this.db
+        .select()
+        .from(workflowRuns)
+        .where(
+          and(
+            eq(workflowRuns.workflowId, params.workflow.id),
+            eq(workflowRuns.triggerEventId, params.triggerEventId)
+          )
+        )
+        .limit(1);
+      if (existing) {
+        return { run: existing, deduplicated: true };
+      }
+    }
+
+    const [created] = await this.db
+      .insert(workflowRuns)
+      .values({
+        workflowId: params.workflow.id,
+        userId: params.workflow.userId,
+        triggerSource: params.triggerSource,
+        triggerEventId: params.triggerEventId ?? null,
+        triggerPayload: params.triggerPayload,
+        status: 'queued',
+        attempt: 0,
+      })
+      .returning();
+
+    return { run: created!, deduplicated: false };
+  }
+
+  async executeRun(runId: string): Promise<WorkflowExecutionResult> {
+    const [run] = await this.db
+      .select()
+      .from(workflowRuns)
+      .where(eq(workflowRuns.id, runId))
+      .limit(1);
+
+    if (!run) {
+      throw new AppError({
+        code: 'NOT_FOUND',
+        statusCode: 404,
+        safeMessage: `Workflow run "${runId}" not found.`,
+      });
+    }
+
+    const [workflow] = await this.db
+      .select()
+      .from(workflows)
+      .where(and(eq(workflows.id, run.workflowId), eq(workflows.userId, run.userId)))
+      .limit(1);
+
+    if (!workflow) {
+      throw new AppError({
+        code: 'NOT_FOUND',
+        statusCode: 404,
+        safeMessage: 'Parent workflow not found.',
+      });
+    }
+
+    const nextAttempt = run.attempt + 1;
+    const maxAttempts = workflow.retryPolicy?.maxAttempts ?? 3;
+
+    await this.db
+      .update(workflowRuns)
+      .set({
+        status: 'running',
+        attempt: nextAttempt,
+        startedAt: run.startedAt ?? new Date(),
+        errorMessage: null,
+      })
+      .where(eq(workflowRuns.id, run.id));
+
+    const existingSteps = await this.db
+      .select()
+      .from(workflowStepRuns)
+      .where(eq(workflowStepRuns.workflowRunId, run.id));
+
+    const existingByStepId = new Map(existingSteps.map((s) => [s.stepId, s]));
+    const stepOutputs: Record<string, unknown> = {};
+
+    for (const prev of existingSteps) {
+      if (prev.status === 'succeeded' && prev.outputSnapshot) {
+        stepOutputs[prev.stepId] = prev.outputSnapshot;
+      }
+    }
+
+    const steps = workflow.steps as WorkflowStep[];
+    let skipNext = false;
+
+    for (let index = 0; index < steps.length; index++) {
+      const step = steps[index]!;
+
+      if (skipNext) {
+        skipNext = false;
+        await this.upsertStepRun({
+          workflowRunId: run.id,
+          stepId: step.id,
+          stepIndex: index,
+          stepType: step.type,
+          status: 'skipped',
+          attempt: nextAttempt,
+          idempotencyKey: `${run.id}:${step.id}`,
+          inputSnapshot: {},
+          outputSnapshot: { skipped: true },
+          durationMs: 0,
+        });
+        continue;
+      }
+
+      // Idempotent resume: skip steps that already succeeded in an earlier attempt
+      const priorStep = existingByStepId.get(step.id);
+      if (priorStep && priorStep.status === 'succeeded') {
+        stepOutputs[step.id] = priorStep.outputSnapshot ?? {};
+        continue;
+      }
+
+      const stepStarted = Date.now();
+      const idempotencyKey = `${run.id}:${step.id}`;
+      const context = {
+        trigger: run.triggerPayload,
+        steps: stepOutputs,
+      };
+
+      try {
+        if (step.type === 'transform') {
+          const resolved = resolveTemplateValue(step.outputTemplate, context) as Record<
+            string,
+            unknown
+          >;
+          const snapshot = { data: resolved };
+          stepOutputs[step.id] = snapshot;
+
+          await this.upsertStepRun({
+            workflowRunId: run.id,
+            stepId: step.id,
+            stepIndex: index,
+            stepType: 'transform',
+            status: 'succeeded',
+            attempt: (priorStep?.attempt ?? 0) + 1,
+            idempotencyKey,
+            inputSnapshot: redactSecrets(step.outputTemplate),
+            outputSnapshot: redactSecrets(snapshot),
+            durationMs: Date.now() - stepStarted,
+          });
+          continue;
+        }
+
+        if (step.type === 'condition') {
+          const passed = evaluateConditions(step.rules, step.matchMode, context);
+          const snapshot = { passed };
+          stepOutputs[step.id] = snapshot;
+
+          await this.upsertStepRun({
+            workflowRunId: run.id,
+            stepId: step.id,
+            stepIndex: index,
+            stepType: 'condition',
+            status: 'succeeded',
+            attempt: (priorStep?.attempt ?? 0) + 1,
+            idempotencyKey,
+            inputSnapshot: { rules: step.rules, matchMode: step.matchMode },
+            outputSnapshot: snapshot,
+            durationMs: Date.now() - stepStarted,
+          });
+
+          if (!passed) {
+            if (step.onFalse === 'halt') {
+              break;
+            }
+            if (step.onFalse === 'skip_next') {
+              skipNext = true;
+            }
+          }
+          continue;
+        }
+
+        // step.type === 'action'
+        const resolvedInput = resolveTemplateValue(step.inputMapping, context) as Record<
+          string,
+          unknown
+        >;
+
+        const result = await this.toolEngine.executeTool({
+          userId: workflow.userId,
+          toolName: step.toolName,
+          rawArguments: {
+            ...resolvedInput,
+            _idempotencyKey: idempotencyKey,
+          },
+          source: 'workflow',
+          workflowRunId: run.id,
+          skipApprovalGate: true,
+        });
+
+        const snapshot = { data: result.data };
+        stepOutputs[step.id] = snapshot;
+
+        await this.upsertStepRun({
+          workflowRunId: run.id,
+          stepId: step.id,
+          stepIndex: index,
+          stepType: 'action',
+          status: 'succeeded',
+          attempt: (priorStep?.attempt ?? 0) + 1,
+          idempotencyKey,
+          inputSnapshot: redactSecrets(resolvedInput),
+          outputSnapshot: redactSecrets(snapshot) as Record<string, unknown>,
+          durationMs: Date.now() - stepStarted,
+        });
+      } catch (err) {
+        const message = err instanceof AppError ? err.safeMessage : err instanceof Error ? err.message : String(err);
+        const retryable = err instanceof AppError ? err.retryable : true;
+        const canRetry = retryable && nextAttempt < maxAttempts;
+
+        await this.upsertStepRun({
+          workflowRunId: run.id,
+          stepId: step.id,
+          stepIndex: index,
+          stepType: step.type,
+          status: 'failed',
+          attempt: (priorStep?.attempt ?? 0) + 1,
+          idempotencyKey,
+          inputSnapshot: {},
+          errorMessage: message,
+          durationMs: Date.now() - stepStarted,
+        });
+
+        const finalStatus = canRetry ? 'retrying' : 'failed';
+        await this.db
+          .update(workflowRuns)
+          .set({
+            status: finalStatus,
+            finishedAt: finalStatus === 'failed' ? new Date() : null,
+            errorMessage: message,
+          })
+          .where(eq(workflowRuns.id, run.id));
+
+        return {
+          runId: run.id,
+          workflowId: workflow.id,
+          status: finalStatus,
+          attempt: nextAttempt,
+          errorMessage: message,
+          stepOutputs,
+        };
+      }
+    }
+
+    const now = new Date();
+    await this.db
+      .update(workflowRuns)
+      .set({
+        status: 'succeeded',
+        finishedAt: now,
+        errorMessage: null,
+      })
+      .where(eq(workflowRuns.id, run.id));
+
+    await this.db
+      .update(workflows)
+      .set({ lastRunAt: now, updatedAt: now })
+      .where(eq(workflows.id, workflow.id));
+
+    return {
+      runId: run.id,
+      workflowId: workflow.id,
+      status: 'succeeded',
+      attempt: nextAttempt,
+      stepOutputs,
+    };
+  }
+
+  private async upsertStepRun(params: {
+    workflowRunId: string;
+    stepId: string;
+    stepIndex: number;
+    stepType: 'action' | 'transform' | 'condition';
+    status: string;
+    attempt: number;
+    idempotencyKey: string;
+    inputSnapshot: Record<string, unknown>;
+    outputSnapshot?: Record<string, unknown>;
+    errorMessage?: string;
+    durationMs: number;
+  }) {
+    await this.db
+      .insert(workflowStepRuns)
+      .values({
+        workflowRunId: params.workflowRunId,
+        stepId: params.stepId,
+        stepIndex: params.stepIndex,
+        stepType: params.stepType,
+        status: params.status,
+        attempt: params.attempt,
+        idempotencyKey: params.idempotencyKey,
+        inputSnapshot: params.inputSnapshot,
+        outputSnapshot: params.outputSnapshot ?? null,
+        errorMessage: params.errorMessage ?? null,
+        durationMs: params.durationMs,
+        finishedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: [workflowStepRuns.workflowRunId, workflowStepRuns.stepId],
+        set: {
+          status: params.status,
+          attempt: params.attempt,
+          outputSnapshot: params.outputSnapshot ?? null,
+          errorMessage: params.errorMessage ?? null,
+          durationMs: params.durationMs,
+          finishedAt: new Date(),
+        },
+      });
+  }
+}

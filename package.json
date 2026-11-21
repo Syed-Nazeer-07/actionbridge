@@ -1,0 +1,34 @@
+{
+  "name": "actionbridge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@actionbridge/shared && npm run build --workspace=@actionbridge/db && npm run build --workspace=@actionbridge/providers && npm run build --workspace=@actionbridge/mcp-server && npm run build --workspace=@actionbridge/workflows && npm run build --workspace=@actionbridge/api && npm run build --workspace=@actionbridge/worker && npm run build --workspace=@actionbridge/web",
+    "build:backend": "npm run build --workspace=@actionbridge/shared && npm run build --workspace=@actionbridge/db && npm run build --workspace=@actionbridge/providers && npm run build --workspace=@actionbridge/mcp-server && npm run build --workspace=@actionbridge/workflows && npm run build --workspace=@actionbridge/api && npm run build --workspace=@actionbridge/worker",
+    "typecheck": "npm run typecheck --workspace=@actionbridge/shared && npm run typecheck --workspace=@actionbridge/db && npm run typecheck --workspace=@actionbridge/providers && npm run typecheck --workspace=@actionbridge/mcp-server && npm run typecheck --workspace=@actionbridge/workflows && npm run typecheck --workspace=@actionbridge/api && npm run typecheck --workspace=@actionbridge/worker && npm run typecheck --workspace=@actionbridge/web",
+    "db:migrate": "npm run migrate --workspace=@actionbridge/db",
+    "dev:api": "npm run dev --workspace=@actionbridge/api",
+    "dev:worker": "npm run dev --workspace=@actionbridge/worker",
+    "dev:web": "npm run dev --workspace=@actionbridge/web",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/inspector": "2.16.0",
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^22.15.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.8.3",
+    "vitest": "^5.1.1"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

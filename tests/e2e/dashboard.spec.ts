@@ -1,0 +1,89 @@
+import { expect, test } from '@playwright/test';
+
+test.describe('ActionBridge Dashboard E2E', () => {
+  test('registers a user, navigates all core screens, mints MCP token, toggles tools, runs diagnostics, creates workflow, checks activity & theme', async ({
+    page,
+  }) => {
+    const uniqueEmail = `e2e-${Date.now()}@actionbridge.dev`;
+
+    // 1. Landing -> Register
+    await page.goto('/');
+    await expect(page.getByText('Universal MCP Integration')).toBeVisible();
+    await page.getByRole('link', { name: 'Create account' }).first().click();
+    await expect(page).toHaveURL(/\/register/);
+
+    await page.locator('#reg-name').fill('E2E Operator');
+    await page.locator('#reg-email').fill(uniqueEmail);
+    await page.locator('#reg-password').fill('E2EStrongPassword123!');
+    await page.getByRole('button', { name: 'Create account' }).click();
+
+    // 2. Overview screen
+    await expect(page).toHaveURL(/\/overview/);
+    await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
+    await expect(page.getByText('0 / 5')).toBeVisible();
+    await expect(page.getByText('Getting Started Checklist')).toBeVisible();
+
+    // 3. Integrations screen (honest disconnected state + OAuth missing env indicator)
+    await page.getByRole('link', { name: 'Integrations' }).first().click();
+    await expect(page).toHaveURL(/\/integrations/);
+    await expect(page.getByRole('heading', { name: 'Integrations' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'YouTube' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Google Calendar' })).toBeVisible();
+
+    // 4. MCP Server screen (mint token, copy modal, toggle tool, run diagnostics)
+    await page.getByRole('link', { name: 'MCP Server' }).click();
+    await expect(page).toHaveURL(/\/mcp/);
+    await page.getByPlaceholder('Token label (e.g. Claude Desktop)').fill('Playwright MCP Client');
+    await page.getByRole('button', { name: 'Create Token' }).click();
+    await expect(page.getByText('New MCP Access Token (shown once)')).toBeVisible();
+    await expect(page.getByText(/ab_mcp_/).first()).toBeVisible();
+
+    // Toggle github_create_issue policy on
+    const createIssueCheckbox = page.getByLabel('Enable github_create_issue');
+    await createIssueCheckbox.check();
+    await expect(createIssueCheckbox).toBeChecked();
+
+    // Run real endpoint diagnostics
+    await page.getByRole('button', { name: 'Run Diagnostics' }).click();
+    await expect(page.getByText(/Endpoint Diagnostics/)).toBeVisible();
+
+    // 5. Tool Explorer screen (select tool, execute and observe real CONNECTION_NOT_READY error)
+    await page.getByRole('link', { name: 'Tool Explorer' }).click();
+    await expect(page).toHaveURL(/\/explorer/);
+    await expect(page.getByRole('heading', { name: 'Tool Explorer' })).toBeVisible();
+    await page.getByRole('button', { name: /github_list_repositories/ }).click();
+    await page.getByRole('button', { name: 'Execute Tool' }).click();
+    await expect(page.getByText('CONNECTION_NOT_READY')).toBeVisible();
+
+    // 6. Approvals screen
+    await page.getByRole('link', { name: 'Approvals' }).click();
+    await expect(page).toHaveURL(/\/approvals/);
+    await expect(page.getByRole('heading', { name: 'Action Approvals' })).toBeVisible();
+
+    // 7. Workflows screen (create deterministic transform workflow and run it!)
+    await page.getByRole('link', { name: 'Workflows' }).click();
+    await expect(page).toHaveURL(/\/workflows/);
+    await page.getByRole('button', { name: 'New Workflow' }).click();
+    await page.locator('form input[type="text"]').first().fill('E2E Deterministic Transform');
+    await page.getByRole('button', { name: 'Save Workflow' }).click();
+    await expect(page.getByText('E2E Deterministic Transform')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Run Now' }).first().click();
+    await expect(page.getByText(/finished with status: succeeded/)).toBeVisible();
+
+    // 8. Activity screen (verify logged CONNECTION_NOT_READY from Tool Explorer)
+    await page.getByRole('link', { name: 'Activity' }).click();
+    await expect(page).toHaveURL(/\/activity/);
+    await expect(page.getByText('github_list_repositories').first()).toBeVisible();
+
+    // 9. Settings screen (active sessions + theme toggle + sign out)
+    await page.getByRole('link', { name: 'Settings' }).click();
+    await expect(page).toHaveURL(/\/settings/);
+    await expect(page.getByText('Active Sessions')).toBeVisible();
+    await expect(page.getByText('Current')).toBeVisible();
+
+    await page.getByRole('button', { name: /Switch to .* Theme/ }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await expect(page).toHaveURL(/\/login/);
+  });
+});

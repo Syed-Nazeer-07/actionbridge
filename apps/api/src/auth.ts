@@ -1,0 +1,201 @@
+import { and, eq, gt, isNull } from 'drizzle-orm';
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import { sessions, users, type AppDatabase } from '@actionbridge/db';
+import {
+  AppError,
+  constantTimeEqualStrings,
+  generateRandomToken,
+  hashToken,
+} from '@actionbridge/shared';
+
+export const SESSION_COOKIE_NAME = process.env.SESSION_COOKIE_NAME || 'ab_session';
+export const CSRF_COOKIE_NAME = 'ab_csrf';
+
+export interface AuthenticatedSession {
+  user: {
+    id: string;
+    email: string;
+    name: string;
+    createdAt: Date;
+  };
+  session: {
+    id: string;
+    csrfToken: string;
+    expiresAt: Date;
+  };
+}
+
+export async function createUserSession(
+  db: AppDatabase,
+  userId: string,
+  request: FastifyRequest,
+  env: NodeJS.ProcessEnv = process.env
+): Promise<{ rawToken: string; csrfToken: string; sessionId: string; expiresAt: Date }> {
+  const ttlHours = Number(env.SESSION_TTL_HOURS ?? '168');
+  const expiresAt = new Date(Date.now() + ttlHours * 3600_000);
+  const rawToken = generateRandomToken('ab_sess_', 32);
+  const csrfToken = generateRandomToken('', 24);
+
+  const [created] = await db
+    .insert(sessions)
+    .values({
+      userId,
+      tokenHash: hashToken(rawToken),
+      csrfToken,
+      userAgent: typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : null,
+      ipAddress: request.ip || null,
+      expiresAt,
+    })
+    .returning({ id: sessions.id });
+
+  return {
+    rawToken,
+    csrfToken,
+    sessionId: created!.id,
+    expiresAt,
+  };
+}
+
+export function setAuthCookies(
+  reply: FastifyReply,
+  rawToken: string,
+  csrfToken: string,
+  expiresAt: Date,
+  env: NodeJS.ProcessEnv = process.env
+): void {
+  const isProd = env.NODE_ENV === 'production' && (env.APP_BASE_URL ?? '').startsWith('https://');
+  const maxAgeSeconds = Math.max(60, Math.floor((expiresAt.getTime() - Date.now()) / 1000));
+
+  reply.setCookie(SESSION_COOKIE_NAME, rawToken, {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isProd,
+    maxAge: maxAgeSeconds,
+  });
+
+  reply.setCookie(CSRF_COOKIE_NAME, csrfToken, {
+    path: '/',
+    httpOnly: false,
+    sameSite: 'lax',
+    secure: isProd,
+    maxAge: maxAgeSeconds,
+  });
+}
+
+export function clearAuthCookies(reply: FastifyReply): void {
+  reply.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
+  reply.clearCookie(CSRF_COOKIE_NAME, { path: '/' });
+}
+
+export async function requireSession(
+  request: FastifyRequest,
+  db: AppDatabase
+): Promise<AuthenticatedSession> {
+  const rawToken = request.cookies?.[SESSION_COOKIE_NAME];
+  if (!rawToken) {
+    throw new AppError({
+      code: 'UNAUTHORIZED',
+      statusCode: 401,
+      safeMessage: 'Authentication required. Please sign in.',
+    });
+  }
+
+  const now = new Date();
+  const rows = await db
+    .select({
+      sessionId: sessions.id,
+      csrfToken: sessions.csrfToken,
+      expiresAt: sessions.expiresAt,
+      userId: users.id,
+      email: users.email,
+      name: users.name,
+      createdAt: users.createdAt,
+    })
+    .from(sessions)
+    .innerJoin(users, eq(sessions.userId, users.id))
+    .where(
+      and(
+        eq(sessions.tokenHash, hashToken(rawToken)),
+        isNull(sessions.revokedAt),
+        gt(sessions.expiresAt, now)
+      )
+    )
+    .limit(1);
+
+  const match = rows[0];
+  if (!match) {
+    throw new AppError({
+      code: 'UNAUTHORIZED',
+      statusCode: 401,
+      safeMessage: 'Session is invalid, revoked, or expired.',
+    });
+  }
+
+  await db
+    .update(sessions)
+    .set({ lastSeenAt: now })
+    .where(eq(sessions.id, match.sessionId))
+    .catch(() => undefined);
+
+  return {
+    user: {
+      id: match.userId,
+      email: match.email,
+      name: match.name,
+      createdAt: match.createdAt,
+    },
+    session: {
+      id: match.sessionId,
+      csrfToken: match.csrfToken,
+      expiresAt: match.expiresAt,
+    },
+  };
+}
+
+export function verifyCsrfRequest(
+  request: FastifyRequest,
+  session: AuthenticatedSession['session'],
+  allowedOrigins: string[]
+): void {
+  const origin = request.headers.origin;
+  if (origin) {
+    const allowed = allowedOrigins.some((o) => o === origin);
+    if (!allowed) {
+      throw new AppError({
+        code: 'CSRF_INVALID',
+        statusCode: 403,
+        safeMessage: 'Request origin is not permitted.',
+      });
+    }
+  }
+
+  const csrfHeader = request.headers['x-csrf-token'];
+  const token = Array.isArray(csrfHeader) ? csrfHeader[0] : csrfHeader;
+  if (!token || !constantTimeEqualStrings(token, session.csrfToken)) {
+    throw new AppError({
+      code: 'CSRF_INVALID',
+      statusCode: 403,
+      safeMessage: 'Missing or invalid CSRF token.',
+    });
+  }
+}
+
+export function getAllowedOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
+  const origins = new Set<string>([
+    'http://127.0.0.1:3000',
+    'http://localhost:3000',
+    'http://127.0.0.1:4000',
+    'http://localhost:4000',
+  ]);
+  for (const val of [env.APP_BASE_URL, env.API_BASE_URL, ...(env.CORS_ORIGIN ?? '').split(',')]) {
+    if (val && val.trim()) {
+      try {
+        origins.add(new URL(val.trim()).origin);
+      } catch {
+        origins.add(val.trim());
+      }
+    }
+  }
+  return Array.from(origins);
+}

@@ -1,0 +1,69 @@
+# ActionBridge Tool Reference (41 Tools)
+
+All tools enforce Zod v4 schema validation, tenant connection lookup, OAuth scope verification, rate limiting, and redacted audit logging. Write/destructive tools default to **disabled** on new MCP endpoints and **require explicit approval**.
+
+## YouTube (13 Tools)
+
+| Tool Name | Action | Required Scope / Auth | Description |
+| :--- | :--- | :--- | :--- |
+| `youtube_search_videos` | read | `youtube.readonly` or API Key | Search public YouTube videos |
+| `youtube_get_video` | read | `youtube.readonly` or API Key | Get metadata, duration, status, statistics |
+| `youtube_get_video_statistics` | read | `youtube.readonly` or API Key | Public view/like/comment counts for up to 25 videos |
+| `youtube_get_my_channel` | read | `youtube.readonly` | Connected user's YouTube channel metadata & totals |
+| `youtube_list_my_videos` | read | `youtube.readonly` | Recent uploads or top viewed videos from connected channel |
+| `youtube_list_playlists` | read | `youtube.readonly` | List owned or specified channel playlists |
+| `youtube_list_comments` | read | `youtube.readonly` or API Key | List video comment threads |
+| `youtube_list_comment_replies` | read | `youtube.readonly` or API Key | List replies to a parent comment |
+| `youtube_get_channel_analytics` | read | `yt-analytics.readonly` | Creator-only watch time, avg view duration, subscriber gains |
+| `youtube_update_video` | write | `youtube.force-ssl` | Update video title, description, tags, or visibility |
+| `youtube_manage_playlist` | write | `youtube.force-ssl` | Create playlist (defaults `private`) or add video |
+| `youtube_post_comment` | write | `youtube.force-ssl` | Post top-level comment or reply |
+| `youtube_upload_video` | write | `youtube.upload` | SSRF-checked HTTPS media fetch + Resumable Upload (defaults `private`) |
+
+## GitHub (10 Tools)
+
+| Tool Name | Action | Required Scope / Auth | Description |
+| :--- | :--- | :--- | :--- |
+| `github_list_repositories` | read | `public_repo` / `repo` / App / PAT | List accessible repositories |
+| `github_get_repository` | read | `public_repo` / `repo` / App / PAT | Read repository metadata |
+| `github_search_issues` | read | `public_repo` / `repo` / App / PAT | Search issues and PRs |
+| `github_list_pull_requests` | read | `public_repo` / `repo` / App / PAT | List repository pull requests |
+| `github_list_commits` | read | `public_repo` / `repo` / App / PAT | List commits on a branch/SHA |
+| `github_read_file` | read | `public_repo` / `repo` / App / PAT | Read UTF-8 file contents (<= 1 MB, path-traversal safe) |
+| `github_list_workflow_runs` | read | `public_repo` / `repo` / App / PAT | Read GitHub Actions workflow runs |
+| `github_create_issue` | write | `repo` / App / PAT | Create an issue (idempotent) |
+| `github_add_issue_comment` | write | `repo` / App / PAT | Comment on an issue or PR (idempotent) |
+| `github_create_branch` | write | `repo` / App / PAT | Create branch from base branch |
+
+## Notion (6 Tools)
+
+| Tool Name | Action | Required Scope / Auth | Description |
+| :--- | :--- | :--- | :--- |
+| `notion_search` | read | `notion:read_content` | Search shared pages & data sources |
+| `notion_get_page` | read | `notion:read_content` | Read page properties and child blocks |
+| `notion_query_data_source` | read | `notion:read_content` | Query `data_source_id` or resolve `databaseId` -> `data_sources[0]` |
+| `notion_create_page` | write | `notion:write_content` | Create page under shared page or data source |
+| `notion_append_blocks` | write | `notion:write_content` | Append formatted blocks to page |
+| `notion_update_page_properties` | write | `notion:write_content` | Update page properties or trash state |
+
+## Slack (5 Tools)
+
+| Tool Name | Action | Required Scope / Auth | Description |
+| :--- | :--- | :--- | :--- |
+| `slack_list_conversations` | read | `channels:read` (+ `groups:read` for private) | List accessible channels |
+| `slack_get_conversation_info` | read | `channels:read` | Read channel topic and metadata |
+| `slack_read_messages` | read | `channels:history` / `groups:history` | Read messages in channels the bot joined |
+| `slack_search_messages` | read | `search:read` (user token required) | Search workspace messages |
+| `slack_send_message` | write | `chat:write` | Send message or `threadTs` reply |
+
+## Google Calendar (7 Tools)
+
+| Tool Name | Action | Required Scope / Auth | Description |
+| :--- | :--- | :--- | :--- |
+| `gcal_list_calendars` | read | `calendar.readonly` / `calendar.events` | List accessible calendars |
+| `gcal_list_upcoming_events` | read | `calendar.readonly` / `calendar.events` | List upcoming events with timezone support |
+| `gcal_get_event` | read | `calendar.readonly` / `calendar.events` | Read single event details |
+| `gcal_check_availability` | read | `calendar.freebusy` / `calendar.readonly` | Query free/busy intervals |
+| `gcal_create_event` | write | `calendar.events` | Create event with IANA timezone check & duplicate guard |
+| `gcal_update_event` | write | `calendar.events` | Patch existing event |
+| `gcal_delete_event` | destructive | `calendar.events` | Delete calendar event |

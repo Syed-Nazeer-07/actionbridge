@@ -1,0 +1,24 @@
+{
+  "name": "@actionbridge/worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@actionbridge/db": "1.0.0",
+    "@actionbridge/mcp-server": "1.0.0",
+    "@actionbridge/providers": "1.0.0",
+    "@actionbridge/shared": "1.0.0",
+    "@actionbridge/workflows": "1.0.0",
+    "bullmq": "^6.7.8",
+    "ioredis": "^6.0.0",
+    "pino": "^9.7.0",
+    "zod": "^4.6.0"
+  }
+}

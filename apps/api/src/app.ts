@@ -1,0 +1,271 @@
+import cookie from '@fastify/cookie';
+import cors from '@fastify/cors';
+import helmet from '@fastify/helmet';
+import rateLimit from '@fastify/rate-limit';
+import { Queue } from 'bullmq';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { Redis } from 'ioredis';
+import { createDatabase, runMigrations, type DatabaseHandle } from '@actionbridge/db';
+import { ToolExecutionEngine } from '@actionbridge/mcp-server';
+import { createDefaultProviderRegistry, TokenManager } from '@actionbridge/providers';
+import { parseKeyringFromEnv, toSafeErrorPayload } from '@actionbridge/shared';
+import { WorkflowEngine } from '@actionbridge/workflows';
+import { getAllowedOrigins } from './auth.js';
+import type { ApiContext, QueueCheckResult } from './context.js';
+import { MetricsCollector } from './metrics.js';
+import { registerActivityRoutes } from './routes/activity.js';
+import { registerApprovalRoutes } from './routes/approvals.js';
+import { registerAuthRoutes } from './routes/auth.js';
+import { registerHealthRoutes } from './routes/health.js';
+import { registerIntegrationRoutes } from './routes/integrations.js';
+import { registerMcpRoutes } from './routes/mcp.js';
+import { registerToolRoutes } from './routes/tools.js';
+import { registerWebhookRoutes } from './routes/webhooks.js';
+import { registerWorkflowRoutes } from './routes/workflows.js';
+
+export interface CreateApiServerOptions {
+  dbHandle?: DatabaseHandle;
+  fetchImpl?: typeof fetch;
+  env?: NodeJS.ProcessEnv;
+  queueDriver?: 'redis' | 'memory';
+  loggerLevel?: string;
+}
+
+export interface ApiServerInstance {
+  app: FastifyInstance;
+  ctx: ApiContext;
+  close: () => Promise<void>;
+}
+
+export async function createApiServer(
+  options: CreateApiServerOptions = {}
+): Promise<ApiServerInstance> {
+  const env = options.env ?? process.env;
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const queueDriver =
+    options.queueDriver ?? (env.QUEUE_DRIVER === 'memory' ? 'memory' : 'redis');
+
+  const dbHandle = options.dbHandle ?? (await createDatabase(env.DATABASE_URL));
+  if (!options.dbHandle) {
+    await runMigrations(dbHandle);
+  }
+
+  const keyring = parseKeyringFromEnv(env);
+  const registry = createDefaultProviderRegistry();
+  const tokenManager = new TokenManager({ keyring, fetchImpl, env });
+  const toolEngine = new ToolExecutionEngine({
+    db: dbHandle.db,
+    registry,
+    keyring,
+    tokenManager,
+    fetchImpl,
+    env,
+  });
+  const workflowEngine = new WorkflowEngine({
+    db: dbHandle.db,
+    toolEngine,
+  });
+  const metrics = new MetricsCollector();
+
+  let redisConn: Redis | null = null;
+  let workflowQueue: Queue | null = null;
+
+  if (queueDriver === 'redis') {
+    const redisUrl = env.REDIS_URL ?? 'redis://127.0.0.1:6379';
+    redisConn = new Redis(redisUrl, {
+      maxRetriesPerRequest: null,
+      lazyConnect: true,
+      connectTimeout: 2000,
+    });
+    try {
+      await redisConn.connect();
+      workflowQueue = new Queue('actionbridge-workflow-runs', {
+        connection: redisConn as any,
+      });
+    } catch {
+      // Keep redisConn reference so /health honestly reports Redis disconnected
+    }
+  }
+
+  let dynamicPortBaseUrl: string | null = null;
+
+  const ctx: ApiContext = {
+    dbHandle,
+    db: dbHandle.db,
+    registry,
+    keyring,
+    tokenManager,
+    toolEngine,
+    workflowEngine,
+    metrics,
+    fetchImpl,
+    env,
+    getApiBaseUrl: () =>
+      (dynamicPortBaseUrl ?? env.API_BASE_URL ?? 'http://127.0.0.1:4000').replace(/\/$/, ''),
+    getAppBaseUrl: () => (env.APP_BASE_URL ?? 'http://127.0.0.1:3000').replace(/\/$/, ''),
+    dispatchWorkflowRun: async ({ runId, workflowId, userId, maxAttempts, backoffMs }) => {
+      if (queueDriver === 'redis' && workflowQueue && redisConn?.status === 'ready') {
+        await workflowQueue.add(
+          'execute-workflow-run',
+          { runId, workflowId, userId },
+          {
+            jobId: runId,
+            attempts: maxAttempts ?? 3,
+            backoff: {
+              type: 'exponential',
+              delay: backoffMs ?? 1000,
+            },
+            removeOnComplete: 500,
+            removeOnFail: 1000,
+          }
+        );
+        return;
+      }
+
+      // Synchronous bounded retry execution when running in memory mode or without Redis worker
+      const attempts = maxAttempts ?? 3;
+      const baseDelay = Math.min(backoffMs ?? 50, 250);
+      for (let i = 1; i <= attempts; i++) {
+        const res = await workflowEngine.executeRun(runId);
+        if (res.status !== 'retrying') return;
+        await new Promise((resolve) => setTimeout(resolve, baseDelay * 2 ** (i - 1)));
+      }
+    },
+    checkQueueHealth: async (): Promise<QueueCheckResult> => {
+      if (queueDriver === 'memory') {
+        return { driver: 'memory', ok: true, latencyMs: 0 };
+      }
+      if (!redisConn) {
+        return { driver: 'redis', ok: false, error: 'Redis client not created' };
+      }
+      const started = Date.now();
+      try {
+        await redisConn.ping();
+        return { driver: 'redis', ok: true, latencyMs: Date.now() - started };
+      } catch (err) {
+        return {
+          driver: 'redis',
+          ok: false,
+          latencyMs: Date.now() - started,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    },
+  };
+
+  const app = Fastify({
+    trustProxy: true,
+    bodyLimit: 4 * 1024 * 1024,
+    logger: {
+      level: options.loggerLevel ?? env.LOG_LEVEL ?? (env.NODE_ENV === 'test' ? 'silent' : 'info'),
+      redact: {
+        paths: [
+          'req.headers.authorization',
+          'req.headers.cookie',
+          'req.headers["x-csrf-token"]',
+          '*.password',
+          '*.accessToken',
+          '*.refreshToken',
+          '*.plainToken',
+        ],
+        censor: '[REDACTED]',
+      },
+    },
+  });
+
+  // Update dynamic base URL when listening on ephemeral test ports
+  app.addHook('onListen', async () => {
+    const addr = app.server.address();
+    if (addr && typeof addr === 'object' && !env.API_BASE_URL) {
+      dynamicPortBaseUrl = `http://127.0.0.1:${addr.port}`;
+    }
+  });
+
+  app.addContentTypeParser(
+    'application/x-www-form-urlencoded',
+    { parseAs: 'string' },
+    (_req, body, done) => {
+      try {
+        const params = new URLSearchParams(String(body));
+        const obj: Record<string, string> = {};
+        for (const [k, v] of params.entries()) {
+          obj[k] = v;
+        }
+        done(null, obj);
+      } catch (err) {
+        done(err as Error);
+      }
+    }
+  );
+
+  await app.register(helmet, {
+    contentSecurityPolicy: false,
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+  });
+
+  const allowedOrigins = getAllowedOrigins(env);
+  await app.register(cors, {
+    origin: (origin, cb) => {
+      if (!origin || allowedOrigins.includes(origin)) {
+        cb(null, true);
+      } else {
+        cb(null, false);
+      }
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: [
+      'Authorization',
+      'Content-Type',
+      'Accept',
+      'X-CSRF-Token',
+      'Mcp-Session-Id',
+      'MCP-Protocol-Version',
+      'Last-Event-ID',
+    ],
+    exposedHeaders: ['Mcp-Session-Id', 'WWW-Authenticate'],
+  });
+
+  await app.register(cookie);
+  await app.register(rateLimit, {
+    global: true,
+    max: 300,
+    timeWindow: '1 minute',
+  });
+
+  app.addHook('onResponse', async (request, reply) => {
+    const route = request.routeOptions?.url ?? request.url.split('?')[0] ?? 'unknown';
+    ctx.metrics.incHttp(request.method, route, reply.statusCode);
+  });
+
+  app.setErrorHandler((err, request, reply) => {
+    const safe = toSafeErrorPayload(err);
+    if (safe.statusCode >= 500) {
+      request.log.error({ err }, 'Unhandled API error');
+    }
+    return reply.code(safe.statusCode).send(safe.body);
+  });
+
+  await registerHealthRoutes(app, ctx);
+  await registerAuthRoutes(app, ctx);
+  await registerIntegrationRoutes(app, ctx);
+  await registerMcpRoutes(app, ctx);
+  await registerToolRoutes(app, ctx);
+  await registerApprovalRoutes(app, ctx);
+  await registerActivityRoutes(app, ctx);
+  await registerWorkflowRoutes(app, ctx);
+  await registerWebhookRoutes(app, ctx);
+
+  return {
+    app,
+    ctx,
+    close: async () => {
+      await app.close().catch(() => undefined);
+      if (workflowQueue) await workflowQueue.close().catch(() => undefined);
+      if (redisConn) await redisConn.quit().catch(() => undefined);
+      if (!options.dbHandle) {
+        await dbHandle.close().catch(() => undefined);
+      }
+    },
+  };
+}

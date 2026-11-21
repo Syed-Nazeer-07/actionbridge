@@ -1,0 +1,145 @@
+import { Queue, Worker, type Job } from 'bullmq';
+import { Redis } from 'ioredis';
+import type { Logger } from 'pino';
+import type { WorkflowEngine } from '@actionbridge/workflows';
+
+export const WORKFLOW_QUEUE_NAME = 'actionbridge-workflow-runs';
+
+export interface WorkflowJobPayload {
+  runId: string;
+  workflowId: string;
+  userId: string;
+}
+
+export interface QueueHealthStatus {
+  driver: 'redis' | 'memory';
+  ok: boolean;
+  latencyMs?: number;
+  error?: string;
+}
+
+export class WorkflowQueueManager {
+  private readonly driver: 'redis' | 'memory';
+  private readonly redisUrl: string;
+  private readonly workflowEngine: WorkflowEngine;
+  private readonly logger: Logger;
+  private connection: Redis | null = null;
+  private queue: Queue<WorkflowJobPayload> | null = null;
+  private worker: Worker<WorkflowJobPayload> | null = null;
+
+  constructor(options: {
+    driver?: 'redis' | 'memory';
+    redisUrl?: string;
+    workflowEngine: WorkflowEngine;
+    logger: Logger;
+  }) {
+    this.driver = options.driver ?? (process.env.QUEUE_DRIVER === 'memory' ? 'memory' : 'redis');
+    this.redisUrl = options.redisUrl ?? process.env.REDIS_URL ?? 'redis://127.0.0.1:6379';
+    this.workflowEngine = options.workflowEngine;
+    this.logger = options.logger;
+  }
+
+  async startWorker(): Promise<void> {
+    if (this.driver === 'memory') {
+      this.logger.info('Worker started in in-memory queue mode (QUEUE_DRIVER=memory).');
+      return;
+    }
+
+    this.connection = new Redis(this.redisUrl, {
+      maxRetriesPerRequest: null,
+      enableReadyCheck: true,
+      lazyConnect: true,
+    });
+
+    await this.connection.connect();
+
+    this.queue = new Queue<WorkflowJobPayload>(WORKFLOW_QUEUE_NAME, {
+      connection: this.connection as any,
+    });
+
+    this.worker = new Worker<WorkflowJobPayload>(
+      WORKFLOW_QUEUE_NAME,
+      async (job: Job<WorkflowJobPayload>) => {
+        const res = await this.workflowEngine.executeRun(job.data.runId);
+        if (res.status === 'retrying') {
+          throw new Error(res.errorMessage || 'Workflow run marked for retry');
+        }
+        return res;
+      },
+      {
+        connection: this.connection as any,
+        concurrency: 5,
+      }
+    );
+
+    this.worker.on('failed', (job, err) => {
+      this.logger.warn(
+        { jobId: job?.id, runId: job?.data?.runId, err: err.message },
+        'Workflow job attempt failed'
+      );
+    });
+
+    this.worker.on('completed', (job) => {
+      this.logger.info({ jobId: job.id, runId: job.data.runId }, 'Workflow job completed');
+    });
+
+    this.logger.info({ queue: WORKFLOW_QUEUE_NAME }, 'BullMQ worker listening on Redis');
+  }
+
+  async enqueueRun(
+    payload: WorkflowJobPayload,
+    options?: { maxAttempts?: number; backoffMs?: number }
+  ): Promise<void> {
+    if (this.driver === 'memory' || !this.queue) {
+      // Execute with deterministic bounded retry loop in memory mode
+      const maxAttempts = options?.maxAttempts ?? 3;
+      const baseBackoff = options?.backoffMs ?? 50;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        const res = await this.workflowEngine.executeRun(payload.runId);
+        if (res.status !== 'retrying') {
+          return;
+        }
+        await new Promise((r) => setTimeout(r, Math.min(2000, baseBackoff * 2 ** (attempt - 1))));
+      }
+      return;
+    }
+
+    await this.queue.add('execute-workflow-run', payload, {
+      jobId: payload.runId,
+      attempts: options?.maxAttempts ?? 3,
+      backoff: {
+        type: 'exponential',
+        delay: options?.backoffMs ?? 1000,
+      },
+      removeOnComplete: 500,
+      removeOnFail: 1000,
+    });
+  }
+
+  async checkHealth(): Promise<QueueHealthStatus> {
+    if (this.driver === 'memory') {
+      return { driver: 'memory', ok: true, latencyMs: 0 };
+    }
+    if (!this.connection) {
+      return { driver: 'redis', ok: false, error: 'Redis connection not initialized' };
+    }
+    const started = Date.now();
+    try {
+      await this.connection.ping();
+      return { driver: 'redis', ok: true, latencyMs: Date.now() - started };
+    } catch (err) {
+      return {
+        driver: 'redis',
+        ok: false,
+        latencyMs: Date.now() - started,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  async close(): Promise<void> {
+    if (this.worker) await this.worker.close().catch(() => undefined);
+    if (this.queue) await this.queue.close().catch(() => undefined);
+    if (this.connection) await this.connection.quit().catch(() => undefined);
+  }
+}

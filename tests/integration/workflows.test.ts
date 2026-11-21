@@ -1,0 +1,348 @@
+import { createHmac } from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
+import { buildConnectionAad, providerConnections } from '@actionbridge/db';
+import {
+  NOTION_SCOPE_READ,
+  NOTION_SCOPE_WRITE,
+  SLACK_SCOPE_CHANNELS_READ,
+  SLACK_SCOPE_CHAT_WRITE,
+  YOUTUBE_SCOPE_READONLY,
+} from '@actionbridge/providers';
+import { encryptSecret, parseKeyringFromEnv } from '@actionbridge/shared';
+import { createTestServer, registerTestUser } from './helpers.js';
+
+describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent Retries', () => {
+  it('executes Workflow 1 (GitHub issue webhook -> transform -> Slack message) with HMAC verification and delivery dedupe', async () => {
+    const slackPosts: Array<{ channel: string; text: string }> = [];
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url === 'https://slack.com/api/chat.postMessage') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { channel: string; text: string };
+        slackPosts.push(body);
+        return new Response(
+          JSON.stringify({ ok: true, channel: body.channel, ts: '1700001234.0001', message: { text: body.text } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    const bundle = await createTestServer({ fetchImpl: mockFetch });
+    try {
+      const user = await registerTestUser(bundle.baseUrl, {
+        email: 'wf1@actionbridge.dev',
+        name: 'WF1 Tester',
+        password: 'StrongPassword123!',
+      });
+      const keyring = parseKeyringFromEnv(bundle.server.ctx.env);
+
+      // Connect Slack for user
+      const encSlack = encryptSecret(
+        'xoxb-wf1-test-token',
+        buildConnectionAad(user.userId, 'slack'),
+        keyring
+      );
+      await bundle.dbHandle.db.insert(providerConnections).values({
+        userId: user.userId,
+        provider: 'slack',
+        authMethod: 'bot_token',
+        status: 'connected',
+        externalAccountId: 'T_WF1',
+        externalAccountName: 'WF1 Slack',
+        scopes: [SLACK_SCOPE_CHANNELS_READ, SLACK_SCOPE_CHAT_WRITE],
+        encryptedAccessToken: encSlack.ciphertext,
+        encryptionKeyVersion: encSlack.keyVersion,
+      });
+
+      // Create GitHub Issue -> Slack workflow
+      const createRes = await fetch(`${bundle.baseUrl}/api/workflows`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: user.cookie,
+          'X-CSRF-Token': user.csrfToken,
+        },
+        body: JSON.stringify({
+          name: 'GitHub Issue -> Slack',
+          triggerType: 'webhook_github',
+          triggerConfig: { event: 'issues', action: 'opened' },
+          steps: [
+            {
+              id: 'format',
+              name: 'Format Message',
+              type: 'transform',
+              outputTemplate: {
+                text: 'Issue #{{trigger.issue.number}} in {{trigger.repository.full_name}}: {{trigger.issue.title}}',
+              },
+            },
+            {
+              id: 'check_title',
+              name: 'Ensure title exists',
+              type: 'condition',
+              rules: [{ path: 'trigger.issue.title', operator: 'exists' }],
+              matchMode: 'all',
+              onFalse: 'halt',
+            },
+            {
+              id: 'post_slack',
+              name: 'Notify Slack',
+              type: 'action',
+              provider: 'slack',
+              toolName: 'slack_send_message',
+              inputMapping: {
+                channelId: 'C_DEV_ALERTS',
+                text: '{{steps.format.data.text}}',
+              },
+            },
+          ],
+        }),
+      });
+      expect(createRes.status).toBe(201);
+      const { workflow } = (await createRes.json()) as { workflow: { id: string } };
+
+      const rawPayload = JSON.stringify({
+        action: 'opened',
+        issue: { number: 42, title: 'Fix OAuth redirect edge case' },
+        repository: { full_name: 'acme/actionbridge' },
+      });
+
+      // Invalid HMAC signature must return 401
+      const badSigRes = await fetch(`${bundle.baseUrl}/api/webhooks/github`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-GitHub-Event': 'issues',
+          'X-GitHub-Delivery': 'deliv-100',
+          'X-Hub-Signature-256': 'sha256=deadbeef',
+        },
+        body: rawPayload,
+      });
+      expect(badSigRes.status).toBe(401);
+      expect(slackPosts.length).toBe(0);
+
+      // Valid HMAC signature triggers workflow
+      const validSig =
+        'sha256=' +
+        createHmac('sha256', 'test-github-webhook-secret').update(rawPayload).digest('hex');
+
+      const goodRes = await fetch(`${bundle.baseUrl}/api/webhooks/github`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-GitHub-Event': 'issues',
+          'X-GitHub-Delivery': 'deliv-100',
+          'X-Hub-Signature-256': validSig,
+        },
+        body: rawPayload,
+      });
+      expect(goodRes.status).toBe(200);
+      expect(slackPosts.length).toBe(1);
+      expect(slackPosts[0]!.text).toBe(
+        'Issue #42 in acme/actionbridge: Fix OAuth redirect edge case'
+      );
+
+      // Replaying the same X-GitHub-Delivery is deduplicated
+      const dupRes = await fetch(`${bundle.baseUrl}/api/webhooks/github`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-GitHub-Event': 'issues',
+          'X-GitHub-Delivery': 'deliv-100',
+          'X-Hub-Signature-256': validSig,
+        },
+        body: rawPayload,
+      });
+      expect(dupRes.status).toBe(200);
+      expect(slackPosts.length).toBe(1);
+
+      const runsRes = await fetch(`${bundle.baseUrl}/api/workflows/${workflow.id}/runs`, {
+        headers: { Cookie: user.cookie },
+      });
+      const runsData = (await runsRes.json()) as {
+        runs: Array<{ status: string; steps: Array<{ stepId: string; status: string }> }>;
+      };
+      expect(runsData.runs[0]!.status).toBe('succeeded');
+      expect(runsData.runs[0]!.steps.map((s) => `${s.stepId}:${s.status}`)).toEqual([
+        'format:succeeded',
+        'check_title:succeeded',
+        'post_slack:succeeded',
+      ]);
+    } finally {
+      await bundle.close();
+    }
+  });
+
+  it('executes Workflow 2 (YouTube -> Notion) with transient step failure, automatic retry, and step idempotency (does not re-run step 1)', async () => {
+    let youtubeChannelsCallCount = 0;
+    let notionCreateAttempt = 0;
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+
+      if (url.startsWith('https://www.googleapis.com/youtube/v3/channels')) {
+        youtubeChannelsCallCount += 1;
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: 'UC_WF2',
+                snippet: { title: 'Creator Lab' },
+                contentDetails: { relatedPlaylists: { uploads: 'UU_WF2' } },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      if (url.startsWith('https://www.googleapis.com/youtube/v3/playlistItems')) {
+        return new Response(
+          JSON.stringify({ items: [{ contentDetails: { videoId: 'vid_wf2_1' } }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      if (url.startsWith('https://www.googleapis.com/youtube/v3/videos')) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: 'vid_wf2_1',
+                snippet: { title: 'MCP Architecture Deep Dive', publishedAt: '2026-11-19T00:00:00Z' },
+                statistics: { viewCount: '4200', likeCount: '310', commentCount: '18' },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      if (url === 'https://api.notion.com/v1/pages') {
+        notionCreateAttempt += 1;
+        // Inject 503 failure on first attempt (and http-client retries inside + workflow retry)
+        // Return 500 on first 2 fetch attempts (http-client does not retry POST when idempotentRequest is false!)
+        if (notionCreateAttempt === 1) {
+          return new Response(JSON.stringify({ message: 'Notion temporarily unavailable' }), {
+            status: 503,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(
+          JSON.stringify({ id: 'notion_page_created_1', url: 'https://notion.so/report-1' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      return new Response('Not found', { status: 404 });
+    };
+
+    const bundle = await createTestServer({ fetchImpl: mockFetch });
+    try {
+      const user = await registerTestUser(bundle.baseUrl, {
+        email: 'wf2@actionbridge.dev',
+        name: 'WF2 Tester',
+        password: 'StrongPassword123!',
+      });
+      const keyring = parseKeyringFromEnv(bundle.server.ctx.env);
+
+      for (const [provider, scopes] of [
+        ['youtube', [YOUTUBE_SCOPE_READONLY]],
+        ['notion', [NOTION_SCOPE_READ, NOTION_SCOPE_WRITE]],
+      ] as const) {
+        const enc = encryptSecret(
+          `tok_${provider}`,
+          buildConnectionAad(user.userId, provider),
+          keyring
+        );
+        await bundle.dbHandle.db.insert(providerConnections).values({
+          userId: user.userId,
+          provider,
+          authMethod: 'oauth2',
+          status: 'connected',
+          externalAccountId: `ext_${provider}`,
+          externalAccountName: `${provider} Account`,
+          scopes: [...scopes],
+          encryptedAccessToken: enc.ciphertext,
+          encryptionKeyVersion: enc.keyVersion,
+        });
+      }
+
+      const wfRes = await fetch(`${bundle.baseUrl}/api/workflows`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: user.cookie,
+          'X-CSRF-Token': user.csrfToken,
+        },
+        body: JSON.stringify({
+          name: 'YouTube Daily Stats -> Notion',
+          triggerType: 'schedule',
+          triggerConfig: { cron: '0 8 * * *' },
+          retryPolicy: { maxAttempts: 3, backoffMs: 20, backoffType: 'exponential' },
+          steps: [
+            {
+              id: 'fetch_yt',
+              name: 'Fetch YouTube Videos',
+              type: 'action',
+              provider: 'youtube',
+              toolName: 'youtube_list_my_videos',
+              inputMapping: { maxResults: 5, sortBy: 'views' },
+            },
+            {
+              id: 'build_doc',
+              name: 'Format Report',
+              type: 'transform',
+              outputTemplate: {
+                title: 'YT Report: {{steps.fetch_yt.data.channelTitle}}',
+                markdown:
+                  '# {{steps.fetch_yt.data.videos[0].title}}\nViews: {{steps.fetch_yt.data.videos[0].viewCount}}',
+              },
+            },
+            {
+              id: 'save_notion',
+              name: 'Create Notion Page',
+              type: 'action',
+              provider: 'notion',
+              toolName: 'notion_create_page',
+              inputMapping: {
+                parentPageId: '11111111-1111-1111-1111-111111111111',
+                title: '{{steps.build_doc.data.title}}',
+                contentMarkdown: '{{steps.build_doc.data.markdown}}',
+              },
+            },
+          ],
+        }),
+      });
+      expect(wfRes.status).toBe(201);
+      const { workflow } = (await wfRes.json()) as { workflow: { id: string } };
+
+      const runRes = await fetch(`${bundle.baseUrl}/api/workflows/${workflow.id}/run`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: user.cookie,
+          'X-CSRF-Token': user.csrfToken,
+        },
+        body: JSON.stringify({}),
+      });
+      expect(runRes.status).toBe(200);
+      const runData = (await runRes.json()) as {
+        run: { status: string; attempt: number };
+        steps: Array<{ stepId: string; status: string; attempt: number }>;
+      };
+
+      expect(runData.run.status).toBe('succeeded');
+      expect(runData.run.attempt).toBe(2); // Attempt 1 failed at Notion step; Attempt 2 succeeded!
+      expect(youtubeChannelsCallCount).toBe(1); // Step 1 was NOT re-executed on retry!
+      expect(notionCreateAttempt).toBe(2);
+
+      const stepMap = new Map(runData.steps.map((s) => [s.stepId, s]));
+      expect(stepMap.get('fetch_yt')?.attempt).toBe(1);
+      expect(stepMap.get('save_notion')?.attempt).toBe(2);
+    } finally {
+      await bundle.close();
+    }
+  });
+});

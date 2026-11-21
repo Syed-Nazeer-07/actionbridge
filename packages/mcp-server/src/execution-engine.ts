@@ -1,0 +1,609 @@
+import { randomUUID } from 'node:crypto';
+import { and, eq, gt } from 'drizzle-orm';
+import { z } from 'zod';
+import {
+  actionApprovals,
+  executionLogs,
+  idempotencyKeys,
+  mcpEndpoints,
+  providerConnections,
+  toolPolicies,
+  type AppDatabase,
+} from '@actionbridge/db';
+import {
+  hasRequiredScopes,
+  ProviderRegistry,
+  TokenManager,
+} from '@actionbridge/providers';
+import {
+  AppError,
+  hashArguments,
+  hashToken,
+  parseKeyringFromEnv,
+  redactSecrets,
+  redactString,
+  toSafeErrorPayload,
+  type ExecutionLogStatus,
+  type ExecutionSource,
+  type KeyringConfig,
+  type ProviderId,
+} from '@actionbridge/shared';
+import { InMemoryToolRateLimiter } from './rate-limiter.js';
+
+export interface ExecuteToolParams {
+  userId: string;
+  toolName: string;
+  rawArguments: Record<string, unknown>;
+  source: ExecutionSource;
+  endpointId?: string;
+  mcpTokenId?: string;
+  mcpTokenAllowedProviders?: ProviderId[];
+  mcpTokenScopes?: string[];
+  workflowRunId?: string;
+  correlationId?: string;
+  skipApprovalGate?: boolean;
+}
+
+export interface ExecuteToolResult {
+  ok: true;
+  toolName: string;
+  provider: ProviderId;
+  durationMs: number;
+  data: unknown;
+  approvalId?: string;
+  idempotentReplay?: boolean;
+  correlationId: string;
+}
+
+function summarizeForLog(value: unknown, maxBytes = 8192): Record<string, unknown> {
+  const redacted = redactSecrets(value);
+  try {
+    const serialized = JSON.stringify(redacted);
+    if (serialized.length <= maxBytes) {
+      return typeof redacted === 'object' && redacted !== null && !Array.isArray(redacted)
+        ? (redacted as Record<string, unknown>)
+        : { value: redacted };
+    }
+    return {
+      truncated: true,
+      bytes: serialized.length,
+      preview: serialized.slice(0, maxBytes),
+    };
+  } catch {
+    return { unserializable: true };
+  }
+}
+
+export class ToolExecutionEngine {
+  private readonly db: AppDatabase;
+  private readonly registry: ProviderRegistry;
+  private readonly tokenManager: TokenManager;
+  private readonly rateLimiter: InMemoryToolRateLimiter;
+  private readonly fetchImpl: typeof fetch;
+  private readonly env: NodeJS.ProcessEnv;
+
+  constructor(options: {
+    db: AppDatabase;
+    registry: ProviderRegistry;
+    keyring?: KeyringConfig;
+    tokenManager?: TokenManager;
+    rateLimiter?: InMemoryToolRateLimiter;
+    fetchImpl?: typeof fetch;
+    env?: NodeJS.ProcessEnv;
+  }) {
+    this.db = options.db;
+    this.registry = options.registry;
+    this.env = options.env ?? process.env;
+    this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    const keyring = options.keyring ?? parseKeyringFromEnv(this.env);
+    this.tokenManager =
+      options.tokenManager ??
+      new TokenManager({ keyring, fetchImpl: this.fetchImpl, env: this.env });
+    this.rateLimiter = options.rateLimiter ?? new InMemoryToolRateLimiter();
+  }
+
+  async executeTool(params: ExecuteToolParams): Promise<ExecuteToolResult> {
+    const startedAt = Date.now();
+    const correlationId = params.correlationId ?? randomUUID();
+    const tool = this.registry.getTool(params.toolName);
+
+    if (!tool) {
+      throw new AppError({
+        code: 'NOT_FOUND',
+        statusCode: 404,
+        safeMessage: `Unknown tool "${params.toolName}".`,
+      });
+    }
+
+    const adapter = this.registry.getProvider(tool.provider);
+    if (!adapter) {
+      throw new AppError({
+        code: 'INTERNAL_ERROR',
+        statusCode: 500,
+        safeMessage: `Provider adapter for "${tool.provider}" is not registered.`,
+      });
+    }
+
+    const rawArgs = params.rawArguments ?? {};
+    const approvalIdRaw =
+      typeof rawArgs._approvalId === 'string' && rawArgs._approvalId.trim()
+        ? rawArgs._approvalId.trim()
+        : undefined;
+    const idempotencyKeyRaw =
+      typeof rawArgs._idempotencyKey === 'string' && rawArgs._idempotencyKey.trim()
+        ? rawArgs._idempotencyKey.trim()
+        : undefined;
+
+    const candidateArgs: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(rawArgs)) {
+      if (k !== '_approvalId' && k !== '_idempotencyKey') {
+        candidateArgs[k] = v;
+      }
+    }
+
+    const writeLog = async (logData: {
+      status: ExecutionLogStatus;
+      requestSummary?: Record<string, unknown>;
+      responseSummary?: Record<string, unknown>;
+      errorCode?: string;
+      safeErrorMessage?: string;
+      internalErrorDetails?: unknown;
+      approvalId?: string;
+    }) => {
+      await this.db.insert(executionLogs).values({
+        userId: params.userId,
+        source: params.source,
+        endpointId: params.endpointId ?? null,
+        mcpTokenId: params.mcpTokenId ?? null,
+        workflowRunId: params.workflowRunId ?? null,
+        provider: tool.provider,
+        toolName: tool.name,
+        actionType: tool.actionType,
+        status: logData.status,
+        durationMs: Math.max(0, Date.now() - startedAt),
+        requestSummary: logData.requestSummary ?? summarizeForLog(candidateArgs),
+        responseSummary: logData.responseSummary ?? null,
+        errorCode: logData.errorCode ?? null,
+        safeErrorMessage: logData.safeErrorMessage
+          ? redactString(logData.safeErrorMessage)
+          : null,
+        internalErrorDetails: logData.internalErrorDetails
+          ? summarizeForLog(logData.internalErrorDetails)
+          : null,
+        approvalId: logData.approvalId ?? null,
+        correlationId,
+      });
+    };
+
+    try {
+      // 1. Resolve endpoint & policy
+      let endpoint: typeof mcpEndpoints.$inferSelect | undefined;
+      if (params.endpointId) {
+        const [ep] = await this.db
+          .select()
+          .from(mcpEndpoints)
+          .where(
+            and(eq(mcpEndpoints.id, params.endpointId), eq(mcpEndpoints.userId, params.userId))
+          )
+          .limit(1);
+        if (!ep) {
+          throw new AppError({
+            code: 'FORBIDDEN',
+            statusCode: 403,
+            safeMessage: 'MCP endpoint does not exist or belongs to another account.',
+          });
+        }
+        endpoint = ep;
+        if (!endpoint.enabled) {
+          throw new AppError({
+            code: 'FORBIDDEN',
+            statusCode: 403,
+            safeMessage: 'This MCP endpoint is currently disabled.',
+          });
+        }
+        if (
+          endpoint.allowedProviders.length > 0 &&
+          !endpoint.allowedProviders.includes(tool.provider)
+        ) {
+          throw new AppError({
+            code: 'FORBIDDEN',
+            statusCode: 403,
+            safeMessage: `Provider "${tool.provider}" is not permitted on this MCP endpoint.`,
+          });
+        }
+      } else {
+        const [defaultEp] = await this.db
+          .select()
+          .from(mcpEndpoints)
+          .where(eq(mcpEndpoints.userId, params.userId))
+          .limit(1);
+        endpoint = defaultEp;
+      }
+
+      // 2. Token-level provider and scope permissions (for MCP)
+      if (
+        params.mcpTokenAllowedProviders &&
+        params.mcpTokenAllowedProviders.length > 0 &&
+        !params.mcpTokenAllowedProviders.includes(tool.provider)
+      ) {
+        throw new AppError({
+          code: 'FORBIDDEN',
+          statusCode: 403,
+          safeMessage: `MCP token does not permit access to provider "${tool.provider}".`,
+        });
+      }
+
+      if (params.mcpTokenScopes && params.mcpTokenScopes.length > 0) {
+        const hasWriteScope =
+          params.mcpTokenScopes.includes('mcp:tools') ||
+          params.mcpTokenScopes.includes('mcp:write');
+        const hasReadScope =
+          hasWriteScope || params.mcpTokenScopes.includes('mcp:read');
+
+        if (tool.actionType === 'read' && !hasReadScope) {
+          throw new AppError({
+            code: 'FORBIDDEN_SCOPE',
+            statusCode: 403,
+            safeMessage: 'MCP token lacks mcp:read or mcp:tools scope.',
+          });
+        }
+        if (tool.actionType !== 'read' && !hasWriteScope) {
+          throw new AppError({
+            code: 'FORBIDDEN_SCOPE',
+            statusCode: 403,
+            safeMessage: 'MCP token is read-only (mcp:read) and cannot invoke write tools.',
+          });
+        }
+      }
+
+      // 3. Tool policy lookup
+      let policy: typeof toolPolicies.$inferSelect | undefined;
+      if (endpoint) {
+        const [p] = await this.db
+          .select()
+          .from(toolPolicies)
+          .where(
+            and(eq(toolPolicies.endpointId, endpoint.id), eq(toolPolicies.toolName, tool.name))
+          )
+          .limit(1);
+        policy = p;
+      }
+
+      if (params.source === 'mcp' && (!policy || !policy.enabled)) {
+        throw new AppError({
+          code: 'FORBIDDEN',
+          statusCode: 403,
+          safeMessage: `Tool "${tool.name}" is disabled in your MCP endpoint policy.`,
+        });
+      }
+
+      // 4. Per-user per-tool sliding-window rate limit
+      const maxPerMinute = policy?.maxCallsPerMinute ?? 30;
+      const rate = this.rateLimiter.checkAndRecord(params.userId, tool.name, maxPerMinute);
+      if (!rate.allowed) {
+        await writeLog({
+          status: 'rate_limited',
+          errorCode: 'RATE_LIMITED',
+          safeErrorMessage: `Rate limit exceeded (${maxPerMinute} calls/min) for ${tool.name}.`,
+        });
+        throw new AppError({
+          code: 'RATE_LIMITED',
+          statusCode: 429,
+          safeMessage: `Rate limit exceeded for "${tool.name}". Retry in ${rate.retryAfterSeconds}s.`,
+          retryable: true,
+          retryAfterSeconds: rate.retryAfterSeconds,
+        });
+      }
+
+      // 5. Zod input validation
+      const parsed = tool.inputSchema.safeParse(candidateArgs);
+      if (!parsed.success) {
+        const issueText = parsed.error.issues
+          .map((i: z.core.$ZodIssue) => `${i.path.join('.') || 'input'}: ${i.message}`)
+          .join('; ');
+        throw new AppError({
+          code: 'VALIDATION_ERROR',
+          statusCode: 400,
+          safeMessage: `Invalid arguments for "${tool.name}": ${issueText}`,
+        });
+      }
+      const validatedArgs = parsed.data as Record<string, unknown>;
+      const argsHash = hashArguments(validatedArgs);
+
+      // 6. Load tenant-isolated provider connection and validate scopes
+      const [connection] = await this.db
+        .select()
+        .from(providerConnections)
+        .where(
+          and(
+            eq(providerConnections.userId, params.userId),
+            eq(providerConnections.provider, tool.provider)
+          )
+        )
+        .limit(1);
+
+      if (!connection || connection.status !== 'connected') {
+        throw new AppError({
+          code: 'CONNECTION_NOT_READY',
+          statusCode: 400,
+          safeMessage: connection
+            ? `${adapter.displayName} connection status is "${connection.status}". Reconnect in Integrations.`
+            : `${adapter.displayName} is not connected. Connect it in Integrations first.`,
+        });
+      }
+
+      const scopeCheck = hasRequiredScopes(tool, connection.scopes ?? []);
+      if (!scopeCheck.ok) {
+        throw new AppError({
+          code: 'FORBIDDEN_SCOPE',
+          statusCode: 403,
+          safeMessage: `${adapter.displayName} connection lacks required scope(s): ${scopeCheck.missingScopes.join(', ')}`,
+        });
+      }
+
+      // 7. Server-enforced human approval gate for consequential actions
+      const requireApproval =
+        !params.skipApprovalGate &&
+        (policy
+          ? policy.requireApproval || (Boolean(endpoint?.requireApprovalForWrites) && tool.actionType !== 'read')
+          : tool.requiresApprovalByDefault || (Boolean(endpoint?.requireApprovalForWrites) && tool.actionType !== 'read'));
+
+      let consumedApprovalId: string | undefined;
+
+      if (requireApproval) {
+        if (approvalIdRaw) {
+          const [existingApproval] = await this.db
+            .select()
+            .from(actionApprovals)
+            .where(
+              and(
+                eq(actionApprovals.id, approvalIdRaw),
+                eq(actionApprovals.userId, params.userId)
+              )
+            )
+            .limit(1);
+
+          if (!existingApproval) {
+            throw new AppError({
+              code: 'APPROVAL_INVALID',
+              statusCode: 403,
+              safeMessage: 'Approval record not found for your account.',
+            });
+          }
+
+          if (existingApproval.toolName !== tool.name) {
+            throw new AppError({
+              code: 'APPROVAL_INVALID',
+              statusCode: 403,
+              safeMessage: `Approval ${approvalIdRaw} belongs to "${existingApproval.toolName}", not "${tool.name}".`,
+            });
+          }
+
+          if (existingApproval.argumentsHash !== argsHash) {
+            throw new AppError({
+              code: 'APPROVAL_INVALID',
+              statusCode: 403,
+              safeMessage:
+                'Approval arguments mismatch: exact arguments must match the approved action.',
+            });
+          }
+
+          const now = new Date();
+          if (existingApproval.expiresAt <= now) {
+            await this.db
+              .update(actionApprovals)
+              .set({ status: 'expired' })
+              .where(eq(actionApprovals.id, existingApproval.id));
+            throw new AppError({
+              code: 'APPROVAL_INVALID',
+              statusCode: 403,
+              safeMessage: 'Approval has expired. Request a fresh approval.',
+            });
+          }
+
+          if (existingApproval.status !== 'approved') {
+            throw new AppError({
+              code: 'APPROVAL_INVALID',
+              statusCode: 403,
+              safeMessage: `Approval status is "${existingApproval.status}" and cannot be executed.`,
+            });
+          }
+
+          const updated = await this.db
+            .update(actionApprovals)
+            .set({ status: 'consumed', consumedAt: now })
+            .where(
+              and(
+                eq(actionApprovals.id, existingApproval.id),
+                eq(actionApprovals.userId, params.userId),
+                eq(actionApprovals.status, 'approved'),
+                gt(actionApprovals.expiresAt, now)
+              )
+            )
+            .returning({ id: actionApprovals.id });
+
+          if (updated.length === 0) {
+            throw new AppError({
+              code: 'APPROVAL_INVALID',
+              statusCode: 403,
+              safeMessage: 'Approval was already consumed or expired.',
+            });
+          }
+          consumedApprovalId = existingApproval.id;
+        } else {
+          const ttlMinutes = Number(this.env.APPROVAL_TTL_MINUTES ?? '10');
+          const expiresAt = new Date(Date.now() + ttlMinutes * 60_000);
+          const summary = tool.summarizeAction(validatedArgs);
+
+          const [createdApproval] = await this.db
+            .insert(actionApprovals)
+            .values({
+              userId: params.userId,
+              endpointId: endpoint?.id ?? null,
+              provider: tool.provider,
+              toolName: tool.name,
+              riskLevel: tool.actionType,
+              argumentsHash: argsHash,
+              argumentsPreview: summarizeForLog(validatedArgs),
+              summary,
+              status: 'pending',
+              requestedBySource: params.source,
+              mcpTokenId: params.mcpTokenId ?? null,
+              expiresAt,
+            })
+            .returning({ id: actionApprovals.id, expiresAt: actionApprovals.expiresAt });
+
+          await writeLog({
+            status: 'approval_required',
+            approvalId: createdApproval?.id,
+            errorCode: 'APPROVAL_REQUIRED',
+            safeErrorMessage: `Explicit approval required before executing "${tool.name}".`,
+          });
+
+          const appBaseUrl = (this.env.APP_BASE_URL ?? 'http://127.0.0.1:3000').replace(/\/$/, '');
+          throw new AppError({
+            code: 'APPROVAL_REQUIRED',
+            statusCode: 403,
+            safeMessage: `Action "${summary}" requires explicit user approval. Approve request ${createdApproval!.id} at ${appBaseUrl}/approvals, then retry with _approvalId="${createdApproval!.id}".`,
+            metadata: {
+              approvalId: createdApproval!.id,
+              approvalUrl: `${appBaseUrl}/approvals`,
+              expiresAt: createdApproval!.expiresAt.toISOString(),
+              summary,
+            },
+          });
+        }
+      }
+
+      // 8. Idempotency check (after approval validation, before upstream mutation)
+      let keyHash: string | undefined;
+      if (idempotencyKeyRaw) {
+        keyHash = hashToken(idempotencyKeyRaw);
+        const [cached] = await this.db
+          .select()
+          .from(idempotencyKeys)
+          .where(
+            and(
+              eq(idempotencyKeys.userId, params.userId),
+              eq(idempotencyKeys.toolName, tool.name),
+              eq(idempotencyKeys.keyHash, keyHash),
+              gt(idempotencyKeys.expiresAt, new Date())
+            )
+          )
+          .limit(1);
+
+        if (cached) {
+          if (cached.requestHash !== argsHash) {
+            throw new AppError({
+              code: 'IDEMPOTENCY_CONFLICT',
+              statusCode: 409,
+              safeMessage:
+                'Idempotency key was already used with different request arguments.',
+            });
+          }
+
+          await writeLog({
+            status: 'success',
+            approvalId: consumedApprovalId,
+            responseSummary: { idempotentReplay: true },
+          });
+
+          return {
+            ok: true,
+            toolName: tool.name,
+            provider: tool.provider,
+            durationMs: Math.max(0, Date.now() - startedAt),
+            data: cached.responsePayload,
+            approvalId: consumedApprovalId,
+            idempotentReplay: true,
+            correlationId,
+          };
+        }
+      }
+
+      // 9. Obtain valid/refreshed downstream provider credentials & execute
+      const credentials = await this.tokenManager.getValidCredentials(
+        this.db,
+        adapter,
+        connection
+      );
+
+      const data = await tool.execute(validatedArgs, {
+        userId: params.userId,
+        connectionId: connection.id,
+        credentials,
+        fetchImpl: this.fetchImpl,
+        correlationId,
+        env: this.env,
+      });
+
+      if (keyHash) {
+        const storedPayload =
+          typeof data === 'object' && data !== null && !Array.isArray(data)
+            ? (data as Record<string, unknown>)
+            : { result: data };
+        await this.db
+          .insert(idempotencyKeys)
+          .values({
+            userId: params.userId,
+            toolName: tool.name,
+            keyHash,
+            requestHash: argsHash,
+            responseStatus: 200,
+            responsePayload: storedPayload,
+            expiresAt: new Date(Date.now() + 24 * 60 * 60_000),
+          })
+          .onConflictDoNothing();
+      }
+
+      await writeLog({
+        status: 'success',
+        approvalId: consumedApprovalId,
+        responseSummary: summarizeForLog(data),
+      });
+
+      return {
+        ok: true,
+        toolName: tool.name,
+        provider: tool.provider,
+        durationMs: Math.max(0, Date.now() - startedAt),
+        data,
+        approvalId: consumedApprovalId,
+        correlationId,
+      };
+    } catch (err) {
+      if (err instanceof AppError && err.code === 'APPROVAL_REQUIRED') {
+        throw err;
+      }
+      if (err instanceof AppError && err.code === 'RATE_LIMITED') {
+        throw err;
+      }
+
+      const appErr =
+        err instanceof AppError
+          ? err
+          : new AppError({
+              code: 'INTERNAL_ERROR',
+              statusCode: 500,
+              safeMessage: 'Tool execution failed unexpectedly.',
+              internalDetails: err instanceof Error ? err.message : String(err),
+            });
+
+      const status: ExecutionLogStatus =
+        appErr.code === 'FORBIDDEN' ||
+        appErr.code === 'FORBIDDEN_SCOPE' ||
+        appErr.code === 'APPROVAL_INVALID'
+          ? 'denied'
+          : 'failed';
+
+      await writeLog({
+        status,
+        errorCode: appErr.code,
+        safeErrorMessage: toSafeErrorPayload(appErr).body.error.message,
+        internalErrorDetails: appErr.internalDetails ?? appErr.message,
+      }).catch(() => undefined);
+
+      throw appErr;
+    }
+  }
+}

@@ -1,0 +1,314 @@
+import { and, desc, eq } from 'drizzle-orm';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { workflows, workflowRuns, workflowStepRuns } from '@actionbridge/db';
+import { AppError, PROVIDER_IDS } from '@actionbridge/shared';
+import {
+  computeNextRunAt,
+  isValidCronExpression,
+  WORKFLOW_TEMPLATES,
+} from '@actionbridge/workflows';
+import { getAllowedOrigins, requireSession, verifyCsrfRequest } from '../auth.js';
+import type { ApiContext } from '../context.js';
+
+const conditionRuleSchema = z.object({
+  path: z.string().min(1),
+  operator: z.enum(['equals', 'not_equals', 'contains', 'gt', 'lt', 'exists']),
+  value: z.unknown().optional(),
+});
+
+const workflowStepSchema = z.discriminatedUnion('type', [
+  z.object({
+    id: z.string().min(1).max(64),
+    name: z.string().min(1).max(120),
+    type: z.literal('action'),
+    provider: z.enum(PROVIDER_IDS),
+    toolName: z.string().min(1),
+    inputMapping: z.record(z.string(), z.unknown()).default({}),
+  }),
+  z.object({
+    id: z.string().min(1).max(64),
+    name: z.string().min(1).max(120),
+    type: z.literal('transform'),
+    outputTemplate: z.record(z.string(), z.unknown()),
+  }),
+  z.object({
+    id: z.string().min(1).max(64),
+    name: z.string().min(1).max(120),
+    type: z.literal('condition'),
+    rules: z.array(conditionRuleSchema).min(1),
+    matchMode: z.enum(['all', 'any']).default('all'),
+    onFalse: z.enum(['halt', 'skip_next']).default('halt'),
+  }),
+]);
+
+const createWorkflowSchema = z.object({
+  name: z.string().trim().min(1).max(160),
+  description: z.string().max(1000).default(''),
+  enabled: z.boolean().default(true),
+  paused: z.boolean().default(false),
+  triggerType: z.enum(['manual', 'schedule', 'webhook_github', 'webhook_slack']),
+  triggerConfig: z.record(z.string(), z.unknown()).default({}),
+  steps: z.array(workflowStepSchema).min(1).max(20),
+  retryPolicy: z
+    .object({
+      maxAttempts: z.number().int().min(1).max(10).default(3),
+      backoffMs: z.number().int().min(10).max(60_000).default(1000),
+      backoffType: z.enum(['exponential', 'fixed']).default('exponential'),
+    })
+    .default({ maxAttempts: 3, backoffMs: 1000, backoffType: 'exponential' }),
+});
+
+const updateWorkflowSchema = createWorkflowSchema.partial();
+
+export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiContext) {
+  const allowedOrigins = getAllowedOrigins(ctx.env);
+
+  app.get('/api/workflows/templates', async (request, reply) => {
+    await requireSession(request, ctx.db);
+    return reply.send({ templates: WORKFLOW_TEMPLATES });
+  });
+
+  app.get('/api/workflows', async (request, reply) => {
+    const auth = await requireSession(request, ctx.db);
+    const rows = await ctx.db
+      .select()
+      .from(workflows)
+      .where(eq(workflows.userId, auth.user.id))
+      .orderBy(desc(workflows.updatedAt));
+    return reply.send({ workflows: rows });
+  });
+
+  app.post('/api/workflows', async (request, reply) => {
+    const auth = await requireSession(request, ctx.db);
+    verifyCsrfRequest(request, auth.session, allowedOrigins);
+
+    const parsed = createWorkflowSchema.safeParse(request.body);
+    if (!parsed.success) {
+      throw new AppError({
+        code: 'VALIDATION_ERROR',
+        statusCode: 400,
+        safeMessage: parsed.error.issues
+          .map((i) => `${i.path.join('.') || 'workflow'}: ${i.message}`)
+          .join('; '),
+      });
+    }
+
+    for (const step of parsed.data.steps) {
+      if (step.type === 'action' && !ctx.registry.getTool(step.toolName)) {
+        throw new AppError({
+          code: 'VALIDATION_ERROR',
+          statusCode: 400,
+          safeMessage: `Unknown tool "${step.toolName}" in step "${step.id}".`,
+        });
+      }
+    }
+
+    let nextRunAt: Date | null = null;
+    if (parsed.data.triggerType === 'schedule') {
+      const cron = String(parsed.data.triggerConfig?.cron ?? '');
+      if (!isValidCronExpression(cron)) {
+        throw new AppError({
+          code: 'VALIDATION_ERROR',
+          statusCode: 400,
+          safeMessage: 'Schedule trigger requires a valid 5-field cron expression in triggerConfig.cron.',
+        });
+      }
+      nextRunAt = computeNextRunAt(cron);
+    }
+
+    const [created] = await ctx.db
+      .insert(workflows)
+      .values({
+        userId: auth.user.id,
+        name: parsed.data.name,
+        description: parsed.data.description,
+        enabled: parsed.data.enabled,
+        paused: parsed.data.paused,
+        triggerType: parsed.data.triggerType,
+        triggerConfig: parsed.data.triggerConfig,
+        steps: parsed.data.steps,
+        retryPolicy: parsed.data.retryPolicy,
+        nextRunAt,
+      })
+      .returning();
+
+    return reply.code(201).send({ workflow: created });
+  });
+
+  app.patch('/api/workflows/:id', async (request, reply) => {
+    const auth = await requireSession(request, ctx.db);
+    verifyCsrfRequest(request, auth.session, allowedOrigins);
+    const { id } = request.params as { id: string };
+
+    const parsed = updateWorkflowSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      throw new AppError({
+        code: 'VALIDATION_ERROR',
+        statusCode: 400,
+        safeMessage: parsed.error.issues.map((i) => i.message).join('; '),
+      });
+    }
+
+    const [existing] = await ctx.db
+      .select()
+      .from(workflows)
+      .where(and(eq(workflows.id, id), eq(workflows.userId, auth.user.id)))
+      .limit(1);
+
+    if (!existing) {
+      throw new AppError({
+        code: 'NOT_FOUND',
+        statusCode: 404,
+        safeMessage: 'Workflow not found.',
+      });
+    }
+
+    const nextTriggerType = parsed.data.triggerType ?? existing.triggerType;
+    const nextTriggerConfig = parsed.data.triggerConfig ?? existing.triggerConfig;
+    let nextRunAt = existing.nextRunAt;
+    if (nextTriggerType === 'schedule') {
+      const cron = String(nextTriggerConfig?.cron ?? '');
+      if (!isValidCronExpression(cron)) {
+        throw new AppError({
+          code: 'VALIDATION_ERROR',
+          statusCode: 400,
+          safeMessage: 'Invalid 5-field cron expression.',
+        });
+      }
+      nextRunAt = computeNextRunAt(cron);
+    } else {
+      nextRunAt = null;
+    }
+
+    const [updated] = await ctx.db
+      .update(workflows)
+      .set({
+        ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
+        ...(parsed.data.description !== undefined ? { description: parsed.data.description } : {}),
+        ...(parsed.data.enabled !== undefined ? { enabled: parsed.data.enabled } : {}),
+        ...(parsed.data.paused !== undefined ? { paused: parsed.data.paused } : {}),
+        ...(parsed.data.triggerType !== undefined ? { triggerType: parsed.data.triggerType } : {}),
+        ...(parsed.data.triggerConfig !== undefined
+          ? { triggerConfig: parsed.data.triggerConfig }
+          : {}),
+        ...(parsed.data.steps !== undefined ? { steps: parsed.data.steps } : {}),
+        ...(parsed.data.retryPolicy !== undefined ? { retryPolicy: parsed.data.retryPolicy } : {}),
+        nextRunAt,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(workflows.id, id), eq(workflows.userId, auth.user.id)))
+      .returning();
+
+    return reply.send({ workflow: updated });
+  });
+
+  app.delete('/api/workflows/:id', async (request, reply) => {
+    const auth = await requireSession(request, ctx.db);
+    verifyCsrfRequest(request, auth.session, allowedOrigins);
+    const { id } = request.params as { id: string };
+
+    const deleted = await ctx.db
+      .delete(workflows)
+      .where(and(eq(workflows.id, id), eq(workflows.userId, auth.user.id)))
+      .returning({ id: workflows.id });
+
+    if (deleted.length === 0) {
+      throw new AppError({
+        code: 'NOT_FOUND',
+        statusCode: 404,
+        safeMessage: 'Workflow not found.',
+      });
+    }
+
+    return reply.send({ ok: true, deletedId: id });
+  });
+
+  app.post('/api/workflows/:id/run', async (request, reply) => {
+    const auth = await requireSession(request, ctx.db);
+    verifyCsrfRequest(request, auth.session, allowedOrigins);
+    const { id } = request.params as { id: string };
+
+    const [workflow] = await ctx.db
+      .select()
+      .from(workflows)
+      .where(and(eq(workflows.id, id), eq(workflows.userId, auth.user.id)))
+      .limit(1);
+
+    if (!workflow) {
+      throw new AppError({
+        code: 'NOT_FOUND',
+        statusCode: 404,
+        safeMessage: 'Workflow not found.',
+      });
+    }
+
+    if (!workflow.enabled || workflow.paused) {
+      throw new AppError({
+        code: 'VALIDATION_ERROR',
+        statusCode: 400,
+        safeMessage: 'Enable and unpause this workflow before running it.',
+      });
+    }
+
+    const body = (request.body ?? {}) as { payload?: Record<string, unknown> };
+    const { run } = await ctx.workflowEngine.enqueueRun({
+      workflow,
+      triggerSource: 'manual',
+      triggerPayload: body.payload ?? {},
+    });
+
+    await ctx.dispatchWorkflowRun({
+      runId: run.id,
+      workflowId: workflow.id,
+      userId: workflow.userId,
+      maxAttempts: workflow.retryPolicy?.maxAttempts,
+      backoffMs: workflow.retryPolicy?.backoffMs,
+    });
+
+    const [latestRun] = await ctx.db
+      .select()
+      .from(workflowRuns)
+      .where(eq(workflowRuns.id, run.id))
+      .limit(1);
+
+    const stepRuns = await ctx.db
+      .select()
+      .from(workflowStepRuns)
+      .where(eq(workflowStepRuns.workflowRunId, run.id));
+
+    ctx.metrics.incWorkflowRun(latestRun?.status ?? 'queued');
+
+    return reply.send({
+      run: latestRun ?? run,
+      steps: stepRuns,
+    });
+  });
+
+  app.get('/api/workflows/:id/runs', async (request, reply) => {
+    const auth = await requireSession(request, ctx.db);
+    const { id } = request.params as { id: string };
+
+    const runs = await ctx.db
+      .select()
+      .from(workflowRuns)
+      .where(and(eq(workflowRuns.workflowId, id), eq(workflowRuns.userId, auth.user.id)))
+      .orderBy(desc(workflowRuns.createdAt))
+      .limit(30);
+
+    const enriched = await Promise.all(
+      runs.map(async (run) => {
+        const steps = await ctx.db
+          .select()
+          .from(workflowStepRuns)
+          .where(eq(workflowStepRuns.workflowRunId, run.id));
+        return {
+          ...run,
+          steps: steps.sort((a, b) => a.stepIndex - b.stepIndex),
+        };
+      })
+    );
+
+    return reply.send({ runs: enriched });
+  });
+}

@@ -1,0 +1,36 @@
+# Deployment & Operations Guide
+
+## 1. Docker Compose (Full Stack)
+
+Create `.env` from `.env.example` and generate a strong 32-byte key:
+
+```bash
+node -e "console.log('ENCRYPTION_MASTER_KEYS=1:' + require('crypto').randomBytes(32).toString('hex'))"
+```
+
+Launch PostgreSQL 16, Redis 7, API, Worker, and Next.js Web:
+
+```bash
+docker compose up -d --build
+```
+
+The `api` container automatically applies PostgreSQL migrations (`npm run db:migrate`) on startup.
+
+## 2. Split Deployment (Vercel Web + Persistent API/Worker)
+
+- **Web (`apps/web`):** Deploy to Vercel or any Node/Edge host with `API_INTERNAL_URL=https://api.your-domain.com` set at build time so `next.config.ts` rewrites proxy `/api/*`, `/mcp*`, `/oauth/*`, and `/.well-known/*` cleanly.
+- **API & Worker (`apps/api`, `apps/worker`):** Deploy on a persistent container host (Fly.io, Render, Railway, ECS, or VPS) connected to managed PostgreSQL 16 and Redis 7. Persistent connections are required for BullMQ cron scheduling and SSE streams.
+
+## 3. Encryption Key Rotation
+
+ActionBridge supports zero-downtime keyring rotation:
+
+1. Add the new version to `ENCRYPTION_MASTER_KEYS="1:<oldHex>,2:<newHex>"` and set `ENCRYPTION_ACTIVE_KEY_VERSION=2`.
+2. Run `rotateEncryptedConnections(db, keyring)` from `@actionbridge/db` to re-encrypt existing `provider_connections` rows to `v2`.
+3. Once verified, remove key version `1` from `ENCRYPTION_MASTER_KEYS`.
+
+## 4. Monitoring & Health Endpoints
+
+- `GET /health` — Live PostgreSQL & Redis connectivity + latencies + MCP SDK version + registered provider/tool count.
+- `GET /ready` — Readiness probe (returns `503` if PostgreSQL is unreachable).
+- `GET /metrics` — Prometheus text counters (`actionbridge_http_requests_total`, `actionbridge_tool_executions_total`, `actionbridge_workflow_runs_total`).
