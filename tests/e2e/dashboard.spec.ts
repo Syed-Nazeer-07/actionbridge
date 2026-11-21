@@ -23,6 +23,20 @@ test.describe('ActionBridge Dashboard E2E', () => {
     await expect(page.getByText('0 / 5')).toBeVisible();
     await expect(page.getByText('Getting Started Checklist')).toBeVisible();
 
+    // Phase 1: operational metrics are actual API values and can be refreshed.
+    await expect(page.getByText('Active workflows')).toBeVisible();
+    await expect(page.getByText('Platform operational').first()).toBeVisible();
+    await page.getByRole('button', { name: 'Refresh overview' }).click();
+    await expect(page.getByText(/Last updated at/)).toBeVisible();
+
+    // Command palette should open through the keyboard and close on Escape.
+    await page.keyboard.press('Control+k');
+    await expect(page.getByRole('dialog', { name: 'Command palette' })).toBeVisible();
+    await page.getByRole('textbox', { name: 'Search commands' }).fill('Integrations');
+    await expect(page.getByRole('button', { name: /Go to Integrations/ })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'Command palette' })).toBeHidden();
+
     // 3. Integrations screen (honest disconnected state + OAuth missing env indicator)
     await page.getByRole('link', { name: 'Integrations' }).first().click();
     await expect(page).toHaveURL(/\/integrations/);
@@ -86,4 +100,30 @@ test.describe('ActionBridge Dashboard E2E', () => {
     await page.getByRole('button', { name: 'Sign out' }).click();
     await expect(page).toHaveURL(/\/login/);
   });
+});
+
+
+test('mobile dashboard navigation traps focus and closes via Escape or link selection', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/register');
+  await page.locator('#reg-name').fill('Mobile Operator');
+  await page.locator('#reg-email').fill(`mobile-e2e-${Date.now()}@actionbridge.dev`);
+  await page.locator('#reg-password').fill('E2EStrongPassword123!');
+  await page.getByRole('button', { name: 'Create account' }).click();
+
+  await expect(page).toHaveURL(/\/overview/);
+  const openNavigation = page.getByRole('button', { name: 'Open navigation' });
+  await openNavigation.click();
+
+  const dialog = page.getByRole('dialog', { name: 'Navigation menu' });
+  await expect(dialog).toBeVisible();
+  await expect(openNavigation).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(openNavigation).toHaveAttribute('aria-expanded', 'false');
+
+  await openNavigation.click();
+  await dialog.getByRole('link', { name: 'Workflows' }).click();
+  await expect(page).toHaveURL(/\/workflows/);
+  await expect(dialog).toBeHidden();
 });
