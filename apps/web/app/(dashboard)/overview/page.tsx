@@ -216,7 +216,7 @@ export default function OverviewPage() {
           <span>Could not refresh the snapshot: {error}. Showing previously loaded data.</span>
           <button type="button" onClick={() => void loadOverview()} className="font-semibold underline underline-offset-2">Retry</button>
         </div>
-      )
+      )}
 
       {pendingApprovals > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-200">
