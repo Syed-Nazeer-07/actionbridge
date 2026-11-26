@@ -106,6 +106,10 @@ export default function WorkflowsPage() {
   const [openRuns, setOpenRuns] = useState<Record<string, boolean>>({});
   const [showBuilder, setShowBuilder] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [samplePayload, setSamplePayload] = useState('{"note":"Sample event"}');
+  const [preview, setPreview] = useState<Array<{ id: string; name: string; status: string; detail?: unknown }> | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [retryPolicy, setRetryPolicy] = useState({ maxAttempts: 3, backoffMs: 1000, backoffType: 'exponential' });
 
   // Builder state
@@ -160,6 +164,8 @@ export default function WorkflowsPage() {
     if (step && typeof step === 'object' && (step as Record<string, unknown>).type === 'action') return { ...step, allowAutomatedWrite: false };
     return step;
   });
+  useEffect(() => { setPreview(null); setPreviewError(null); }, [stepsJson, samplePayload]);
+
   const openNewWorkflow = () => {
     setEditingId(null);
     setName('');
@@ -192,6 +198,20 @@ export default function WorkflowsPage() {
     setStepsJson(JSON.stringify(resetConsent(tpl.steps), null, 2));
     setShowBuilder(true);
     toast.info(`Loaded "${tpl.name}" template.`);
+  };
+
+  const previewWorkflow = async () => {
+    setPreviewBusy(true);
+    setPreviewError(null);
+    setPreview(null);
+    try {
+      const response = await apiFetch<{ steps: Array<{ id: string; name: string; status: string; detail?: unknown }> }>('/api/workflows/preview', {
+        method: 'POST', body: JSON.stringify({ steps: JSON.parse(stepsJson), payload: JSON.parse(samplePayload) }),
+      });
+      setPreview(response.steps);
+    } catch (error) {
+      setPreviewError(error instanceof Error ? error.message : 'Unable to preview workflow.');
+    } finally { setPreviewBusy(false); }
   };
 
   const createWorkflow = async (e: React.FormEvent) => {
@@ -466,6 +486,14 @@ export default function WorkflowsPage() {
             </div>
             <WorkflowStepEditor value={stepsJson} onChange={setStepsJson} />
           </div>
+
+          <section className="ab-panel space-y-3 p-4" aria-label="Workflow preview">
+            <div><h3 className="text-sm font-semibold">Test without executing</h3><p className="text-xs text-zinc-500">Evaluate transforms and conditions with sample data. Preview stops at the first reachable provider action. No provider calls or saved runs.</p></div>
+            <label className="block text-xs font-medium">Sample trigger payload<textarea rows={3} value={samplePayload} onChange={(event) => setSamplePayload(event.target.value)} className="mt-1 w-full rounded-lg border border-zinc-300 bg-zinc-950 p-3 font-mono text-xs text-zinc-100 dark:border-zinc-700" /></label>
+            <button type="button" disabled={previewBusy} onClick={() => void previewWorkflow()} className="rounded-lg bg-zinc-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900">{previewBusy ? 'Previewing…' : 'Preview workflow'}</button>
+            {previewError && <p role="alert" className="text-sm text-rose-600 dark:text-rose-300">{previewError}</p>}
+            {preview && <div className="space-y-2" aria-live="polite"><p className="text-xs font-medium">Preview results · no provider calls</p>{preview.map((step) => <div key={step.id} className="rounded-lg border border-zinc-200 p-3 dark:border-zinc-800"><div className="flex flex-wrap justify-between gap-2 text-xs"><span className="font-semibold">{step.name}</span><span className="font-mono">{step.status.replaceAll('_', ' ')}</span></div>{step.detail !== undefined && <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(step.detail, null, 2)}</pre>}</div>)}</div>}
+          </section>
 
           <fieldset className="grid gap-3 rounded-xl border border-zinc-200 p-4 sm:grid-cols-3 dark:border-zinc-800">
             <legend className="px-2 text-xs font-semibold">Retry policy</legend>

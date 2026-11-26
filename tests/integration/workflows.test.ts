@@ -24,6 +24,34 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
     expect(() => resolveTemplateValue(JSON.parse('{"__proto__":{"polluted":true}}'), context)).toThrow();
   });
 
+  it('previews deterministic steps without calling providers or persisting runs', async () => {
+    let calls = 0;
+    const bundle = await createTestServer({ fetchImpl: async () => { calls++; throw new Error('Provider calls forbidden in preview'); } });
+    try {
+      const user = await registerTestUser(bundle.baseUrl, { email: 'preview@actionbridge.dev', name: 'Preview', password: 'StrongPassword123!' });
+      const headers = { 'Content-Type': 'application/json', Cookie: user.cookie, 'X-CSRF-Token': user.csrfToken };
+      const steps = [
+        { id: 'format', name: 'Format', type: 'transform', outputTemplate: { message: '{{trigger.note}}' } },
+        { id: 'check', name: 'Check', type: 'condition', rules: [{ path: 'trigger.send', operator: 'equals', value: true }], onFalse: 'skip_next' },
+        { id: 'send', name: 'Send', type: 'action', provider: 'slack', toolName: 'slack_send_message', inputMapping: { channelId: 'C123', text: '{{steps.format.data.message}}' } },
+        { id: 'after', name: 'After', type: 'transform', outputTemplate: { done: true } },
+      ];
+      const preview = async (send: boolean) => {
+        const response = await fetch(`${bundle.baseUrl}/api/workflows/preview`, { method: 'POST', headers, body: JSON.stringify({ steps, payload: { note: 'hello', send } }) });
+        expect(response.status).toBe(200);
+        return await response.json() as { providerCalls: number; steps: Array<{ status: string; detail?: unknown }> };
+      };
+      const allowed = await preview(true);
+      expect(allowed.providerCalls).toBe(0);
+      expect(allowed.steps.map((s) => s.status)).toEqual(['transformed', 'condition_true', 'action_not_executed', 'not_evaluated']);
+      const skipped = await preview(false);
+      expect(skipped.steps.map((s) => s.status)).toEqual(['transformed', 'condition_false', 'skipped', 'transformed']);
+      expect(calls).toBe(0);
+      expect(await bundle.dbHandle.db.select().from(workflowRuns)).toEqual([]);
+      expect((await fetch(`${bundle.baseUrl}/api/workflows/preview`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ steps }) })).status).toBe(401);
+    } finally { await bundle.close(); }
+  });
+
   it('validates workflow steps on both create and update', async () => {
     const bundle = await createTestServer();
     try {

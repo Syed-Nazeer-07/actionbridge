@@ -87,6 +87,8 @@ test.describe('ActionBridge Dashboard E2E', () => {
     await page.getByRole('button', { name: 'Advanced JSON' }).click();
     await expect(page.getByLabel('Steps definition')).toHaveValue(/Second transform/);
     await page.getByRole('button', { name: 'Visual', exact: true }).click();
+    await page.getByRole('button', { name: 'Preview workflow' }).click();
+    await expect(page.getByText('Preview results · no provider calls')).toBeVisible();
     await page.getByRole('button', { name: 'Save Workflow' }).click();
     await expect(page.getByText('E2E Deterministic Transform')).toBeVisible();
     await page.getByRole('button', { name: 'Edit E2E Deterministic Transform' }).click();

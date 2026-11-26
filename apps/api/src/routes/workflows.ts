@@ -2,9 +2,11 @@ import { and, desc, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { workflows, workflowRuns, workflowStepRuns } from '@actionbridge/db';
-import { AppError, PROVIDER_IDS, redactString } from '@actionbridge/shared';
+import { AppError, PROVIDER_IDS, redactString, redactSecrets } from '@actionbridge/shared';
 import {
   computeNextRunAt,
+  evaluateConditions,
+  resolveTemplateValue,
   isValidCronExpression,
   WORKFLOW_TEMPLATES,
 } from '@actionbridge/workflows';
@@ -62,7 +64,7 @@ const createWorkflowSchema = z.object({
 
 const updateWorkflowSchema = createWorkflowSchema.partial();
 
-function validateSteps(steps: z.infer<typeof workflowStepSchema>[], ctx: ApiContext): void {
+function validateSteps(steps: z.infer<typeof workflowStepSchema>[], ctx: ApiContext, preview = false): void {
   const seen = new Set<string>();
   for (const step of steps) {
     if (!/^[A-Za-z0-9_-]+$/.test(step.id) || ['__proto__', 'constructor', 'prototype'].includes(step.id) || seen.has(step.id)) {
@@ -74,7 +76,7 @@ function validateSteps(steps: z.infer<typeof workflowStepSchema>[], ctx: ApiCont
     if (!tool || tool.provider !== step.provider) {
       throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: `Unknown or mismatched provider tool in step "${step.id}".` });
     }
-    if (tool.actionType === 'destructive' || (tool.actionType === 'write' && step.allowAutomatedWrite !== true)) {
+    if (tool.actionType === 'destructive' || (!preview && tool.actionType === 'write' && step.allowAutomatedWrite !== true)) {
       throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Destructive tools are not available in workflows; write steps require explicit allowAutomatedWrite: true.' });
     }
     if (Object.hasOwn(step.inputMapping, '_approvalId') || Object.hasOwn(step.inputMapping, '_idempotencyKey')) {
@@ -85,6 +87,60 @@ function validateSteps(steps: z.infer<typeof workflowStepSchema>[], ctx: ApiCont
 
 export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiContext) {
   const allowedOrigins = getAllowedOrigins(ctx.env);
+
+  // Side-effect-free preview: stop at the first reachable provider action.
+  // Never invoke a provider, fabricate its output, or persist an execution.
+  app.post('/api/workflows/preview', { bodyLimit: 32768 }, async (request, reply) => {
+    const auth = await requireSession(request, ctx.db);
+    verifyCsrfRequest(request, auth.session, allowedOrigins);
+    const parsed = z.object({
+      steps: z.array(workflowStepSchema).min(1).max(20),
+      payload: z.record(z.string(), z.unknown()).default({}),
+    }).safeParse(request.body);
+    if (!parsed.success) throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Invalid preview steps or sample payload.' });
+    validateSteps(parsed.data.steps, ctx, true);
+    const outputs: Record<string, unknown> = Object.create(null);
+    const results: Array<{ id: string; name: string; status: string; detail?: unknown }> = [];
+    let stopped = false;
+    let skipNext = false;
+    const checkSize = (value: unknown) => {
+      if (JSON.stringify(value).length > 65536) throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Preview output exceeds the 64 KiB character budget.' });
+    };
+    for (const step of parsed.data.steps) {
+      if (stopped || skipNext) {
+        results.push({ id: step.id, name: step.name, status: stopped ? 'not_evaluated' : 'skipped' });
+        skipNext = false;
+        continue;
+      }
+      const context = { trigger: parsed.data.payload, steps: outputs };
+      checkSize(context);
+      if (step.type === 'condition') {
+        const passed = evaluateConditions(step.rules, step.matchMode, context);
+        outputs[step.id] = { passed };
+        results.push({ id: step.id, name: step.name, status: passed ? 'condition_true' : 'condition_false', detail: { passed } });
+        if (!passed) {
+          if (step.onFalse === 'halt') stopped = true;
+          else skipNext = true;
+        }
+        continue;
+      }
+      const template = step.type === 'action' ? step.inputMapping : step.outputTemplate;
+      if ((JSON.stringify(template).match(/\{\{/g) ?? []).length > 100) throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Preview supports at most 100 variable references per step.' });
+      const mapped = resolveTemplateValue(template, context);
+      checkSize(mapped);
+      if (step.type === 'action') {
+        const tool = ctx.registry.getTool(step.toolName)!;
+        const input = tool.inputSchema.safeParse(mapped);
+        results.push({ id: step.id, name: step.name, status: input.success ? 'action_not_executed' : 'invalid_action_input', detail: input.success ? redactSecrets(mapped) : { issues: input.error.issues.map((issue) => ({ path: issue.path.join('.'), code: issue.code })) } });
+        stopped = true;
+      } else {
+        outputs[step.id] = { data: mapped };
+        checkSize(outputs);
+        results.push({ id: step.id, name: step.name, status: 'transformed', detail: redactSecrets(mapped) });
+      }
+    }
+    return reply.send({ mode: 'preview', providerCalls: 0, steps: results });
+  });
 
   app.get('/api/workflows/templates', async (request, reply) => {
     await requireSession(request, ctx.db);

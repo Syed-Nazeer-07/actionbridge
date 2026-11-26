@@ -74,6 +74,28 @@ function MappingFields({ mapping, onChange, tool, previousSteps, label }: {
   );
 }
 
+function ConditionFields({ step, onChange }: { step: Step; onChange: (patch: Step) => void }) {
+  const rules = Array.isArray(step.rules) ? step.rules.filter((r): r is Step => !!r && typeof r === 'object' && !Array.isArray(r)) : [];
+  const patchRule = (index: number, patch: Step) => onChange({ rules: rules.map((r, i) => i === index ? { ...r, ...patch } : r) });
+  return (
+    <div className="mt-3 space-y-3 rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
+      <label className="block text-xs font-medium">Match rules<select className={field + ' mt-1'} value={String(step.matchMode ?? 'all')} onChange={(e) => onChange({ matchMode: e.target.value })}><option value="all">All rules (AND)</option><option value="any">Any rule (OR)</option></select></label>
+      {rules.map((rule, index) => (
+        <div key={index} className="space-y-2 rounded-lg bg-zinc-50 p-3 dark:bg-zinc-900">
+          <label className="block text-xs font-medium">Rule {index + 1} path<input className={field + ' mt-1'} value={String(rule.path ?? '')} placeholder="trigger.note" onChange={(e) => patchRule(index, { path: e.target.value })} /></label>
+          <label className="block text-xs font-medium">Operator<select className={field + ' mt-1'} value={String(rule.operator ?? 'exists')} onChange={(e) => patchRule(index, { operator: e.target.value })}>{['exists','equals','not_equals','contains','gt','lt'].map((op) => <option key={op} value={op}>{op.replaceAll('_', ' ')}</option>)}</select></label>
+          {rule.operator !== 'exists' && <div className="space-y-1">
+            <label className="block text-xs font-medium">Value type<select className={field} value={typeof rule.value === 'number' ? 'number' : typeof rule.value === 'boolean' ? 'boolean' : rule.value === null ? 'null' : typeof rule.value === 'object' ? 'structured' : 'string'} onChange={(e) => patchRule(index, { value: e.target.value === 'number' ? 0 : e.target.value === 'boolean' ? false : e.target.value === 'null' ? null : '' })}><option value="string">Text</option><option value="number">Number</option><option value="boolean">Boolean</option><option value="null">Null</option>{rule.value !== null && typeof rule.value === 'object' && <option value="structured">Structured (JSON)</option>}</select></label>
+            {typeof rule.value === 'boolean' ? <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={rule.value} onChange={(e) => patchRule(index, { value: e.target.checked })} /> True</label> : typeof rule.value === 'number' ? <input aria-label={'Rule ' + (index + 1) + ' value'} className={field} type="number" step="any" value={rule.value} onChange={(e) => { if (e.target.value !== '') patchRule(index, { value: Number(e.target.value) }); }} /> : rule.value === null ? null : typeof rule.value === 'object' ? <p className="text-xs text-zinc-500">Edit structured values in Advanced JSON.</p> : <input aria-label={'Rule ' + (index + 1) + ' value'} className={field} value={String(rule.value ?? '')} onChange={(e) => patchRule(index, { value: e.target.value })} />}
+          </div>}
+          <button type="button" disabled={rules.length <= 1} className="text-xs text-rose-600 disabled:opacity-40" onClick={() => onChange({ rules: rules.filter((_, i) => i !== index) })}>Remove rule {index + 1}</button>
+        </div>
+      ))}
+      <button type="button" disabled={rules.length >= 20} className={smallButton + ' text-xs'} onClick={() => onChange({ rules: [...rules, { path: 'trigger.note', operator: 'exists' }] })}>Add rule</button>
+    </div>
+  );
+}
+
 export function WorkflowStepEditor({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const [mode, setMode] = useState<'visual' | 'json'>('visual');
   const [tools, setTools] = useState<Tool[]>([]);
@@ -149,6 +171,7 @@ export function WorkflowStepEditor({ value, onChange }: { value: string; onChang
                 </div>}
                 {action && <MappingFields label="Input mapping" mapping={step.inputMapping} tool={selected} previousSteps={steps.slice(0, index)} onChange={(inputMapping) => update(index, { inputMapping, allowAutomatedWrite: false })} />}
                 {step.type === 'transform' && <MappingFields label="Output mapping" mapping={step.outputTemplate} previousSteps={steps.slice(0, index)} onChange={(outputTemplate) => update(index, { outputTemplate })} />}
+                {step.type === 'condition' && <ConditionFields step={step} onChange={(patch) => update(index, patch)} />}
                 {step.type === 'condition' && <label className="mt-2 block text-xs font-medium">If the condition is false<select className={field + ' mt-1'} value={String(step.onFalse ?? 'halt')} onChange={(event) => update(index, { onFalse: event.target.value })}><option value="halt">Stop workflow</option><option value="skip_next">Skip next step</option></select></label>}
                 <p className="mt-2 break-all font-mono text-[11px] text-zinc-500">ID: {String(step.id ?? 'missing')}</p>
                 <button type="button" className="mt-2 text-xs font-medium text-indigo-600 underline dark:text-indigo-400" onClick={() => setMode('json')}>Edit {action ? 'input mapping' : step.type === 'condition' ? 'condition rules' : 'output mapping'}</button>
