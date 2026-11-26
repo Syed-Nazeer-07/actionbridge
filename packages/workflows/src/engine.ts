@@ -121,7 +121,7 @@ export class WorkflowEngine {
       .where(eq(workflowStepRuns.workflowRunId, run.id));
 
     const existingByStepId = new Map(existingSteps.map((s) => [s.stepId, s]));
-    const stepOutputs: Record<string, unknown> = {};
+    const stepOutputs: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
 
     for (const prev of existingSteps) {
       if (prev.status === 'succeeded' && prev.outputSnapshot) {
@@ -231,9 +231,14 @@ export class WorkflowEngine {
           unknown
         >;
 
+        if (!resolvedInput || typeof resolvedInput !== 'object' || Array.isArray(resolvedInput) ||
+            Object.hasOwn(resolvedInput, '_approvalId') || Object.hasOwn(resolvedInput, '_idempotencyKey')) {
+          throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Invalid workflow action mapping or reserved execution metadata.' });
+        }
         const result = await this.toolEngine.executeTool({
           userId: workflow.userId,
           toolName: step.toolName,
+          expectedProvider: step.provider,
           rawArguments: {
             ...resolvedInput,
             _idempotencyKey: idempotencyKey,

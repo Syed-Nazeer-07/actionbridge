@@ -11,8 +11,49 @@ import {
 } from '@actionbridge/providers';
 import { encryptSecret, parseKeyringFromEnv } from '@actionbridge/shared';
 import { createTestServer, registerTestUser } from './helpers.js';
+import { getByPath, resolveTemplateValue } from '@actionbridge/workflows';
 
 describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent Retries', () => {
+  it('rejects inherited paths and unsafe template keys', () => {
+    const context = { trigger: { title: 'safe' } };
+    expect(getByPath(context, 'trigger.title')).toBe('safe');
+    expect(getByPath(context, 'trigger.toString')).toBeUndefined();
+    expect(getByPath(context, 'trigger.constructor')).toBeUndefined();
+    expect(() => resolveTemplateValue(JSON.parse('{"__proto__":{"polluted":true}}'), context)).toThrow();
+  });
+
+  it('validates workflow steps on both create and update', async () => {
+    const bundle = await createTestServer();
+    try {
+      const user = await registerTestUser(bundle.baseUrl, {
+        email: 'validation@actionbridge.dev', name: 'Validation Tester', password: 'StrongPassword123!',
+      });
+      const headers = { 'Content-Type': 'application/json', Cookie: user.cookie, 'X-CSRF-Token': user.csrfToken };
+      const validStep = { id: 'format', name: 'Format', type: 'transform', outputTemplate: { text: 'hello' } };
+      const create = (steps: unknown[]) => fetch(`${bundle.baseUrl}/api/workflows`, {
+        method: 'POST', headers, body: JSON.stringify({ name: 'Validation', triggerType: 'manual', steps }),
+      });
+      expect((await create([validStep, validStep])).status).toBe(400);
+      expect((await create([{ ...validStep, id: '__proto__' }])).status).toBe(400);
+      expect((await create([{ id: 'write', name: 'Write', type: 'action', provider: 'github', toolName: 'slack_send_message', inputMapping: {} }])).status).toBe(400);
+      const res = await create([validStep]);
+      expect(res.status).toBe(201);
+      const { workflow } = await res.json() as { workflow: { id: string } };
+      const patch = (steps: unknown[]) => fetch(`${bundle.baseUrl}/api/workflows/${workflow.id}`, {
+        method: 'PATCH', headers, body: JSON.stringify({ steps }),
+      });
+      expect((await patch([validStep, validStep])).status).toBe(400);
+      expect((await patch([{ id: 'write', name: 'Write', type: 'action', provider: 'slack', toolName: 'slack_send_message', inputMapping: { _approvalId: 'not-allowed' } }])).status).toBe(400);
+      const invalidRun = await fetch(`${bundle.baseUrl}/api/workflows/${workflow.id}/run`, {
+        method: 'POST', headers, body: JSON.stringify({ payload: ['invalid'] }),
+      });
+      expect(invalidRun.status).toBe(400);
+      const run = await fetch(`${bundle.baseUrl}/api/workflows/${workflow.id}/run`, { method: 'POST', headers, body: '{}' });
+      expect(run.status).toBe(200);
+      expect((await run.json() as { run: { status: string } }).run.status).toBe('succeeded');
+    } finally { await bundle.close(); }
+  });
+
   it('executes Workflow 1 (GitHub issue webhook -> transform -> Slack message) with HMAC verification and delivery dedupe', async () => {
     const slackPosts: Array<{ channel: string; text: string }> = [];
 

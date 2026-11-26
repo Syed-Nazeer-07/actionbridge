@@ -33,6 +33,7 @@ import { InMemoryToolRateLimiter } from './rate-limiter.js';
 export interface ExecuteToolParams {
   userId: string;
   toolName: string;
+  expectedProvider?: ProviderId;
   rawArguments: Record<string, unknown>;
   source: ExecutionSource;
   endpointId?: string;
@@ -115,6 +116,9 @@ export class ToolExecutionEngine {
       });
     }
 
+    if (params.expectedProvider && params.expectedProvider !== tool.provider) {
+      throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Workflow action provider does not match its registered tool.' });
+    }
     const adapter = this.registry.getProvider(tool.provider);
     if (!adapter) {
       throw new AppError({

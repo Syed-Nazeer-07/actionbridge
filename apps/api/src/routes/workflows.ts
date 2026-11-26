@@ -61,6 +61,24 @@ const createWorkflowSchema = z.object({
 
 const updateWorkflowSchema = createWorkflowSchema.partial();
 
+function validateSteps(steps: z.infer<typeof workflowStepSchema>[], ctx: ApiContext): void {
+  const seen = new Set<string>();
+  for (const step of steps) {
+    if (!/^[A-Za-z0-9_-]+$/.test(step.id) || ['__proto__', 'constructor', 'prototype'].includes(step.id) || seen.has(step.id)) {
+      throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Workflow step IDs must be unique, safe identifiers.' });
+    }
+    seen.add(step.id);
+    if (step.type !== 'action') continue;
+    const tool = ctx.registry.getTool(step.toolName);
+    if (!tool || tool.provider !== step.provider) {
+      throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: `Unknown or mismatched provider tool in step "${step.id}".` });
+    }
+    if (Object.hasOwn(step.inputMapping, '_approvalId') || Object.hasOwn(step.inputMapping, '_idempotencyKey')) {
+      throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Workflow action mappings cannot set internal execution metadata.' });
+    }
+  }
+}
+
 export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiContext) {
   const allowedOrigins = getAllowedOrigins(ctx.env);
 
@@ -94,15 +112,7 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
       });
     }
 
-    for (const step of parsed.data.steps) {
-      if (step.type === 'action' && !ctx.registry.getTool(step.toolName)) {
-        throw new AppError({
-          code: 'VALIDATION_ERROR',
-          statusCode: 400,
-          safeMessage: `Unknown tool "${step.toolName}" in step "${step.id}".`,
-        });
-      }
-    }
+    validateSteps(parsed.data.steps, ctx);
 
     let nextRunAt: Date | null = null;
     if (parsed.data.triggerType === 'schedule') {
@@ -163,6 +173,8 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
         safeMessage: 'Workflow not found.',
       });
     }
+
+    if (parsed.data.steps !== undefined) validateSteps(parsed.data.steps, ctx);
 
     const nextTriggerType = parsed.data.triggerType ?? existing.triggerType;
     const nextTriggerConfig = parsed.data.triggerConfig ?? existing.triggerConfig;
@@ -251,11 +263,14 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
       });
     }
 
-    const body = (request.body ?? {}) as { payload?: Record<string, unknown> };
+    const body = z.object({ payload: z.record(z.string(), z.unknown()).optional() }).safeParse(request.body ?? {});
+    if (!body.success) {
+      throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Workflow trigger payload must be a JSON object.' });
+    }
     const { run } = await ctx.workflowEngine.enqueueRun({
       workflow,
       triggerSource: 'manual',
-      triggerPayload: body.payload ?? {},
+      triggerPayload: body.data.payload ?? {},
     });
 
     await ctx.dispatchWorkflowRun({
