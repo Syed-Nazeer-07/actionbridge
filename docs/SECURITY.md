@@ -11,6 +11,10 @@
 7. **Webhook Signature Verification:** GitHub webhooks verify raw request bytes against `X-Hub-Signature-256` (`timingSafeEqual`); Slack webhooks verify `X-Slack-Signature` + 300-second timestamp window.
 8. **Log & Error Sanitization:** `redactSecrets` strips sensitive keys and common provider token prefixes (`ghp_`, `xoxb-`, `ya29.`, `ntn_`, `ab_mcp_`, `Bearer ...`). Raw provider debug payloads stay in `internal_error_details` and are excluded from API/MCP responses.
 
+## Webhook tenant routing (operator-managed interim control)
+
+A signed webhook is not sufficient to authorize a tenant. Configure `GITHUB_WEBHOOK_OWNER_BINDINGS` as a JSON object mapping immutable GitHub repository IDs to ActionBridge user UUIDs, and `SLACK_WEBHOOK_OWNER_BINDINGS` mapping Slack team IDs to user UUIDs. A resource maps to exactly one tenant; only that tenant's workflows can receive events. Unconfigured, malformed, or unmapped sources fail closed. Keep signing secrets under operator control, and establish ownership out of band before configuring a binding. This interim mechanism is not self-service OAuth-verified installation provisioning. Multiple resources mapped to one tenant may trigger that tenant's matching event-type workflows; per-workflow source filters and fully managed subscriptions are follow-up work. Existing deployments must configure bindings before enabling webhooks.
+
 ## Security Limitations & Deployment Considerations
 
 - **HTTPS Termination:** Local development runs over `http://127.0.0.1`. Production deployments MUST terminate TLS (HTTPS) in front of `apps/api` and `apps/web` so `Secure` cookies and bearer tokens are encrypted in transit.

@@ -38,6 +38,23 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
       });
       const keyring = parseKeyringFromEnv(bundle.server.ctx.env);
 
+      // Bind this signed source to its owner through trusted operator configuration.
+      bundle.server.ctx.env.GITHUB_WEBHOOK_OWNER_BINDINGS = JSON.stringify({ '12345': user.userId });
+      const other = await registerTestUser(bundle.baseUrl, {
+        email: 'wf1-other@actionbridge.dev', name: 'Other Tenant', password: 'StrongPassword123!',
+      });
+      const otherWorkflow = await fetch(`${bundle.baseUrl}/api/workflows`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: other.cookie, 'X-CSRF-Token': other.csrfToken },
+        body: JSON.stringify({
+          name: 'Other tenant workflow', triggerType: 'webhook_github',
+          triggerConfig: { event: 'issues', action: 'opened' },
+          steps: [{ id: 'format', name: 'Format', type: 'transform', outputTemplate: { title: '{{trigger.issue.title}}' } }],
+        }),
+      });
+      expect(otherWorkflow.status).toBe(201);
+      const { workflow: otherWf } = await otherWorkflow.json() as { workflow: { id: string } };
+
       // Connect Slack for user
       const encSlack = encryptSecret(
         'xoxb-wf1-test-token',
@@ -105,7 +122,7 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
       const rawPayload = JSON.stringify({
         action: 'opened',
         issue: { number: 42, title: 'Fix OAuth redirect edge case' },
-        repository: { full_name: 'acme/actionbridge' },
+        repository: { id: 12345, full_name: 'acme/actionbridge' },
       });
 
       // Invalid HMAC signature must return 401
@@ -121,6 +138,32 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
       });
       expect(badSigRes.status).toBe(401);
       expect(slackPosts.length).toBe(0);
+
+      // A valid signature without an operator binding must not broadcast.
+      const binding = bundle.server.ctx.env.GITHUB_WEBHOOK_OWNER_BINDINGS;
+      delete bundle.server.ctx.env.GITHUB_WEBHOOK_OWNER_BINDINGS;
+      const unboundRes = await fetch(`${bundle.baseUrl}/api/webhooks/github`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json', 'X-GitHub-Event': 'issues',
+          'X-GitHub-Delivery': 'unbound-100',
+          'X-Hub-Signature-256': 'sha256=' + createHmac('sha256', 'test-github-webhook-secret').update(rawPayload).digest('hex'),
+        }, body: rawPayload,
+      });
+      expect(unboundRes.status).toBe(503);
+      expect(slackPosts).toHaveLength(0);
+      bundle.server.ctx.env.GITHUB_WEBHOOK_OWNER_BINDINGS = binding;
+      const unauthorizedPayload = rawPayload.replace('12345', '54321');
+      const unauthorizedRes = await fetch(`${bundle.baseUrl}/api/webhooks/github`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json', 'X-GitHub-Event': 'issues',
+          'X-GitHub-Delivery': 'other-resource-100',
+          'X-Hub-Signature-256': 'sha256=' + createHmac('sha256', 'test-github-webhook-secret').update(unauthorizedPayload).digest('hex'),
+        }, body: unauthorizedPayload,
+      });
+      expect(unauthorizedRes.status).toBe(403);
+      expect(slackPosts).toHaveLength(0);
 
       // Valid HMAC signature triggers workflow
       const validSig =
@@ -156,6 +199,11 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
       });
       expect(dupRes.status).toBe(200);
       expect(slackPosts.length).toBe(1);
+      const otherRuns = await fetch(`${bundle.baseUrl}/api/workflows/${otherWf.id}/runs`, {
+        headers: { Cookie: other.cookie },
+      });
+      expect(otherRuns.status).toBe(200);
+      expect((await otherRuns.json() as { runs: unknown[] }).runs).toEqual([]);
 
       const runsRes = await fetch(`${bundle.baseUrl}/api/workflows/${workflow.id}/runs`, {
         headers: { Cookie: user.cookie },
@@ -301,6 +349,19 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
               },
             },
             {
+              id: 'skip_unwanted_write', name: 'Never send extra report', type: 'condition',
+              rules: [{ path: 'trigger.neverPresent', operator: 'exists' }],
+              matchMode: 'all', onFalse: 'skip_next',
+            },
+            {
+              id: 'unwanted_write', name: 'Unwanted write', type: 'action',
+              provider: 'notion', toolName: 'notion_create_page',
+              inputMapping: {
+                parentPageId: '11111111-1111-1111-1111-111111111111',
+                title: 'This step must never execute', contentMarkdown: 'Skipped',
+              },
+            },
+            {
               id: 'save_notion',
               name: 'Create Notion Page',
               type: 'action',
@@ -341,6 +402,7 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
       const stepMap = new Map(runData.steps.map((s) => [s.stepId, s]));
       expect(stepMap.get('fetch_yt')?.attempt).toBe(1);
       expect(stepMap.get('save_notion')?.attempt).toBe(2);
+      expect(stepMap.get('unwanted_write')?.status).toBe('skipped');
     } finally {
       await bundle.close();
     }

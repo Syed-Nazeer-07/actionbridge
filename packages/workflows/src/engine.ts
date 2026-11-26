@@ -156,6 +156,12 @@ export class WorkflowEngine {
       const priorStep = existingByStepId.get(step.id);
       if (priorStep && priorStep.status === 'succeeded') {
         stepOutputs[step.id] = priorStep.outputSnapshot ?? {};
+        // Reapply the persisted branch decision on resume; otherwise a retry
+        // can execute a previously skipped consequential action.
+        if (step.type === 'condition' && priorStep.outputSnapshot?.passed === false) {
+          if (step.onFalse === 'halt') break;
+          if (step.onFalse === 'skip_next') skipNext = true;
+        }
         continue;
       }
 

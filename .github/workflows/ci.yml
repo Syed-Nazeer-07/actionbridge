@@ -5,9 +5,11 @@ on:
     paths:
       - 'apps/web/**'
       - 'apps/api/**'
+      - 'apps/worker/**'
       - 'packages/**'
       - 'tests/**'
       - 'package*.json'
+      - '.env.example'
       - 'playwright.config.ts'
       - 'vitest.config.ts'
       - '.github/workflows/ci.yml'
