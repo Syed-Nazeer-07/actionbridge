@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { buildConnectionAad, providerConnections } from '@actionbridge/db';
+import { buildConnectionAad, providerConnections, workflows } from '@actionbridge/db';
 import {
   NOTION_SCOPE_READ,
   NOTION_SCOPE_WRITE,
@@ -52,6 +52,35 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
       const run = await fetch(`${bundle.baseUrl}/api/workflows/${workflow.id}/run`, { method: 'POST', headers, body: '{}' });
       expect(run.status).toBe(200);
       expect((await run.json() as { run: { status: string } }).run.status).toBe('succeeded');
+    } finally { await bundle.close(); }
+  });
+
+  it('deduplicates concurrent deliveries and rejects changed workflow definitions', async () => {
+    const bundle = await createTestServer();
+    try {
+      const user = await registerTestUser(bundle.baseUrl, {
+        email: 'run-integrity@actionbridge.dev', name: 'Run Integrity', password: 'StrongPassword123!',
+      });
+      const headers = { 'Content-Type': 'application/json', Cookie: user.cookie, 'X-CSRF-Token': user.csrfToken };
+      const step = { id: 'format', name: 'Format', type: 'transform', outputTemplate: { message: 'original' } };
+      const res = await fetch(`${bundle.baseUrl}/api/workflows`, {
+        method: 'POST', headers, body: JSON.stringify({ name: 'Run integrity', triggerType: 'manual', steps: [step] }),
+      });
+      expect(res.status).toBe(201);
+      const { workflow } = await res.json() as { workflow: { id: string } };
+      const [row] = await bundle.dbHandle.db.select().from(workflows).where(eq(workflows.id, workflow.id));
+      const input = { workflow: row!, triggerSource: 'test', triggerEventId: 'same-event', triggerPayload: {} };
+      const engine = bundle.server.ctx.workflowEngine;
+      const [first, second] = await Promise.all([engine.enqueueRun(input), engine.enqueueRun(input)]);
+      expect(first.run.id).toBe(second.run.id);
+      expect([first.deduplicated, second.deduplicated].sort()).toEqual([false, true]);
+      const patch = await fetch(`${bundle.baseUrl}/api/workflows/${workflow.id}`, {
+        method: 'PATCH', headers, body: JSON.stringify({ steps: [{ ...step, outputTemplate: { message: 'changed' } }] }),
+      });
+      expect(patch.status).toBe(200);
+      const rejected = await engine.executeRun(first.run.id);
+      expect(rejected.status).toBe('failed');
+      expect(rejected.errorMessage).toContain('changed');
     } finally { await bundle.close(); }
   });
 

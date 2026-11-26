@@ -46,22 +46,6 @@ export class WorkflowEngine {
     triggerPayload: Record<string, unknown>;
     triggerEventId?: string;
   }): Promise<{ run: WorkflowRunRow; deduplicated: boolean }> {
-    if (params.triggerEventId) {
-      const [existing] = await this.db
-        .select()
-        .from(workflowRuns)
-        .where(
-          and(
-            eq(workflowRuns.workflowId, params.workflow.id),
-            eq(workflowRuns.triggerEventId, params.triggerEventId)
-          )
-        )
-        .limit(1);
-      if (existing) {
-        return { run: existing, deduplicated: true };
-      }
-    }
-
     const [created] = await this.db
       .insert(workflowRuns)
       .values({
@@ -74,9 +58,18 @@ export class WorkflowEngine {
         status: 'queued',
         attempt: 0,
       })
+      .onConflictDoNothing({ target: [workflowRuns.workflowId, workflowRuns.triggerEventId] })
       .returning();
 
-    return { run: created!, deduplicated: false };
+    if (created) return { run: created, deduplicated: false };
+    if (params.triggerEventId != null) {
+      const [existing] = await this.db.select().from(workflowRuns).where(and(
+        eq(workflowRuns.workflowId, params.workflow.id),
+        eq(workflowRuns.triggerEventId, params.triggerEventId),
+      )).limit(1);
+      if (existing) return { run: existing, deduplicated: true };
+    }
+    throw new AppError({ code: 'IDEMPOTENCY_CONFLICT', statusCode: 409, safeMessage: 'Run could not be enqueued.' });
   }
 
   async executeRun(runId: string): Promise<WorkflowExecutionResult> {
