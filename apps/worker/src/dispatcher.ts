@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, lt, or } from 'drizzle-orm';
 import { workflowRuns, workflows, type AppDatabase } from '@actionbridge/db';
 import type { Logger } from 'pino';
 import type { WorkflowJobPayload } from './queue.js';
@@ -14,6 +14,7 @@ export class DurableWorkflowDispatcher {
   private timer: NodeJS.Timeout | null = null;
   private sweep: Promise<number> | null = null;
   private cursor: string | undefined;
+  private reviewCursor: string | undefined;
   private stopped = false;
 
   constructor(private readonly db: AppDatabase, private readonly queue: DispatchQueue, private readonly logger: Logger) {}
@@ -42,7 +43,32 @@ export class DurableWorkflowDispatcher {
     return this.sweep;
   }
 
+  private async quarantineInterrupted(): Promise<void> {
+    const cutoff = new Date(Date.now() - 15 * 60_000);
+    const stale = or(lt(workflowRuns.heartbeatAt, cutoff), and(isNull(workflowRuns.heartbeatAt), lt(workflowRuns.startedAt, cutoff)));
+    const rows = await this.db.select().from(workflowRuns).where(and(
+      eq(workflowRuns.status, 'running'), stale,
+      this.reviewCursor ? gt(workflowRuns.id, this.reviewCursor) : undefined,
+    )).orderBy(asc(workflowRuns.id)).limit(100);
+    this.reviewCursor = rows.length === 100 ? rows[99]?.id : undefined;
+    for (const run of rows) {
+      try {
+        const state = await this.queue.getJobState(run.id);
+        if (state && state !== 'unknown' && state !== 'completed' && state !== 'failed') continue;
+        // An old heartbeat plus a missing/terminal queue job is evidence of
+        // uncertainty, not proof that an external action did not occur.
+        await this.db.update(workflowRuns).set({
+          status: 'needs_review', finishedAt: new Date(),
+          errorMessage: 'Execution was interrupted. Inspect provider-side effects before recording a reconciliation.',
+        }).where(and(eq(workflowRuns.id, run.id), eq(workflowRuns.status, 'running'), eq(workflowRuns.attempt, run.attempt), stale));
+      } catch {
+        this.logger.warn({ runId: run.id }, 'Interrupted workflow inspection deferred');
+      }
+    }
+  }
+
   private async scan(): Promise<number> {
+    await this.quarantineInterrupted();
     const candidates = await this.db.select({ run: workflowRuns, policy: workflows.retryPolicy })
       .from(workflowRuns)
       .innerJoin(workflows, and(eq(workflowRuns.workflowId, workflows.id), eq(workflowRuns.userId, workflows.userId)))
@@ -57,7 +83,7 @@ export class DurableWorkflowDispatcher {
         if (state === 'completed' || state === 'failed') {
           // Do not replay a terminal queue job: its external outcome may be ambiguous.
           await this.db.update(workflowRuns).set({
-            status: 'failed', finishedAt: new Date(),
+            status: 'needs_review', finishedAt: new Date(),
             errorMessage: 'Queue job ended without a terminal database record; reconcile external effects before starting a new run.',
           }).where(and(eq(workflowRuns.id, run.id), eq(workflowRuns.status, run.status), eq(workflowRuns.attempt, run.attempt)));
           continue;

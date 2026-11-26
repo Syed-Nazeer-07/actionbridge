@@ -47,6 +47,8 @@ interface WorkflowRunItem {
   attempt: number;
   errorMessage: string | null;
   createdAt: string;
+  reconciledAt?: string | null;
+  reconciliationNote?: string | null;
   steps: Array<{
     stepId: string;
     stepType: string;
@@ -130,6 +132,9 @@ export default function WorkflowsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [runningId, setRunningId] = useState<string | null>(null);
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
+  const [reviewConfirmed, setReviewConfirmed] = useState<Record<string, boolean>>({});
+  const [reconcilingId, setReconcilingId] = useState<string | null>(null);
 
   const loadAll = async () => {
     const [wfRes, tplRes] = await Promise.all([
@@ -210,6 +215,19 @@ export default function WorkflowsPage() {
       setError(msg);
       toast.error(msg);
     }
+  };
+
+  const reconcileRun = async (workflowId: string, runId: string) => {
+    setReconcilingId(runId);
+    try {
+      await apiFetch(`/api/workflows/${workflowId}/runs/${runId}/reconcile`, {
+        method: 'POST', body: JSON.stringify({ note: reviewNotes[runId], confirmReviewed: reviewConfirmed[runId] === true }),
+      });
+      toast.success('Review recorded. No actions were replayed.');
+      await loadRuns(workflowId);
+    } catch (err) {
+      toast.error(err instanceof ApiClientError ? err.message : 'Unable to record reconciliation.');
+    } finally { setReconcilingId(null); }
   };
 
   const loadRuns = async (workflowId: string, forceOpen = true) => {
@@ -571,6 +589,10 @@ export default function WorkflowsPage() {
 
                 {isRunsOpen && runs && (
                   <div className="mt-4 space-y-2.5 border-t border-zinc-100 pt-4 dark:border-zinc-800">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-semibold">Execution history</h3>
+                      <button type="button" className="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs dark:border-zinc-700" onClick={() => void loadRuns(wf.id).catch(() => toast.error('Unable to refresh runs.'))}>Refresh runs</button>
+                    </div>
                     {runs.length === 0 ? (
                       <div className="text-xs text-zinc-500">No runs recorded yet.</div>
                     ) : (
@@ -603,6 +625,23 @@ export default function WorkflowsPage() {
                             {run.errorMessage && (
                               <div className="mt-2 rounded-lg border border-rose-500/20 bg-rose-500/10 px-2.5 py-1.5 text-rose-700 dark:text-rose-300">
                                 {run.errorMessage}
+                              </div>
+                            )}
+
+                            {run.status === 'needs_review' && (
+                              <div className="mt-3 space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-950 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
+                                <p className="font-semibold">External effects need review</p>
+                                <p>Inspect the connected provider and activity log. An interrupted action may already have executed. Recording this review does not replay or undo anything.</p>
+                                <label className="block" htmlFor={`review-${run.id}`}>What did you find?</label>
+                                <textarea id={`review-${run.id}`} rows={3} maxLength={2000} value={reviewNotes[run.id] ?? ''} onChange={(event) => setReviewNotes((prev) => ({ ...prev, [run.id]: event.target.value }))} className="w-full rounded-lg border border-amber-400 bg-white p-2 text-zinc-900 dark:bg-zinc-900 dark:text-zinc-100" />
+                                <label className="flex items-start gap-2"><input type="checkbox" checked={reviewConfirmed[run.id] ?? false} onChange={(event) => setReviewConfirmed((prev) => ({ ...prev, [run.id]: event.target.checked }))} /> I reviewed the external effects and understand this does not rerun the workflow.</label>
+                                <button type="button" disabled={reconcilingId !== null || !reviewConfirmed[run.id] || (reviewNotes[run.id]?.trim().length ?? 0) < 10} onClick={() => void reconcileRun(wf.id, run.id)} className="rounded-lg bg-amber-800 px-3 py-2 font-semibold text-white disabled:opacity-50">Record reconciliation</button>
+                              </div>
+                            )}
+                            {run.reconciliationNote && (
+                              <div className="mt-2 rounded-lg border border-zinc-200 p-2 dark:border-zinc-700">
+                                <p className="font-semibold">Recorded review {run.reconciledAt ? new Date(run.reconciledAt).toLocaleString() : ''}</p>
+                                <p className="whitespace-pre-wrap break-words">{run.reconciliationNote}</p>
                               </div>
                             )}
 

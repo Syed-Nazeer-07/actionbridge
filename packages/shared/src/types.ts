@@ -37,7 +37,7 @@ export type WorkflowTriggerType =
   | 'webhook_github'
   | 'webhook_slack';
 
-export type WorkflowRunStatus = 'queued' | 'running' | 'retrying' | 'succeeded' | 'failed';
+export type WorkflowRunStatus = 'queued' | 'running' | 'retrying' | 'succeeded' | 'failed' | 'needs_review' | 'reconciled';
 
 export type WorkflowStepType = 'action' | 'transform' | 'condition';
 

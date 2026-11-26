@@ -129,6 +129,55 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
     } finally { await bundle.close(); }
   });
 
+  it('quarantines stale interrupted runs and allows only the owner to record reconciliation', async () => {
+    const bundle = await createTestServer();
+    try {
+      const owner = await registerTestUser(bundle.baseUrl, {
+        email: 'review-owner@actionbridge.dev', name: 'Review Owner', password: 'StrongPassword123!',
+      });
+      const other = await registerTestUser(bundle.baseUrl, {
+        email: 'review-other@actionbridge.dev', name: 'Other Tenant', password: 'StrongPassword123!',
+      });
+      const headers = (user: typeof owner) => ({ 'Content-Type': 'application/json', Cookie: user.cookie, 'X-CSRF-Token': user.csrfToken });
+      const response = await fetch(`${bundle.baseUrl}/api/workflows`, {
+        method: 'POST', headers: headers(owner), body: JSON.stringify({
+          name: 'Interrupted run', triggerType: 'manual',
+          steps: [{ id: 'format', name: 'Format', type: 'transform', outputTemplate: { text: 'hello' } }],
+        }),
+      });
+      expect(response.status).toBe(201);
+      const { workflow } = await response.json() as { workflow: { id: string } };
+      const [row] = await bundle.dbHandle.db.select().from(workflows).where(eq(workflows.id, workflow.id));
+      const engine = bundle.server.ctx.workflowEngine;
+      const interrupted = await engine.enqueueRun({ workflow: row!, triggerSource: 'manual', triggerPayload: {} });
+      const recent = await engine.enqueueRun({ workflow: row!, triggerSource: 'manual', triggerPayload: {} });
+      const staleDate = new Date(Date.now() - 20 * 60_000);
+      await bundle.dbHandle.db.update(workflowRuns).set({ status: 'running', attempt: 1, startedAt: staleDate, heartbeatAt: staleDate }).where(eq(workflowRuns.id, interrupted.run.id));
+      await bundle.dbHandle.db.update(workflowRuns).set({ status: 'running', attempt: 1, startedAt: new Date(), heartbeatAt: new Date() }).where(eq(workflowRuns.id, recent.run.id));
+      const dispatcher = new DurableWorkflowDispatcher(bundle.dbHandle.db, {
+        getJobState: async () => undefined,
+        enqueueRun: async () => { throw new Error('Interrupted runs must not be enqueued'); },
+      }, pino({ level: 'silent' }));
+      expect(await dispatcher.dispatchPending()).toBe(0);
+      const read = async (id: string) => (await bundle.dbHandle.db.select().from(workflowRuns).where(eq(workflowRuns.id, id)))[0];
+      expect((await read(interrupted.run.id))?.status).toBe('needs_review');
+      expect((await read(recent.run.id))?.status).toBe('running');
+      expect((await engine.executeRun(interrupted.run.id)).status).toBe('needs_review');
+      const reconcile = (user: typeof owner, id: string, confirmReviewed: boolean) => fetch(`${bundle.baseUrl}/api/workflows/${workflow.id}/runs/${id}/reconcile`, {
+        method: 'POST', headers: headers(user), body: JSON.stringify({ note: 'Checked provider history; no further action needed.', confirmReviewed }),
+      });
+      expect((await reconcile(other, interrupted.run.id, true)).status).toBe(404);
+      expect((await reconcile(owner, interrupted.run.id, false)).status).toBe(400);
+      expect((await reconcile(owner, recent.run.id, true)).status).toBe(409);
+      expect((await reconcile(owner, interrupted.run.id, true)).status).toBe(200);
+      expect((await read(interrupted.run.id))?.status).toBe('reconciled');
+      expect((await read(interrupted.run.id))?.reconciliationNote).toContain('Checked provider history');
+      expect((await reconcile(owner, interrupted.run.id, true)).status).toBe(409);
+      expect((await engine.executeRun(interrupted.run.id)).status).toBe('reconciled');
+      await dispatcher.stop();
+    } finally { await bundle.close(); }
+  });
+
   it('executes Workflow 1 (GitHub issue webhook -> transform -> Slack message) with HMAC verification and delivery dedupe', async () => {
     const slackPosts: Array<{ channel: string; text: string }> = [];
 

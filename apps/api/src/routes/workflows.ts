@@ -2,7 +2,7 @@ import { and, desc, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { workflows, workflowRuns, workflowStepRuns } from '@actionbridge/db';
-import { AppError, PROVIDER_IDS } from '@actionbridge/shared';
+import { AppError, PROVIDER_IDS, redactString } from '@actionbridge/shared';
 import {
   computeNextRunAt,
   isValidCronExpression,
@@ -302,6 +302,25 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
       run: latestRun ?? run,
       steps: stepRuns,
     });
+  });
+
+  app.post('/api/workflows/:id/runs/:runId/reconcile', async (request, reply) => {
+    const auth = await requireSession(request, ctx.db);
+    verifyCsrfRequest(request, auth.session, allowedOrigins);
+    const params = z.object({ id: z.uuid(), runId: z.uuid() }).safeParse(request.params);
+    const body = z.object({ note: z.string().trim().min(10).max(2000), confirmReviewed: z.literal(true) }).safeParse(request.body);
+    if (!params.success || !body.success) {
+      throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Confirm that external effects were reviewed and provide a reconciliation note (10–2000 characters).' });
+    }
+    const { id, runId } = params.data;
+    const filter = and(eq(workflowRuns.id, runId), eq(workflowRuns.workflowId, id), eq(workflowRuns.userId, auth.user.id));
+    const [existing] = await ctx.db.select({ status: workflowRuns.status }).from(workflowRuns).where(filter).limit(1);
+    if (!existing) throw new AppError({ code: 'NOT_FOUND', statusCode: 404, safeMessage: 'Workflow run not found.' });
+    const [updated] = await ctx.db.update(workflowRuns).set({
+      status: 'reconciled', reconciledAt: new Date(), reconciliationNote: redactString(body.data.note),
+    }).where(and(filter, eq(workflowRuns.status, 'needs_review'))).returning();
+    if (!updated) throw new AppError({ code: 'IDEMPOTENCY_CONFLICT', statusCode: 409, safeMessage: 'Only runs requiring review can be reconciled.' });
+    return reply.send({ run: updated });
   });
 
   app.get('/api/workflows/:id/runs', async (request, reply) => {
