@@ -1,16 +1,14 @@
 'use client';
 
-import { Eye, EyeOff, Moon, ShieldCheck, Sun } from 'lucide-react';
+import { Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
-import { ActionBridgeLogo } from '@/components/ProviderIcon';
-import { useTheme } from '@/components/ThemeProvider';
+import { AuthFrame } from '@/components/AuthFrame';
 import { ApiClientError, apiFetch } from '@/lib/api';
 
 export default function RegisterPage() {
   const router = useRouter();
-  const { theme, toggleTheme } = useTheme();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -36,27 +34,11 @@ export default function RegisterPage() {
   };
 
   return (
-    <div className="bg-grid-subtle relative flex min-h-screen items-center justify-center bg-zinc-50 px-4 dark:bg-[#09090b]">
-      <button
-        type="button"
-        onClick={toggleTheme}
-        aria-label="Toggle theme"
-        className="absolute top-4 right-4 rounded-lg border border-zinc-200 bg-white p-2 text-zinc-500 shadow-2xs hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
-      >
-        {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-      </button>
-
-      <div className="w-full max-w-md overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-[#111114]">
-        <div className="h-1 w-full bg-gradient-to-r from-indigo-500 to-violet-500" />
-        <div className="p-8">
-          <div className="mb-6 flex items-center gap-3">
-            <ActionBridgeLogo className="h-9 w-9 shadow-xs" />
-            <div>
-              <h1 className="text-lg font-semibold tracking-tight">Create your ActionBridge account</h1>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                Provisions your personal MCP gateway and credential vault
-              </p>
-            </div>
+    <AuthFrame mode="register">
+          <div className="mb-7">
+            <p className="ab-eyebrow">Get started</p>
+            <h1 className="mt-2 text-2xl font-semibold tracking-tight">Create your ActionBridge account</h1>
+            <p className="mt-2 text-sm leading-relaxed text-[var(--ab-muted-text)]">Set up your personal gateway and credential vault.</p>
           </div>
 
           {error && (
@@ -78,6 +60,7 @@ export default function RegisterPage() {
               </label>
               <input
                 id="reg-name"
+                autoComplete="name"
                 type="text"
                 required
                 value={name}
@@ -158,8 +141,6 @@ export default function RegisterPage() {
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
             <span>Write tools start disabled &amp; approval-gated by default</span>
           </div>
-        </div>
-      </div>
-    </div>
+    </AuthFrame>
   );
 }

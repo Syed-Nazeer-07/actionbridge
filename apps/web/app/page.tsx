@@ -1,233 +1,87 @@
 'use client';
 
-import {
-  ArrowRight,
-  Blocks,
-  CheckCircle2,
-  Lock,
-  Moon,
-  Server,
-  ShieldAlert,
-  ShieldCheck,
-  Sun,
-  Terminal,
-  Workflow,
-} from 'lucide-react';
+import { ArrowRight, ArrowDown, Check, ChevronRight, CircleDot, GitBranch, LockKeyhole, Moon, Network, ShieldCheck, Sun, Terminal, Workflow } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { ActionBridgeLogo, ProviderBadge } from '@/components/ProviderIcon';
 import { useTheme } from '@/components/ThemeProvider';
 import { apiFetch } from '@/lib/api';
 
+const providers = [
+  { id: 'github', name: 'GitHub', description: 'Issues, pull requests and repositories' },
+  { id: 'slack', name: 'Slack', description: 'Messages, channels and threads' },
+  { id: 'notion', name: 'Notion', description: 'Pages and data sources' },
+  { id: 'google-calendar', name: 'Google Calendar', description: 'Events and availability' },
+  { id: 'youtube', name: 'YouTube', description: 'Videos and analytics' },
+];
+
 export default function HomePage() {
   const router = useRouter();
   const { theme, toggleTheme } = useTheme();
-  const [checked, setChecked] = useState(false);
-
   useEffect(() => {
-    apiFetch('/api/auth/me')
-      .then(() => {
-        router.replace('/overview');
-      })
-      .catch(() => {
-        setChecked(true);
-      });
+    let active = true;
+    apiFetch('/api/auth/me').then(() => { if (active) router.replace('/overview'); }).catch(() => undefined);
+    return () => { active = false; };
   }, [router]);
 
   return (
-    <div className="min-h-screen bg-zinc-50 text-zinc-900 dark:bg-[#09090b] dark:text-zinc-100">
-      <header className="sticky top-0 z-30 border-b border-zinc-200/80 bg-white/80 backdrop-blur-md dark:border-zinc-800/80 dark:bg-[#09090b]/80">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <ActionBridgeLogo className="h-8 w-8 shadow-xs" />
-            <div>
-              <span className="text-base font-semibold tracking-tight">ActionBridge</span>
-              <span className="ml-2 hidden rounded-md bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-600 sm:inline dark:text-indigo-300">
-                MCP v2
-              </span>
-            </div>
-          </div>
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={toggleTheme}
-              aria-label="Toggle theme"
-              className="rounded-lg p-2 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
-            >
-              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-            <Link
-              href="/login"
-              className="rounded-lg px-3.5 py-2 text-sm font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-white"
-            >
-              Sign in
-            </Link>
-            <Link
-              href="/register"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-xs transition-colors hover:bg-indigo-500"
-            >
-              Create account
-              <ArrowRight className="h-4 w-4" />
-            </Link>
+    <div className="ab-marketing min-h-screen">
+      <header className="sticky top-0 z-30 border-b border-[var(--ab-border)] bg-[var(--ab-surface)]">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-4 sm:px-8">
+          <Link href="/" className="flex min-w-0 items-center gap-2 font-semibold tracking-tight" aria-label="ActionBridge home"><ActionBridgeLogo className="h-8 w-8 shrink-0" /><span>ActionBridge</span></Link>
+          <nav aria-label="Product navigation" className="hidden items-center gap-7 text-sm text-[var(--ab-muted-text)] md:flex">
+            <a href="#platform" className="hover:text-[var(--ab-text)]">Platform</a><a href="#integrations" className="hover:text-[var(--ab-text)]">Integrations</a><a href="#security" className="hover:text-[var(--ab-text)]">Security</a>
+          </nav>
+          <div className="flex shrink-0 items-center gap-2 sm:gap-4">
+            <button type="button" aria-label="Toggle theme" onClick={toggleTheme} className="ab-icon-button">{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>
+            <Link href="/login" className="text-sm font-medium hover:underline">Sign in</Link>
+            <Link href="/register" className="ab-primary-button hidden sm:inline-flex">Create account <ArrowRight size={15} /></Link>
           </div>
         </div>
       </header>
-
-      <main>
-        <section className="bg-grid-subtle border-b border-zinc-200/80 dark:border-zinc-800/80">
-          <div className="mx-auto grid max-w-6xl items-center gap-12 px-6 py-16 lg:grid-cols-12 lg:py-20">
-            <div className="lg:col-span-7">
-              <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-white px-3 py-1 text-xs font-medium text-indigo-700 shadow-2xs dark:border-indigo-500/30 dark:bg-zinc-900 dark:text-indigo-300">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                MCP gateway · OAuth 2.1 + PKCE
-              </div>
-              <h1 className="mt-5 text-4xl font-bold tracking-tight sm:text-5xl">
-                Universal MCP Integration. Automate with control.
-              </h1>
-              <p className="mt-4 max-w-2xl text-base leading-relaxed text-zinc-600 sm:text-lg dark:text-zinc-400">
-                Connect YouTube, GitHub, Notion, Slack, and Google Calendar inside an encrypted
-                credential vault. Expose least-privilege tools over Streamable HTTP with
-                argument-bound approvals for sensitive interactive writes and explicit consent for automated workflow writes.
-              </p>
-              <div className="mt-8 flex flex-wrap items-center gap-3">
-                <Link
-                  href="/register"
-                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-indigo-500"
-                >
-                  Get started
-                  <ArrowRight className="h-4 w-4" />
-                </Link>
-                <Link
-                  href="/login"
-                  className="rounded-xl border border-zinc-300 bg-white px-5 py-2.5 text-sm font-semibold text-zinc-700 shadow-2xs transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-                >
-                  {checked ? 'Sign in to dashboard' : 'Checking session...'}
-                </Link>
-              </div>
+      <main id="public-content">
+        <section className="mx-auto grid max-w-7xl items-center gap-10 px-4 py-14 sm:px-8 sm:py-20 lg:grid-cols-[1fr_1fr] lg:gap-16 lg:py-28">
+          <div className="min-w-0">
+            <p className="ab-eyebrow flex items-center gap-2"><span className="h-2 w-2 rounded-full bg-indigo-500" /> Universal MCP Integration</p>
+            <h1 className="mt-6 max-w-2xl text-[clamp(2.65rem,5.3vw,4.85rem)] leading-[1.06] font-semibold tracking-[-0.055em]">Connect your tools.<br /><span className="text-[var(--ab-accent)]">Stay in control.</span></h1>
+            <p className="mt-6 max-w-xl text-base leading-relaxed text-[var(--ab-muted-text)] sm:text-lg">One authenticated gateway for MCP clients and deterministic workflows. Connect your provider accounts, control access to individual tools, and review sensitive actions before they run.</p>
+            <div className="mt-8 flex flex-wrap items-center gap-3"><Link href="/register" className="ab-primary-button">Create account <ArrowRight size={17} /></Link><a href="#platform" className="ab-secondary-button">Explore the platform <ArrowDown size={16} /></a></div>
+            <div className="mt-7 flex flex-wrap gap-x-5 gap-y-2 text-xs text-[var(--ab-muted-text)]"><span className="flex items-center gap-1.5"><Check size={14} className="text-indigo-500" /> Streamable HTTP</span><span className="flex items-center gap-1.5"><Check size={14} className="text-indigo-500" /> OAuth 2.1 + PKCE</span><span className="flex items-center gap-1.5"><Check size={14} className="text-indigo-500" /> No LLM required for workflows</span></div>
+          </div>
+          <figure className="ab-preview min-w-0 overflow-hidden rounded-2xl border border-[#2b3345] bg-[#111827] text-[#e5eaf3] shadow-xl">
+            <figcaption className="flex items-center justify-between gap-2 border-b border-[#303849] px-5 py-4 text-xs"><span className="flex items-center gap-2 font-medium"><Network size={16} className="text-indigo-300" /> Execution path</span><span className="text-[#a9b4c7]">Illustrative example</span></figcaption>
+            <div className="space-y-3 p-4 sm:p-6">
+              <div className="flex items-center gap-3 rounded-xl border border-[#384257] bg-[#1a2434] p-4"><div className="rounded-lg bg-[#263347] p-2"><Terminal size={19} /></div><div className="min-w-0 flex-1"><p className="text-sm font-medium">MCP client</p><p className="mt-1 break-all font-mono text-[11px] text-[#a9b4c7]">tools/call · github_create_issue</p></div><span className="text-xs text-[#b7c5dc]">01</span></div>
+              <div className="flex justify-center text-[#8291ad]"><ArrowDown size={18} /></div>
+              <div className="rounded-xl border border-[#6b6eea] bg-[#262a4b] p-4"><div className="flex items-center gap-3"><ActionBridgeLogo className="h-9 w-9" /><div><p className="text-sm font-semibold">ActionBridge gateway</p><p className="mt-1 text-xs text-[#bdc5ed]">Identity · provider scope · tool policy</p></div></div><div className="mt-4 flex items-center gap-2 rounded-lg border border-[#826631] bg-[#392f20] px-3 py-2 text-xs text-[#f4cf8c]"><ShieldCheck size={15} /> Approval required for this request</div></div>
+              <div className="flex justify-center text-[#8291ad]"><ArrowDown size={18} /></div>
+              <div className="flex items-center gap-3 rounded-xl border border-[#384257] bg-[#1a2434] p-4"><div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white"><ProviderBadge provider="github" size="sm" /></div><div className="min-w-0 flex-1"><p className="text-sm font-medium">GitHub action</p><p className="mt-1 text-xs text-[#a9b4c7]">Execute only after valid approval</p></div><CircleDot size={15} className="text-[#a9b4c7]" /></div>
+              <p className="pt-2 text-xs leading-relaxed text-[#a9b4c7]">Example only. Actual actions, permissions and outcomes depend on the connected account and configured policies.</p>
             </div>
-
-            <div className="lg:col-span-5">
-              <div className="overflow-hidden rounded-2xl border border-zinc-200 bg-zinc-950 text-zinc-100 shadow-2xl dark:border-zinc-800">
-                <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-900/90 px-4 py-2.5">
-                  <div className="flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-full bg-rose-500/80" />
-                    <span className="h-2.5 w-2.5 rounded-full bg-amber-500/80" />
-                    <span className="h-2.5 w-2.5 rounded-full bg-emerald-500/80" />
-                  </div>
-                  <div className="flex items-center gap-1.5 font-mono text-[11px] text-zinc-400">
-                    <Terminal className="h-3 w-3" />
-                    Illustrative MCP execution
-                  </div>
-                </div>
-                <div className="space-y-3 p-4 font-mono text-xs leading-relaxed">
-                  <div className="text-zinc-400">
-                    <span className="text-emerald-400">$</span> tools/call{' '}
-                    <span className="text-indigo-300">github_create_issue</span>
-                  </div>
-                  <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
-                    <div className="flex items-center gap-1.5 font-semibold text-amber-300">
-                      <ShieldAlert className="h-3.5 w-3.5" />
-                      APPROVAL_REQUIRED
-                    </div>
-                    <div className="mt-1 text-amber-200/80">
-                      Blocked until approved in /approvals (SHA-256 args locked)
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2.5 text-[11px] text-emerald-200">
-                    <div className="flex items-center gap-1.5 font-semibold text-emerald-300">
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      200 OK · Issue #42 Created
-                    </div>
-                    <div className="mt-1 text-emerald-200/80">
-                      Approval consumed atomically · Logged with redacted secrets
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
+          </figure>
+        </section>
+        <section id="integrations" className="scroll-mt-24 border-y border-[var(--ab-border)] bg-[var(--ab-surface)]">
+          <div className="mx-auto max-w-7xl px-4 py-10 sm:px-8"><div className="flex flex-wrap items-end justify-between gap-3"><div><p className="ab-eyebrow">Provider catalog</p><h2 className="mt-2 text-2xl font-semibold tracking-tight">Five supported integrations</h2></div><span className="text-sm text-[var(--ab-muted-text)]">Connect accounts with provider-specific permissions</span></div>
+            <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">{providers.map((p) => <div key={p.id} className="ab-panel flex items-start gap-3 p-4 lg:flex-col"><ProviderBadge provider={p.id} /><div className="min-w-0"><h3 className="text-sm font-semibold">{p.name}</h3><p className="mt-1 text-xs leading-relaxed text-[var(--ab-muted-text)]">{p.description}</p></div></div>)}</div>
           </div>
         </section>
-
-        <section className="mx-auto max-w-6xl px-6 py-12">
-          <div className="mb-10 grid gap-5 rounded-2xl border border-zinc-200 bg-white p-6 md:grid-cols-3 dark:border-zinc-800 dark:bg-zinc-900">
-            {[
-              { number: '01', title: 'Connect your tools', body: 'Link supported provider accounts and review the granted access.' },
-              { number: '02', title: 'Choose what can run', body: 'Configure MCP tool policies or build a workflow with explicit write consent.' },
-              { number: '03', title: 'Track every run', body: 'Inspect execution history, approvals and interrupted runs in one workspace.' },
-            ].map((step) => <div key={step.number} className="min-w-0"><span className="font-mono text-sm text-indigo-600 dark:text-indigo-400">{step.number}</span><h2 className="mt-2 text-lg font-semibold">{step.title}</h2><p className="mt-1 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">{step.body}</p></div>)}
+        <section id="platform" className="mx-auto max-w-7xl scroll-mt-24 px-4 py-16 sm:px-8 sm:py-24">
+          <p className="ab-eyebrow">The control plane</p><h2 className="mt-3 max-w-2xl text-3xl font-semibold tracking-[-0.035em] sm:text-4xl">From connection to execution, one workspace.</h2>
+          <div className="mt-9 grid gap-5 lg:grid-cols-3">
+            {[{ icon: Network, number:'01', title:'Connect accounts', body:'Use supported OAuth flows or provider tokens. Review connection state, granted scopes and available tools.' },{ icon: ShieldCheck, number:'02', title:'Define the boundary', body:'Configure MCP permissions, issue scoped client tokens and review exact-action approval requests.' },{ icon: Workflow, number:'03', title:'Build and monitor', body:'Compose triggers, transforms, conditions and actions. Preview deterministic steps, inspect run history and reconcile interrupted runs.' }].map((item) => <article key={item.number} className="ab-panel p-6"><div className="flex items-center justify-between"><item.icon size={25} className="text-[var(--ab-accent)]" /><span className="font-mono text-xs text-[var(--ab-muted-text)]">{item.number}</span></div><h3 className="mt-8 text-xl font-semibold tracking-tight">{item.title}</h3><p className="mt-3 text-sm leading-relaxed text-[var(--ab-muted-text)]">{item.body}</p></article>)}
           </div>
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-              Official Provider Adapters
-            </h2>
-            <span className="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-              <Blocks className="h-3.5 w-3.5" /> 41 typed tools
-            </span>
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            {[
-              { id: 'youtube', name: 'YouTube', note: 'Data v3 & Analytics' },
-              { id: 'github', name: 'GitHub', note: 'Apps, Issues & PRs' },
-              { id: 'notion', name: 'Notion', note: 'Pages & Data Sources' },
-              { id: 'slack', name: 'Slack', note: 'Channels & Threads' },
-              { id: 'google-calendar', name: 'Google Calendar', note: 'Events & Free/Busy' },
-            ].map((p) => (
-              <div
-                key={p.id}
-                className="flex items-center gap-3 rounded-xl border border-zinc-200 bg-white p-3.5 shadow-2xs transition-colors hover:border-zinc-300 dark:border-zinc-800 dark:bg-[#111114] dark:hover:border-zinc-700"
-              >
-                <ProviderBadge provider={p.id} size="sm" />
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-semibold">{p.name}</div>
-                  <div className="truncate text-xs text-zinc-500 dark:text-zinc-400">{p.note}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="mt-10 grid gap-5 md:grid-cols-2 lg:grid-cols-4">
-            {[
-              {
-                icon: Server,
-                title: 'MCP server',
-                body: 'Official @modelcontextprotocol/server v2 Streamable HTTP endpoint with RFC 9728, RFC 8414, RFC 7591, and RFC 8707 audience-bound tokens.',
-              },
-              {
-                icon: Lock,
-                title: 'Encrypted Credential Vault',
-                body: 'Downstream provider OAuth tokens stay encrypted with versioned AES-256-GCM + tenant AAD with tenant-bound encryption and log redaction.',
-              },
-              {
-                icon: ShieldCheck,
-                title: 'Server-Enforced Approvals',
-                body: 'Interactive sensitive writes can require exact-argument approval. Workflow writes require explicit standing consent.',
-              },
-              {
-                icon: Workflow,
-                title: 'Deterministic Workflows',
-                body: 'Trigger multi-step automations via manual runs, cron schedules, or HMAC-verified GitHub & Slack webhooks with persisted runs, retry controls and interrupted-run review.',
-              },
-            ].map((card) => {
-              const Icon = card.icon;
-              return (
-                <div
-                  key={card.title}
-                  className="rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]"
-                >
-                  <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-600 ring-1 ring-inset ring-indigo-500/20 dark:text-indigo-400">
-                    <Icon className="h-4 w-4" />
-                  </div>
-                  <h3 className="mt-3.5 text-sm font-semibold">{card.title}</h3>
-                  <p className="mt-1.5 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
-                    {card.body}
-                  </p>
-                </div>
-              );
-            })}
+          <div className="mt-6 grid gap-5 rounded-2xl border border-[var(--ab-border)] bg-[var(--ab-surface)] p-5 sm:p-8 lg:grid-cols-2">
+            <div><p className="ab-eyebrow">Workflow studio</p><h3 className="mt-3 text-2xl font-semibold tracking-tight">Automate the predictable.</h3><p className="mt-3 max-w-md text-sm leading-relaxed text-[var(--ab-muted-text)]">Build deterministic sequences without a paid model dependency. Test transforms and conditions using sample data before allowing external actions.</p><p className="mt-5 text-xs text-[var(--ab-muted-text)]">Preview stops before the first reachable provider action.</p></div>
+            <div className="space-y-2" aria-label="Example workflow">{[{label:'GitHub issue webhook',detail:'Trigger',icon:GitBranch},{label:'Format event payload',detail:'Transform',icon:Workflow},{label:'Check event conditions',detail:'Condition',icon:GitBranch},{label:'Send Slack notification',detail:'Authorized write',icon:ShieldCheck}].map((step,index) => <div key={step.label} className="flex items-center gap-3 rounded-lg border border-[var(--ab-border)] bg-[var(--ab-surface-muted)] p-3"><step.icon size={17} className="shrink-0 text-[var(--ab-accent)]" /><div className="min-w-0 flex-1"><p className="text-sm font-medium">{step.label}</p><p className="text-xs text-[var(--ab-muted-text)]">{step.detail}</p></div><span className="font-mono text-xs text-[var(--ab-muted-text)]">{index+1}</span></div>)}</div>
           </div>
         </section>
+        <section id="security" className="scroll-mt-24 border-y border-[var(--ab-border)] bg-[var(--ab-surface)]">
+          <div className="mx-auto grid max-w-7xl gap-8 px-4 py-14 sm:px-8 lg:grid-cols-[.8fr_1.2fr]"><div><p className="ab-eyebrow">Security model</p><h2 className="mt-3 text-3xl font-semibold tracking-tight">Permission is part of the workflow.</h2><p className="mt-4 text-sm leading-relaxed text-[var(--ab-muted-text)]">Authorization, execution and recovery are distinct. No blanket promise that every provider operation can be safely retried or undone.</p></div><div className="grid gap-5 sm:grid-cols-2">{[{icon:LockKeyhole,title:'Credential encryption',body:'Provider credentials are encrypted at rest using tenant-bound AES-256-GCM.'},{icon:ShieldCheck,title:'Action approval',body:'Interactive sensitive actions can require one-time, argument-bound authorization.'},{icon:CircleDot,title:'Automation consent',body:'Non-destructive workflow writes require explicit standing consent.'},{icon:GitBranch,title:'Execution review',body:'Persisted runs and interrupted-run review help investigate uncertain external effects.'}].map((item) => <div key={item.title} className="flex items-start gap-3"><item.icon size={19} className="mt-0.5 shrink-0 text-[var(--ab-accent)]" /><div><h3 className="text-sm font-semibold">{item.title}</h3><p className="mt-1 text-sm leading-relaxed text-[var(--ab-muted-text)]">{item.body}</p></div></div>)}</div></div>
+        </section>
+        <section className="mx-auto max-w-7xl px-4 py-14 sm:px-8"><div className="flex flex-wrap items-center justify-between gap-6 rounded-2xl bg-[#172033] p-7 text-white sm:p-10"><div><h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">Your tools. Your rules.</h2><p className="mt-2 text-sm text-slate-300">Create a workspace and configure your first integration.</p></div><Link href="/register" className="ab-primary-button">Create account <ChevronRight size={16} /></Link></div></section>
       </main>
+      <footer className="border-t border-[var(--ab-border)]"><div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-6 text-xs text-[var(--ab-muted-text)] sm:px-8"><span className="flex items-center gap-2 font-medium"><ActionBridgeLogo className="h-6 w-6" /> ActionBridge</span><nav className="flex flex-wrap gap-4" aria-label="Footer"><a href="#platform">Platform</a><a href="#security">Security</a><Link href="/login">Sign in</Link></nav></div></footer>
     </div>
   );
 }

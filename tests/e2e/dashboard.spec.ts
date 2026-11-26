@@ -9,6 +9,7 @@ test.describe('ActionBridge Dashboard E2E', () => {
     // 1. Landing -> Register
     await page.goto('/');
     await expect(page.getByText('Universal MCP Integration')).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Connect your tools.*Stay in control/ })).toBeVisible();
     await page.getByRole('link', { name: 'Create account' }).first().click();
     await expect(page).toHaveURL(/\/register/);
 
@@ -148,4 +149,20 @@ test('mobile dashboard navigation traps focus and closes via Escape or link sele
   await dialog.getByRole('link', { name: 'Workflows' }).click();
   await expect(page).toHaveURL(/\/workflows/);
   await expect(dialog).toBeHidden();
+});
+
+test('public pages fit mobile viewports and theme navigation remains usable', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: /Connect your tools/ })).toBeVisible();
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+  expect(await fits()).toBe(true);
+  await page.getByRole('button', { name: 'Toggle theme' }).click();
+  await expect(page.getByText('Illustrative example', { exact: true })).toBeVisible();
+  await page.locator('main').getByRole('link', { name: 'Create account', exact: true }).first().click();
+  await expect(page.getByRole('heading', { name: 'Create your ActionBridge account' })).toBeVisible();
+  expect(await fits()).toBe(true);
+  await page.getByRole('link', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Sign in to ActionBridge' })).toBeVisible();
+  expect(await fits()).toBe(true);
 });

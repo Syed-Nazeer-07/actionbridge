@@ -19,7 +19,7 @@ import {
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { apiFetch } from '@/lib/api';
+import { ApiClientError, apiFetch } from '@/lib/api';
 import { CommandPalette } from './CommandPalette';
 import { ActionBridgeLogo } from './ProviderIcon';
 import { useTheme } from './ThemeProvider';
@@ -67,7 +67,10 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
-  const [pendingApprovals, setPendingApprovals] = useState(0);
+  const [pendingApprovals, setPendingApprovals] = useState<number | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authRetry, setAuthRetry] = useState(0);
+  const [logoutError, setLogoutError] = useState(false);
   const [health, setHealth] = useState<HealthSummary | null>(null);
   const [endpointUrl, setEndpointUrl] = useState<string | undefined>(undefined);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -90,13 +93,14 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     let active = true;
     async function load() {
       try {
+        setAuthError(null);
         const me = await apiFetch<{ user: CurrentUser }>('/api/auth/me');
         if (!active) return;
         setUser(me.user);
 
         const [approvalsRes, healthRes, epRes] = await Promise.all([
           apiFetch<{ approvals: Array<{ id: string }> }>('/api/approvals?status=pending').catch(
-            () => ({ approvals: [] })
+            () => null
           ),
           fetchGatewayHealth(),
           apiFetch<{ endpoints: Array<{ url: string }> }>('/api/mcp/endpoints').catch(() => ({
@@ -104,12 +108,14 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           })),
         ]);
         if (!active) return;
-        setPendingApprovals(approvalsRes.approvals.length);
+        setPendingApprovals(approvalsRes ? approvalsRes.approvals.length : null);
         setHealth(healthRes);
         setEndpointUrl(epRes.endpoints[0]?.url);
-      } catch {
+      } catch (error) {
         if (active) {
-          router.replace(`/login?next=${encodeURIComponent(pathname || '/overview')}`);
+          setUser(null);
+          if (error instanceof ApiClientError && error.status === 401) router.replace(`/login?next=${encodeURIComponent(pathname || '/overview')}`);
+          else setAuthError('Unable to verify your session. Check your connection and try again.');
         }
       } finally {
         if (active) setLoadingAuth(false);
@@ -119,7 +125,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [pathname, router]);
+  }, [pathname, router, authRetry]);
 
   useEffect(() => {
     setMobileOpen(false);
@@ -145,7 +151,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch {
-      // ignore
+      setLogoutError(true);
+      return;
     }
     router.replace('/login');
   };
@@ -167,7 +174,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           href: '/approvals',
           label: 'Approvals',
           icon: ShieldCheck,
-          badge: pendingApprovals > 0 ? pendingApprovals : undefined,
+          badge: pendingApprovals !== null && pendingApprovals > 0 ? pendingApprovals : undefined,
         },
         { href: '/activity', label: 'Activity', icon: Activity },
       ],
@@ -193,6 +200,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     );
   }
 
+  if (authError) return <main className="ab-workspace flex min-h-screen items-center justify-center p-4"><div className="ab-panel max-w-sm space-y-3 p-6" role="alert"><h1 className="text-lg font-semibold">Session check unavailable</h1><p className="text-sm text-[var(--ab-muted-text)]">{authError}</p><button type="button" className="ab-primary-button" onClick={() => { setLoadingAuth(true); setAuthRetry((n) => n + 1); }}>Retry session check</button></div></main>;
   if (!user) return null;
 
   const initials = user.name
@@ -205,9 +213,9 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const pageTitle = ROUTE_TITLES[pathname] ?? 'Dashboard';
 
   const sidebarContent = (
-    <div className="flex h-full min-h-0 flex-col justify-between overflow-y-auto border-r border-zinc-200 bg-white px-3 py-4 dark:border-zinc-800/80 dark:bg-[#111114]">
+    <div className="flex h-full min-h-0 flex-col justify-between overflow-y-auto border-r border-[var(--ab-border)] bg-[var(--ab-surface)] px-4 py-5">
       <div>
-        <div className="mb-5 flex items-center justify-between px-2">
+        <div className="mb-7 flex items-center justify-between px-2">
           <Link href="/overview" className="flex items-center gap-2.5">
             <ActionBridgeLogo className="h-7 w-7 shadow-xs" />
             <div>
@@ -244,7 +252,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           </kbd>
         </button>
 
-        <nav className="space-y-5" aria-label="Primary Navigation">
+        <nav className="space-y-6" aria-label="Primary Navigation">
           {navGroups.map((group) => (
             <div key={group.label}>
               <div className="mb-1.5 px-3 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
@@ -262,7 +270,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                       onClick={() => setMobileOpen(false)}
                       className={`group flex items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium transition-all ${
                         active
-                          ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-500/20 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-400/20'
+                          ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-500/20 shadow-[inset_3px_0_0_#6366f1] dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-400/20'
                           : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100'
                       }`}
                     >
@@ -350,7 +358,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <div className="flex min-h-screen bg-zinc-50 dark:bg-[#09090b]">
+    <div className="ab-workspace flex min-h-screen">
       <a
         href="#main-content"
         className="sr-only fixed left-4 top-3 z-[70] rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white focus:not-sr-only"
@@ -393,7 +401,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-zinc-200/80 bg-white/85 px-4 py-3 backdrop-blur-md lg:px-8 dark:border-zinc-800/80 dark:bg-[#09090b]/85">
+        <header className="sticky top-0 z-30 flex min-w-0 items-center justify-between gap-2 border-b border-[var(--ab-border)] bg-[var(--ab-surface)] px-4 py-3 lg:px-8">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -439,7 +447,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <main id="main-content" tabIndex={-1} className="mx-auto w-full min-w-0 max-w-7xl flex-1 px-4 py-7 sm:px-6 lg:px-10 lg:py-9">
+          {logoutError && <div role="alert" className="ab-panel mb-4 p-3 text-sm text-rose-600 dark:text-rose-300">Sign-out request failed. Your session may still be active. <button type="button" onClick={handleLogout} className="underline">Retry sign out</button></div>}
           {children}
         </main>
       </div>
