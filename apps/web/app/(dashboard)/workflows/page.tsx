@@ -351,7 +351,7 @@ export default function WorkflowsPage() {
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
                 Supports <code className="font-mono">{'{{trigger.*}}'}</code> and{' '}
                 <code className="font-mono">{'{{steps.<id>.*}}'}</code> template bindings across
-                transform, tool, condition, and delay steps.
+                transform, action, and condition steps.
               </p>
             </div>
           </div>
@@ -411,6 +411,9 @@ export default function WorkflowsPage() {
             </div>
             <div>
               <label className="block text-xs font-medium">Steps Definition (JSON Array)</label>
+              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                Read and transform steps do not need write consent. To authorize a non-destructive write step, explicitly add <code>"allowAutomatedWrite": true</code> to that step after reviewing its destination and input mapping. It can execute automatically on future runs. Destructive tools are not supported in workflows.
+              </p>
               <textarea
                 rows={7}
                 value={stepsJson}

@@ -24,6 +24,7 @@ const workflowStepSchema = z.discriminatedUnion('type', [
     type: z.literal('action'),
     provider: z.enum(PROVIDER_IDS),
     toolName: z.string().min(1),
+    allowAutomatedWrite: z.boolean().optional(),
     inputMapping: z.record(z.string(), z.unknown()).default({}),
   }),
   z.object({
@@ -72,6 +73,9 @@ function validateSteps(steps: z.infer<typeof workflowStepSchema>[], ctx: ApiCont
     const tool = ctx.registry.getTool(step.toolName);
     if (!tool || tool.provider !== step.provider) {
       throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: `Unknown or mismatched provider tool in step "${step.id}".` });
+    }
+    if (tool.actionType === 'destructive' || (tool.actionType === 'write' && step.allowAutomatedWrite !== true)) {
+      throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Destructive tools are not available in workflows; write steps require explicit allowAutomatedWrite: true.' });
     }
     if (Object.hasOwn(step.inputMapping, '_approvalId') || Object.hasOwn(step.inputMapping, '_idempotencyKey')) {
       throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Workflow action mappings cannot set internal execution metadata.' });

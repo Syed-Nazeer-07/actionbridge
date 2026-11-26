@@ -37,7 +37,7 @@ export async function resolveMediaTarget(rawUrl: string, options: Pick<SafeUrlOp
 function validateResponse(status: number, length: string | null, encoding: string | null, maxBytes: number): void {
   if (status !== 200) throw invalid('Media source must return HTTP 200; redirects are not followed.');
   if (encoding && encoding.toLowerCase() !== 'identity') throw invalid('Compressed media responses are not supported.');
-  if (length !== null && (!/^\\d+$/.test(length) || Number(length) > maxBytes || Number(length) === 0)) {
+  if (length !== null && (!/^\d+$/.test(length) || Number(length) > maxBytes || Number(length) === 0)) {
     throw invalid('Media source has an invalid or excessive content length.');
   }
 }

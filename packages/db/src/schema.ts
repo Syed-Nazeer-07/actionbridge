@@ -324,6 +324,7 @@ export const workflowRuns = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     triggerSource: text('trigger_source').notNull(),
     triggerEventId: text('trigger_event_id'),
+    definitionHash: text('definition_hash'),
     triggerPayload: jsonb('trigger_payload').$type<Record<string, unknown>>().default({}).notNull(),
     status: text('status').$type<WorkflowRunStatus>().notNull(),
     attempt: integer('attempt').default(1).notNull(),

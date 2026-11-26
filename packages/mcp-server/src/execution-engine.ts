@@ -43,6 +43,7 @@ export interface ExecuteToolParams {
   workflowRunId?: string;
   correlationId?: string;
   skipApprovalGate?: boolean;
+  workflowWriteAuthorized?: boolean;
 }
 
 export interface ExecuteToolResult {
@@ -345,9 +346,17 @@ export class ToolExecutionEngine {
         });
       }
 
+      // Workflow consent is explicit, attached to the saved step, and never permits destructive tools.
+      const testBypass = this.env.NODE_ENV === 'test' && params.skipApprovalGate === true;
+      const workflowAuthorized = params.source === 'workflow' && !!params.workflowRunId &&
+        params.workflowWriteAuthorized === true && tool.actionType === 'write';
+      if (params.source === 'workflow' && !testBypass &&
+          (tool.actionType === 'destructive' || (tool.actionType === 'write' && !workflowAuthorized))) {
+        throw new AppError({ code: 'FORBIDDEN', statusCode: 403, safeMessage: 'Workflow write not explicitly authorized or action is destructive.' });
+      }
       // 7. Server-enforced human approval gate for consequential actions
       const requireApproval =
-        !params.skipApprovalGate &&
+        !testBypass && !workflowAuthorized &&
         (policy
           ? policy.requireApproval || (Boolean(endpoint?.requireApprovalForWrites) && tool.actionType !== 'read')
           : tool.requiresApprovalByDefault || (Boolean(endpoint?.requireApprovalForWrites) && tool.actionType !== 'read'));

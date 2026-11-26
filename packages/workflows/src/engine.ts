@@ -9,6 +9,7 @@ import type { ToolExecutionEngine } from '@actionbridge/mcp-server';
 import {
   AppError,
   redactSecrets,
+  hashArguments,
   type WorkflowStep,
 } from '@actionbridge/shared';
 import { evaluateConditions } from './conditions.js';
@@ -24,6 +25,10 @@ export interface WorkflowExecutionResult {
   attempt: number;
   errorMessage?: string;
   stepOutputs: Record<string, unknown>;
+}
+
+function definitionHash(workflow: WorkflowRow): string {
+  return hashArguments({ steps: workflow.steps, triggerType: workflow.triggerType, triggerConfig: workflow.triggerConfig, retryPolicy: workflow.retryPolicy });
 }
 
 export class WorkflowEngine {
@@ -65,6 +70,7 @@ export class WorkflowEngine {
         triggerSource: params.triggerSource,
         triggerEventId: params.triggerEventId ?? null,
         triggerPayload: params.triggerPayload,
+        definitionHash: definitionHash(params.workflow),
         status: 'queued',
         attempt: 0,
       })
@@ -102,10 +108,23 @@ export class WorkflowEngine {
       });
     }
 
+    if (run.status === 'succeeded' || run.status === 'failed') {
+      return { runId: run.id, workflowId: workflow.id, status: run.status, attempt: run.attempt, errorMessage: run.errorMessage ?? undefined, stepOutputs: {} };
+    }
+    if (run.status === 'running') {
+      throw new AppError({ code: 'IDEMPOTENCY_CONFLICT', statusCode: 409, safeMessage: 'Run is already claimed; interrupted runs require reconciliation.' });
+    }
+    if (!workflow.enabled || workflow.paused || !run.definitionHash || run.definitionHash !== definitionHash(workflow)) {
+      const message = 'Workflow is disabled, paused, changed, or predates version protection. Start a new authorized run.';
+      await this.db.update(workflowRuns).set({ status: 'failed', finishedAt: new Date(), errorMessage: message })
+        .where(and(eq(workflowRuns.id, run.id), eq(workflowRuns.status, run.status), eq(workflowRuns.attempt, run.attempt)));
+      return { runId: run.id, workflowId: workflow.id, status: 'failed', attempt: run.attempt, errorMessage: message, stepOutputs: {} };
+    }
+
     const nextAttempt = run.attempt + 1;
     const maxAttempts = workflow.retryPolicy?.maxAttempts ?? 3;
 
-    await this.db
+    const claimed = await this.db
       .update(workflowRuns)
       .set({
         status: 'running',
@@ -113,7 +132,11 @@ export class WorkflowEngine {
         startedAt: run.startedAt ?? new Date(),
         errorMessage: null,
       })
-      .where(eq(workflowRuns.id, run.id));
+      .where(and(eq(workflowRuns.id, run.id), eq(workflowRuns.status, run.status), eq(workflowRuns.attempt, run.attempt)))
+      .returning({ id: workflowRuns.id });
+    if (!claimed.length) {
+      throw new AppError({ code: 'IDEMPOTENCY_CONFLICT', statusCode: 409, safeMessage: 'Another worker already claimed this run.' });
+    }
 
     const existingSteps = await this.db
       .select()
@@ -245,7 +268,7 @@ export class WorkflowEngine {
           },
           source: 'workflow',
           workflowRunId: run.id,
-          skipApprovalGate: true,
+          workflowWriteAuthorized: step.allowAutomatedWrite === true,
         });
 
         const snapshot = { data: result.data };

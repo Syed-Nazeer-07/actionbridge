@@ -97,7 +97,7 @@ describe('Security, Authentication, Encryption, SSRF & Tenant Isolation', () => 
       maxBytes: 8, testFetch: async () => new Response(new Uint8Array(2), { headers: { 'content-encoding': 'gzip' } }),
     })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
     const media = await downloadSafeMedia(url, {
-      maxBytes: 4, testFetch: async () => new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'video/mp4' } }),
+      maxBytes: 4, testFetch: async () => new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'video/mp4', 'content-length': '3' } }),
     });
     expect([...media.bytes]).toEqual([1, 2, 3]);
   });

@@ -36,6 +36,7 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
       expect((await create([validStep, validStep])).status).toBe(400);
       expect((await create([{ ...validStep, id: '__proto__' }])).status).toBe(400);
       expect((await create([{ id: 'write', name: 'Write', type: 'action', provider: 'github', toolName: 'slack_send_message', inputMapping: {} }])).status).toBe(400);
+      expect((await create([{ id: 'write', name: 'Write', type: 'action', provider: 'slack', toolName: 'slack_send_message', inputMapping: {} }])).status).toBe(400);
       const res = await create([validStep]);
       expect(res.status).toBe(201);
       const { workflow } = await res.json() as { workflow: { id: string } };
@@ -43,7 +44,7 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
         method: 'PATCH', headers, body: JSON.stringify({ steps }),
       });
       expect((await patch([validStep, validStep])).status).toBe(400);
-      expect((await patch([{ id: 'write', name: 'Write', type: 'action', provider: 'slack', toolName: 'slack_send_message', inputMapping: { _approvalId: 'not-allowed' } }])).status).toBe(400);
+      expect((await patch([{ id: 'write', name: 'Write', type: 'action', provider: 'slack', toolName: 'slack_send_message', allowAutomatedWrite: true, inputMapping: { _approvalId: 'not-allowed' } }])).status).toBe(400);
       const invalidRun = await fetch(`${bundle.baseUrl}/api/workflows/${workflow.id}/run`, {
         method: 'POST', headers, body: JSON.stringify({ payload: ['invalid'] }),
       });
@@ -149,6 +150,7 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
               type: 'action',
               provider: 'slack',
               toolName: 'slack_send_message',
+              allowAutomatedWrite: true,
               inputMapping: {
                 channelId: 'C_DEV_ALERTS',
                 text: '{{steps.format.data.text}}',
@@ -450,6 +452,7 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
             {
               id: 'unwanted_write', name: 'Unwanted write', type: 'action',
               provider: 'notion', toolName: 'notion_create_page',
+              allowAutomatedWrite: true,
               inputMapping: {
                 parentPageId: '11111111-1111-1111-1111-111111111111',
                 title: 'This step must never execute', contentMarkdown: 'Skipped',
@@ -461,6 +464,7 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
               type: 'action',
               provider: 'notion',
               toolName: 'notion_create_page',
+              allowAutomatedWrite: true,
               inputMapping: {
                 parentPageId: '11111111-1111-1111-1111-111111111111',
                 title: '{{steps.build_doc.data.title}}',

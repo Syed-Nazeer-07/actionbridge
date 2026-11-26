@@ -53,6 +53,7 @@ export interface WorkflowActionStep {
   type: 'action';
   provider: ProviderId;
   toolName: string;
+  allowAutomatedWrite?: boolean;
   inputMapping: Record<string, unknown>;
 }
 
