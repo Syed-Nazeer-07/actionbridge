@@ -27,6 +27,25 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: actionbridge
+          POSTGRES_PASSWORD: actionbridge_test
+          POSTGRES_DB: actionbridge_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U actionbridge -d actionbridge_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -44,6 +63,9 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
       - name: Integration tests
+        env:
+          ACTIONBRIDGE_TEST_POSTGRES_URL: postgres://actionbridge:actionbridge_test@127.0.0.1:5432/actionbridge_test
+          ACTIONBRIDGE_TEST_REDIS_URL: redis://127.0.0.1:6379/15
         run: npm test
       - name: Install browser
         run: npx playwright install --with-deps chromium
