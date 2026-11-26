@@ -406,7 +406,7 @@ export class ToolExecutionEngine {
             await this.db
               .update(actionApprovals)
               .set({ status: 'expired' })
-              .where(eq(actionApprovals.id, existingApproval.id));
+              .where(and(eq(actionApprovals.id, existingApproval.id), eq(actionApprovals.userId, params.userId), eq(actionApprovals.status, 'approved')));
             throw new AppError({
               code: 'APPROVAL_INVALID',
               statusCode: 403,

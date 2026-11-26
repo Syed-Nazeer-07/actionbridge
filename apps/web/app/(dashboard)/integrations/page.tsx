@@ -71,6 +71,10 @@ function IntegrationsContent() {
 
   const [integrations, setIntegrations] = useState<IntegrationItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [filter, setFilter] = useState<'all' | 'connected' | 'disconnected'>('all');
+  const [query, setQuery] = useState('');
+  const visible = integrations.filter((item) => (filter === 'all' || (filter === 'connected') === (item.connection.status === 'connected')) && [item.displayName, item.provider, item.description].some((value) => value.toLowerCase().includes(query.trim().toLowerCase())));
   const [actionError, setActionError] = useState<string | null>(errorBanner);
   const [actionMessage, setActionMessage] = useState<string | null>(
     connectedBanner ? `Successfully connected ${connectedBanner}.` : null
@@ -93,7 +97,7 @@ function IntegrationsContent() {
   };
 
   useEffect(() => {
-    loadIntegrations().finally(() => setLoading(false));
+    loadIntegrations().catch((err) => setActionError(err instanceof Error ? err.message : 'Unable to load integrations.')).finally(() => setLoading(false));
   }, []);
 
   const startOAuth = async (provider: string) => {
@@ -189,6 +193,7 @@ function IntegrationsContent() {
   };
 
   const disconnectProvider = async (provider: string) => {
+    if (!window.confirm('Disconnect ' + provider + '? Workflows and tools using this account may stop working.')) return;
     setActionError(null);
     setActionMessage(null);
     setBusyProvider(provider);
@@ -238,8 +243,19 @@ function IntegrationsContent() {
         </div>
       )}
 
+      <section className="ab-panel space-y-4 p-4">
+        <div className="grid grid-cols-3 gap-3">
+          {[{ label: 'Providers loaded', value: integrations.length }, { label: 'Connected', value: integrations.filter((item) => item.connection.status === 'connected').length }, { label: 'Available tools', value: integrations.reduce((sum, item) => sum + item.toolsAvailableCount, 0) }].map((metric) => <div key={metric.label} className="min-w-0 border-l-2 border-indigo-400 pl-3"><p className="text-xs text-zinc-500">{metric.label}</p><p className="mt-1 text-2xl font-semibold tabular-nums">{metric.value}</p></div>)}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <input aria-label="Search integrations" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search providers…" className="min-w-0 flex-1 rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700" />
+          <select aria-label="Connection filter" value={filter} onChange={(event) => setFilter(event.target.value as typeof filter)} className="rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700"><option value="all">All providers</option><option value="connected">Connected</option><option value="disconnected">Not connected</option></select>
+          <button type="button" disabled={refreshing} onClick={async () => { setRefreshing(true); setActionError(null); try { await loadIntegrations(); } catch (err) { setActionError(err instanceof Error ? err.message : 'Unable to refresh integrations.'); } finally { setRefreshing(false); } }} className="rounded-lg border border-zinc-300 px-3 py-2 text-sm disabled:opacity-50 dark:border-zinc-700">{refreshing ? 'Refreshing…' : 'Refresh providers'}</button>
+        </div>
+      </section>
+      {visible.length === 0 && <div className="ab-panel p-6 text-center text-sm text-zinc-500">{actionError ? 'Provider data unavailable. Refresh to retry.' : 'No providers match these filters.'}</div>}
       <div className="grid gap-5">
-        {integrations.map((item) => {
+        {visible.map((item) => {
           const isConnected = item.connection.status === 'connected';
           const tokenMethods = item.oauthConfig.supportedAuthMethods.filter(
             (m) => m.method === 'pat' || m.method === 'bot_token' || m.method === 'api_key'

@@ -131,7 +131,7 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
       if (step.type === 'action') {
         const tool = ctx.registry.getTool(step.toolName)!;
         const input = tool.inputSchema.safeParse(mapped);
-        results.push({ id: step.id, name: step.name, status: input.success ? 'action_not_executed' : 'invalid_action_input', detail: input.success ? redactSecrets(mapped) : { issues: input.error.issues.map((issue) => ({ path: issue.path.join('.'), code: issue.code })) } });
+        results.push({ id: step.id, name: step.name, status: input.success ? 'action_not_executed' : 'invalid_action_input', detail: input.success ? redactSecrets(mapped) : { issues: input.error.issues.map((issue: z.ZodIssue) => ({ path: issue.path.join('.'), code: issue.code })) } });
         stopped = true;
       } else {
         outputs[step.id] = { data: mapped };
