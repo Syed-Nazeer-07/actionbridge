@@ -105,6 +105,8 @@ export default function WorkflowsPage() {
   const [runsByWorkflow, setRunsByWorkflow] = useState<Record<string, WorkflowRunItem[]>>({});
   const [openRuns, setOpenRuns] = useState<Record<string, boolean>>({});
   const [showBuilder, setShowBuilder] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [retryPolicy, setRetryPolicy] = useState({ maxAttempts: 3, backoffMs: 1000, backoffType: 'exponential' });
 
   // Builder state
   const [name, setName] = useState('');
@@ -154,12 +156,40 @@ export default function WorkflowsPage() {
       .finally(() => setLoading(false));
   }, []);
 
+  const resetConsent = (steps: unknown[]) => steps.map((step) => {
+    if (step && typeof step === 'object' && (step as Record<string, unknown>).type === 'action') return { ...step, allowAutomatedWrite: false };
+    return step;
+  });
+  const openNewWorkflow = () => {
+    setEditingId(null);
+    setName('');
+    setDescription('');
+    setTriggerType('manual');
+    setTriggerConfigJson('{}');
+    setStepsJson(JSON.stringify([{ id: 'format', name: 'Format Payload', type: 'transform', outputTemplate: { message: 'Triggered at {{trigger.note}}' } }], null, 2));
+    setRetryPolicy({ maxAttempts: 3, backoffMs: 1000, backoffType: 'exponential' });
+    setShowBuilder(true);
+  };
+  const editWorkflow = (wf: WorkflowItem) => {
+    setEditingId(wf.id);
+    setName(wf.name);
+    setDescription(wf.description);
+    setTriggerType(wf.triggerType as WorkflowTemplate['triggerType']);
+    setTriggerConfigJson(JSON.stringify(wf.triggerConfig, null, 2));
+    setStepsJson(JSON.stringify(resetConsent(wf.steps), null, 2));
+    setRetryPolicy(wf.retryPolicy);
+    setShowBuilder(true);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
   const loadTemplateIntoBuilder = (tpl: WorkflowTemplate) => {
+    setEditingId(null);
+    setRetryPolicy(tpl.retryPolicy);
     setName(tpl.name);
     setDescription(tpl.description);
     setTriggerType(tpl.triggerType);
     setTriggerConfigJson(JSON.stringify(tpl.triggerConfig, null, 2));
-    setStepsJson(JSON.stringify(tpl.steps, null, 2));
+    setStepsJson(JSON.stringify(resetConsent(tpl.steps), null, 2));
     setShowBuilder(true);
     toast.info(`Loaded "${tpl.name}" template.`);
   };
@@ -172,20 +202,22 @@ export default function WorkflowsPage() {
     try {
       const triggerConfig = JSON.parse(triggerConfigJson || '{}');
       const steps = JSON.parse(stepsJson || '[]');
-      await apiFetch('/api/workflows', {
-        method: 'POST',
+      await apiFetch(editingId ? `/api/workflows/${editingId}` : '/api/workflows', {
+        method: editingId ? 'PATCH' : 'POST',
         body: JSON.stringify({
           name,
           description,
           triggerType,
           triggerConfig,
           steps,
+          retryPolicy,
         }),
       });
       setShowBuilder(false);
       setName('');
       setDescription('');
-      setMessage('Workflow created.');
+      setMessage(editingId ? 'Workflow updated.' : 'Workflow created.');
+      setEditingId(null);
       toast.success('Workflow saved.');
       await loadAll();
     } catch (err) {
@@ -276,6 +308,7 @@ export default function WorkflowsPage() {
   };
 
   const deleteWorkflow = async (id: string, wfName: string) => {
+    if (!window.confirm(`Delete "${wfName}" and its execution history? This cannot be undone.`)) return;
     setError(null);
     try {
       await apiFetch(`/api/workflows/${id}`, { method: 'DELETE' });
@@ -300,7 +333,7 @@ export default function WorkflowsPage() {
         </div>
         <button
           type="button"
-          onClick={() => setShowBuilder((v) => !v)}
+          onClick={openNewWorkflow}
           className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-500"
         >
           <Plus className="h-4 w-4" />
@@ -368,7 +401,7 @@ export default function WorkflowsPage() {
         >
           <div className="flex items-center justify-between border-b border-zinc-100 pb-3 dark:border-zinc-800">
             <div>
-              <h2 className="text-base font-semibold">Create Deterministic Workflow</h2>
+              <h2 className="text-base font-semibold">{editingId ? 'Edit workflow' : 'Create workflow'}</h2>
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
                 Supports <code className="font-mono">{'{{trigger.*}}'}</code> and{' '}
                 <code className="font-mono">{'{{steps.<id>.*}}'}</code> template bindings across
@@ -379,10 +412,11 @@ export default function WorkflowsPage() {
 
           <div className="grid gap-4 md:grid-cols-2">
             <div>
-              <label className="block text-xs font-medium">Workflow Name</label>
+              <label htmlFor="workflow-name" className="block text-xs font-medium">Workflow Name</label>
               <input
                 type="text"
                 required
+                id="workflow-name"
                 placeholder="e.g. Daily GitHub Issues Digest"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -433,6 +467,12 @@ export default function WorkflowsPage() {
             <WorkflowStepEditor value={stepsJson} onChange={setStepsJson} />
           </div>
 
+          <fieldset className="grid gap-3 rounded-xl border border-zinc-200 p-4 sm:grid-cols-3 dark:border-zinc-800">
+            <legend className="px-2 text-xs font-semibold">Retry policy</legend>
+            <label className="text-xs font-medium">Maximum attempts<input type="number" min={1} max={10} required className="mt-1 w-full rounded-lg border border-zinc-300 p-2 dark:border-zinc-700 dark:bg-zinc-950" value={retryPolicy.maxAttempts} onChange={(e) => setRetryPolicy({ ...retryPolicy, maxAttempts: Number(e.target.value) })} /></label>
+            <label className="text-xs font-medium">Backoff (milliseconds)<input type="number" min={10} max={60000} required className="mt-1 w-full rounded-lg border border-zinc-300 p-2 dark:border-zinc-700 dark:bg-zinc-950" value={retryPolicy.backoffMs} onChange={(e) => setRetryPolicy({ ...retryPolicy, backoffMs: Number(e.target.value) })} /></label>
+            <label className="text-xs font-medium">Backoff type<select className="mt-1 w-full rounded-lg border border-zinc-300 p-2 dark:border-zinc-700 dark:bg-zinc-950" value={retryPolicy.backoffType} onChange={(e) => setRetryPolicy({ ...retryPolicy, backoffType: e.target.value })}><option value="exponential">Exponential</option><option value="fixed">Fixed</option></select></label>
+          </fieldset>
           <div className="flex justify-end gap-2 pt-1">
             <button
               type="button"
@@ -490,7 +530,7 @@ export default function WorkflowsPage() {
                             : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                         }`}
                       >
-                        {wf.paused ? 'Paused' : 'Active'}
+                        {!wf.enabled ? 'Disabled' : wf.paused ? 'Paused' : 'Active'}
                       </span>
                     </div>
                     {wf.description && (
@@ -511,9 +551,10 @@ export default function WorkflowsPage() {
                   </div>
 
                   <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={() => editWorkflow(wf)} className="rounded-xl border border-zinc-200 px-3 py-1.5 text-xs font-medium hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800" aria-label={'Edit ' + wf.name}>Edit</button>
                     <button
                       type="button"
-                      disabled={runningId === wf.id}
+                      disabled={runningId === wf.id || wf.paused || !wf.enabled}
                       onClick={() => runNow(wf)}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-500 disabled:opacity-50"
                     >

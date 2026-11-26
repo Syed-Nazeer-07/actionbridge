@@ -80,15 +80,15 @@ export default function HomePage() {
             <div className="lg:col-span-7">
               <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-white px-3 py-1 text-xs font-medium text-indigo-700 shadow-2xs dark:border-indigo-500/30 dark:bg-zinc-900 dark:text-indigo-300">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                Streamable HTTP · OAuth 2.1 + PKCE · Zero Paid LLM Dependency
+                MCP gateway · OAuth 2.1 + PKCE
               </div>
               <h1 className="mt-5 text-4xl font-bold tracking-tight sm:text-5xl">
-                Universal MCP Integration &amp; Automation Gateway
+                Universal MCP Integration. Automate with control.
               </h1>
               <p className="mt-4 max-w-2xl text-base leading-relaxed text-zinc-600 sm:text-lg dark:text-zinc-400">
                 Connect YouTube, GitHub, Notion, Slack, and Google Calendar inside an encrypted
                 credential vault. Expose least-privilege tools over Streamable HTTP with
-                cryptographically bound human approvals for every sensitive write.
+                argument-bound approvals for sensitive interactive writes and explicit consent for automated workflow writes.
               </p>
               <div className="mt-8 flex flex-wrap items-center gap-3">
                 <Link
@@ -117,7 +117,7 @@ export default function HomePage() {
                   </div>
                   <div className="flex items-center gap-1.5 font-mono text-[11px] text-zinc-400">
                     <Terminal className="h-3 w-3" />
-                    POST /mcp · Streamable HTTP
+                    Illustrative MCP execution
                   </div>
                 </div>
                 <div className="space-y-3 p-4 font-mono text-xs leading-relaxed">
@@ -150,6 +150,13 @@ export default function HomePage() {
         </section>
 
         <section className="mx-auto max-w-6xl px-6 py-12">
+          <div className="mb-10 grid gap-5 rounded-2xl border border-zinc-200 bg-white p-6 md:grid-cols-3 dark:border-zinc-800 dark:bg-zinc-900">
+            {[
+              { number: '01', title: 'Connect your tools', body: 'Link supported provider accounts and review the granted access.' },
+              { number: '02', title: 'Choose what can run', body: 'Configure MCP tool policies or build a workflow with explicit write consent.' },
+              { number: '03', title: 'Track every run', body: 'Inspect execution history, approvals and interrupted runs in one workspace.' },
+            ].map((step) => <div key={step.number} className="min-w-0"><span className="font-mono text-sm text-indigo-600 dark:text-indigo-400">{step.number}</span><h2 className="mt-2 text-lg font-semibold">{step.title}</h2><p className="mt-1 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">{step.body}</p></div>)}
+          </div>
           <div className="mb-4 flex items-center justify-between">
             <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
               Official Provider Adapters
@@ -183,23 +190,23 @@ export default function HomePage() {
             {[
               {
                 icon: Server,
-                title: 'Spec-Compliant MCP Server',
+                title: 'MCP server',
                 body: 'Official @modelcontextprotocol/server v2 Streamable HTTP endpoint with RFC 9728, RFC 8414, RFC 7591, and RFC 8707 audience-bound tokens.',
               },
               {
                 icon: Lock,
                 title: 'Encrypted Credential Vault',
-                body: 'Downstream provider OAuth tokens stay encrypted with versioned AES-256-GCM + tenant AAD and never leak to MCP clients or logs.',
+                body: 'Downstream provider OAuth tokens stay encrypted with versioned AES-256-GCM + tenant AAD with tenant-bound encryption and log redaction.',
               },
               {
                 icon: ShieldCheck,
                 title: 'Server-Enforced Approvals',
-                body: 'Sensitive writes hash exact canonical arguments and block execution until explicitly approved by the account owner.',
+                body: 'Interactive sensitive writes can require exact-argument approval. Workflow writes require explicit standing consent.',
               },
               {
                 icon: Workflow,
                 title: 'Deterministic Workflows',
-                body: 'Trigger multi-step automations via manual runs, cron schedules, or HMAC-verified GitHub & Slack webhooks with idempotent retries.',
+                body: 'Trigger multi-step automations via manual runs, cron schedules, or HMAC-verified GitHub & Slack webhooks with persisted runs, retry controls and interrupted-run review.',
               },
             ].map((card) => {
               const Icon = card.icon;

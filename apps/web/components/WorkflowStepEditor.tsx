@@ -12,6 +12,7 @@ interface Tool {
   actionType: 'read' | 'write' | 'destructive';
   connected: boolean;
   scopesSatisfied: boolean;
+  inputJsonSchema?: { properties?: Record<string, { description?: string; type?: string }>; required?: string[] };
 }
 const field = 'w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950';
 const smallButton = 'rounded-lg border border-zinc-300 p-2 hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800';
@@ -29,6 +30,48 @@ function makeStep(type: string): Step {
   if (type === 'action') return { id, name: 'Provider action', type, provider: '', toolName: '', inputMapping: {}, allowAutomatedWrite: false };
   if (type === 'condition') return { id, name: 'Check condition', type, rules: [{ path: 'trigger.note', operator: 'exists' }], matchMode: 'all', onFalse: 'halt' };
   return { id, name: 'Transform data', type: 'transform', outputTemplate: { message: '{{trigger.note}}' } };
+}
+
+function MappingFields({ mapping, onChange, tool, previousSteps, label }: {
+  mapping: unknown; onChange: (mapping: Record<string, unknown>) => void; tool?: Tool; previousSteps: Step[]; label: string;
+}) {
+  const [newKey, setNewKey] = useState('');
+  const data = mapping && typeof mapping === 'object' && !Array.isArray(mapping) ? mapping as Record<string, unknown> : {};
+  const properties = tool?.inputJsonSchema?.properties ?? {};
+  const required = tool?.inputJsonSchema?.required ?? [];
+  const keys = Array.from(new Set([...Object.keys(properties), ...Object.keys(data)]));
+  const validKey = (key: string) => key.length > 0 && key.length <= 120 && !['__proto__', 'prototype', 'constructor', '_approvalId', '_idempotencyKey'].includes(key) && !Object.hasOwn(data, key);
+  const add = () => { const key = newKey.trim(); if (validKey(key)) { onChange({ ...data, [key]: '' }); setNewKey(''); } };
+  return (
+    <div className="mt-3 space-y-3 rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
+      <h4 className="text-xs font-semibold">{label}</h4>
+      {keys.length === 0 && <p className="text-xs text-zinc-500">Add a field to map a value.</p>}
+      {keys.map((key) => {
+        const present = Object.hasOwn(data, key);
+        const value = data[key];
+        return (
+          <div key={key} className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="break-all text-xs font-medium">{key}{required.includes(key) ? ' *' : ''}</span>
+              {present && <button type="button" aria-label={'Remove field ' + key} onClick={() => onChange(Object.fromEntries(Object.entries(data).filter(([k]) => k !== key)))} className="text-xs text-rose-600">Remove</button>}
+            </div>
+            {properties[key]?.description && <p className="text-xs text-zinc-500">{properties[key].description}</p>}
+            {!present ? <button type="button" onClick={() => onChange({ ...data, [key]: properties[key]?.type === 'boolean' ? false : properties[key]?.type === 'number' || properties[key]?.type === 'integer' ? 0 : '' })} className="text-xs font-medium text-indigo-600 dark:text-indigo-400">Set {key}</button> :
+              typeof value === 'string' ? <input aria-label={'Mapping ' + key} className={field} value={value} onChange={(event) => onChange({ ...data, [key]: event.target.value })} /> :
+              typeof value === 'boolean' ? <label className="flex gap-2 text-xs"><input type="checkbox" checked={value} onChange={(event) => onChange({ ...data, [key]: event.target.checked })} /> {key}</label> :
+              typeof value === 'number' ? <input aria-label={'Mapping ' + key} type="number" step="any" className={field} value={value} onChange={(event) => { if (event.target.value !== '' && Number.isFinite(Number(event.target.value))) onChange({ ...data, [key]: Number(event.target.value) }); }} /> :
+              <p className="break-all rounded-md bg-zinc-100 p-2 font-mono text-xs dark:bg-zinc-800">{JSON.stringify(value)} · edit structured values in Advanced JSON</p>}
+            {present && <select aria-label={'Bind variable to ' + key} className={field + ' text-xs'} value="" onChange={(event) => { if (event.target.value) onChange({ ...data, [key]: event.target.value }); }}>
+              <option value="">Insert a variable…</option>
+              <option value="{{trigger.note}}">Trigger · note</option>
+              {previousSteps.map((step, i) => <option key={i} value={'{{steps.' + String(step.id) + '.data}}'}>{String(step.name ?? step.id)} · output data</option>)}
+            </select>}
+          </div>
+        );
+      })}
+      <div className="flex gap-2"><input aria-label={label + ' new field'} value={newKey} onChange={(event) => setNewKey(event.target.value)} placeholder="New field name" className={field} /><button type="button" disabled={!validKey(newKey.trim())} onClick={add} className={smallButton + ' shrink-0 text-xs'}>Add field</button></div>
+    </div>
+  );
 }
 
 export function WorkflowStepEditor({ value, onChange }: { value: string; onChange: (value: string) => void }) {
@@ -78,7 +121,7 @@ export function WorkflowStepEditor({ value, onChange }: { value: string; onChang
             const selected = tools.find((tool) => tool.name === step.toolName);
             const action = step.type === 'action';
             return (
-              <article key={index} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); if (dragIndex !== null) move(dragIndex, index); setDragIndex(null); }} className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700">
+              <article key={String(step.id ?? index) + '-' + index} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); if (dragIndex !== null) move(dragIndex, index); setDragIndex(null); }} className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700">
                 <div className="flex flex-wrap items-center gap-2">
                   <span draggable onDragStart={(event) => { setDragIndex(index); event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', String(index)); }} onDragEnd={() => setDragIndex(null)} className="cursor-grab text-zinc-400" title="Drag to reorder"><GripVertical size={18} /></span>
                   <span className="text-xs font-semibold uppercase tracking-wide text-zinc-500">{index + 1} · {String(step.type ?? 'step')}</span>
@@ -102,8 +145,10 @@ export function WorkflowStepEditor({ value, onChange }: { value: string; onChang
                   </label>
                   {catalogError && <p className="text-xs text-rose-600">Tool catalog unavailable. Advanced JSON remains available.</p>}
                   {selected && (!selected.connected || !selected.scopesSatisfied) && <p className="text-xs text-amber-700 dark:text-amber-300">Connect the provider and grant required scopes before running this step.</p>}
-                  {selected?.actionType === 'write' && <label className="flex items-start gap-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-950 dark:bg-amber-950/40 dark:text-amber-100"><input type="checkbox" checked={step.allowAutomatedWrite === true} onChange={(event) => update(index, { allowAutomatedWrite: event.target.checked })} /> Allow this write automatically on future runs. Review the destination and mapping in Advanced JSON first.</label>}
+                  {selected?.actionType === 'write' && <label className="flex items-start gap-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-950 dark:bg-amber-950/40 dark:text-amber-100"><input type="checkbox" checked={step.allowAutomatedWrite === true} onChange={(event) => update(index, { allowAutomatedWrite: event.target.checked })} /> Allow this write automatically on future runs. Review the destination and input mapping first.</label>}
                 </div>}
+                {action && <MappingFields label="Input mapping" mapping={step.inputMapping} tool={selected} previousSteps={steps.slice(0, index)} onChange={(inputMapping) => update(index, { inputMapping, allowAutomatedWrite: false })} />}
+                {step.type === 'transform' && <MappingFields label="Output mapping" mapping={step.outputTemplate} previousSteps={steps.slice(0, index)} onChange={(outputTemplate) => update(index, { outputTemplate })} />}
                 {step.type === 'condition' && <label className="mt-2 block text-xs font-medium">If the condition is false<select className={field + ' mt-1'} value={String(step.onFalse ?? 'halt')} onChange={(event) => update(index, { onFalse: event.target.value })}><option value="halt">Stop workflow</option><option value="skip_next">Skip next step</option></select></label>}
                 <p className="mt-2 break-all font-mono text-[11px] text-zinc-500">ID: {String(step.id ?? 'missing')}</p>
                 <button type="button" className="mt-2 text-xs font-medium text-indigo-600 underline dark:text-indigo-400" onClick={() => setMode('json')}>Edit {action ? 'input mapping' : step.type === 'condition' ? 'condition rules' : 'output mapping'}</button>
