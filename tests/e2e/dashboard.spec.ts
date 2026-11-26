@@ -48,9 +48,13 @@ test.describe('ActionBridge Dashboard E2E', () => {
     await page.getByRole('link', { name: 'MCP Server' }).click();
     await expect(page).toHaveURL(/\/mcp/);
     await page.getByPlaceholder('Token label (e.g. Claude Desktop)').fill('Playwright MCP Client');
+    await expect(page.getByLabel('Token permissions')).toHaveValue('mcp:read');
+    await page.getByLabel('Token lifetime').selectOption('7');
     await page.getByRole('button', { name: 'Create Token' }).click();
     await expect(page.getByText('New MCP Access Token (shown once)')).toBeVisible();
     await expect(page.getByText(/ab_mcp_/).first()).toBeVisible();
+    await page.getByRole('button', { name: 'Dismiss secret' }).click();
+    await expect(page.getByText('New MCP Access Token (shown once)')).toBeHidden();
 
     // Toggle github_create_issue policy on
     const createIssueCheckbox = page.getByLabel('Enable github_create_issue');

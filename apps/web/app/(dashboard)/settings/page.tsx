@@ -55,14 +55,13 @@ export default function SettingsPage() {
       .finally(() => setLoading(false));
   }, []);
 
-  const copyTenantId = (id: string) => {
-    void navigator.clipboard?.writeText(id);
-    setCopiedTenant(true);
-    toast.success('Tenant ID copied.');
-    setTimeout(() => setCopiedTenant(false), 1500);
+  const copyTenantId = async (id: string) => {
+    try { await navigator.clipboard.writeText(id); setCopiedTenant(true); toast.success('Tenant ID copied.'); setTimeout(() => setCopiedTenant(false), 1500); }
+    catch { toast.error('Clipboard unavailable. Select and copy the tenant ID manually.'); }
   };
 
   const revokeSession = async (id: string, isCurrent: boolean) => {
+    if (!window.confirm(isCurrent ? 'Sign out this browser session?' : 'Revoke this browser session?')) return;
     setError(null);
     setRevokingId(id);
     try {
@@ -85,6 +84,7 @@ export default function SettingsPage() {
 
   const deleteAccount = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!window.confirm('Permanently delete this account and its stored data? This cannot be undone.')) return;
     setError(null);
     setDeleting(true);
     try {
@@ -158,7 +158,7 @@ export default function SettingsPage() {
                   <div className="flex items-center justify-between gap-4">
                     <dt className="text-zinc-500">Tenant ID</dt>
                     <dd className="flex items-center gap-1.5 font-mono text-zinc-600 dark:text-zinc-300">
-                      <span>{user.id}</span>
+                      <span className="break-all">{user.id}</span>
                       <button
                         type="button"
                         onClick={() => copyTenantId(user.id)}

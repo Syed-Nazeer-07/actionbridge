@@ -61,6 +61,7 @@ export default function ToolExplorerPage() {
           selectTool(res.tools[0]);
         }
       })
+      .catch((err) => setExecError({ code: 'CATALOG_LOAD_FAILED', message: err instanceof Error ? err.message : 'Unable to load tool catalog.' }))
       .finally(() => setLoading(false));
   }, []);
 
@@ -95,11 +96,13 @@ export default function ToolExplorerPage() {
     } else {
       next[key] = value;
     }
+    setApprovalIdInput('');
     setArgsObj(next);
     setArgsJson(JSON.stringify(next, null, 2));
   };
 
   const handleRawJsonChange = (raw: string) => {
+    setApprovalIdInput('');
     setArgsJson(raw);
     try {
       const parsed = JSON.parse(raw);
@@ -125,18 +128,21 @@ export default function ToolExplorerPage() {
   });
 
   const executeSelected = async () => {
-    if (!selectedTool) return;
+    if (!selectedTool || running) return;
     setExecError(null);
     setResult(null);
 
     let parsedArgs: Record<string, unknown>;
     try {
       parsedArgs = editorMode === 'json' ? JSON.parse(argsJson || '{}') : argsObj;
+      if (!parsedArgs || typeof parsedArgs !== 'object' || Array.isArray(parsedArgs)) throw new Error('Expected object');
+      if (Object.hasOwn(parsedArgs, '_approvalId') || Object.hasOwn(parsedArgs, '_idempotencyKey')) throw new Error('Reserved fields');
     } catch {
-      setExecError({ code: 'VALIDATION_ERROR', message: 'Arguments must be valid JSON.' });
+      setExecError({ code: 'VALIDATION_ERROR', message: 'Arguments must be a JSON object without reserved approval or idempotency fields.' });
       return;
     }
 
+    if (selectedTool.actionType !== 'read' && !window.confirm('Submit this ' + selectedTool.actionType + ' operation? It may change the connected service, subject to approval rules.')) return;
     setRunning(true);
     try {
       const res = await apiFetch<{ durationMs?: number; data?: unknown }>(
@@ -150,6 +156,7 @@ export default function ToolExplorerPage() {
         }
       );
       setResult(res);
+      setApprovalIdInput('');
       toast.success(`Executed ${selectedTool.name} (${res.durationMs ?? 0}ms).`);
     } catch (err) {
       if (err instanceof ApiClientError) {
@@ -192,7 +199,8 @@ export default function ToolExplorerPage() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search 41 tools..."
+              aria-label="Search tools"
+              placeholder={'Search ' + tools.length + ' tools…'}
               className="w-full rounded-lg border border-zinc-300 bg-white py-2 pr-3 pl-9 text-xs dark:border-zinc-700 dark:bg-zinc-950"
             />
           </div>
@@ -214,11 +222,15 @@ export default function ToolExplorerPage() {
             ))}
           </div>
 
+          <p className="mb-2 text-xs text-zinc-500">{filtered.length} of {tools.length} tools</p>
+          {filtered.length === 0 && <p className="p-3 text-xs text-zinc-500">No matching tools.</p>}
           <div className="max-h-[560px] space-y-1 overflow-y-auto pr-1">
             {filtered.map((t) => (
               <button
                 key={t.name}
                 type="button"
+                disabled={running}
+                aria-pressed={t.name === selectedName}
                 onClick={() => selectTool(t)}
                 className={`w-full rounded-lg px-3 py-2 text-left text-xs transition-colors ${
                   t.name === selectedName
@@ -245,6 +257,7 @@ export default function ToolExplorerPage() {
         </div>
 
         <div className="space-y-4 lg:col-span-8">
+          {execError?.code === 'CATALOG_LOAD_FAILED' && <div role="alert" className="ab-panel p-4 text-sm text-rose-600">{execError.message} <button type="button" onClick={() => window.location.reload()} className="underline">Retry</button></div>}
           {selectedTool ? (
             <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -272,6 +285,7 @@ export default function ToolExplorerPage() {
                 </span>
               </div>
 
+              <fieldset disabled={running} className="min-w-0">
               <div className="mt-5 flex items-center justify-between border-b border-zinc-100 pb-3 dark:border-zinc-800">
                 <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
                   Tool Input Arguments
@@ -279,7 +293,7 @@ export default function ToolExplorerPage() {
                 <div className="flex rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-[11px] dark:border-zinc-800 dark:bg-zinc-950">
                   <button
                     type="button"
-                    onClick={() => setEditorMode('form')}
+                    onClick={() => { try { const parsed = JSON.parse(argsJson); if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(); setEditorMode('form'); } catch { toast.error('Fix the JSON object before switching to form mode.'); } }}
                     className={`rounded-md px-2.5 py-1 font-medium ${
                       editorMode === 'form'
                         ? 'bg-white text-zinc-900 shadow-2xs dark:bg-zinc-800 dark:text-zinc-100'
@@ -315,7 +329,7 @@ export default function ToolExplorerPage() {
                       return (
                         <div key={key}>
                           <div className="flex items-center justify-between">
-                            <label className="font-mono text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                            <label htmlFor={'tool-field-' + key} className="font-mono text-xs font-medium text-zinc-700 dark:text-zinc-300">
                               {key}
                               {isRequired && <span className="ml-1 text-rose-500">*</span>}
                             </label>
@@ -329,6 +343,7 @@ export default function ToolExplorerPage() {
 
                           {prop.enum ? (
                             <select
+                              id={'tool-field-' + key}
                               value={String(val ?? prop.default ?? prop.enum[0] ?? '')}
                               onChange={(e) => updateFormField(key, e.target.value)}
                               className="mt-1.5 w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs dark:border-zinc-700 dark:bg-zinc-950"
@@ -349,6 +364,7 @@ export default function ToolExplorerPage() {
                             </div>
                           ) : prop.type === 'number' || prop.type === 'integer' ? (
                             <input
+                              id={'tool-field-' + key}
                               type="number"
                               value={val === undefined ? '' : Number(val)}
                               onChange={(e) =>
@@ -361,6 +377,7 @@ export default function ToolExplorerPage() {
                             />
                           ) : prop.type === 'array' || prop.type === 'object' ? (
                             <textarea
+                              id={'tool-field-' + key}
                               rows={3}
                               value={
                                 typeof val === 'string'
@@ -378,6 +395,7 @@ export default function ToolExplorerPage() {
                             />
                           ) : (
                             <input
+                              id={'tool-field-' + key}
                               type="text"
                               value={String(val ?? '')}
                               onChange={(e) => updateFormField(key, e.target.value)}
@@ -416,6 +434,7 @@ export default function ToolExplorerPage() {
                 </div>
               )}
 
+              </fieldset>
               <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 pt-4 dark:border-zinc-800">
                 <span className="font-mono text-[11px] text-zinc-500">
                   Required scopes: {selectedTool.requiredScopes.join(', ') || 'none'}
@@ -461,10 +480,9 @@ export default function ToolExplorerPage() {
                     <button
                       type="button"
                       onClick={async () => {
-                        await navigator.clipboard.writeText(JSON.stringify(result, null, 2));
-                        setCopiedResult(true);
-                        toast.success('Copied response JSON.');
-                        setTimeout(() => setCopiedResult(false), 1500);
+                        try { await navigator.clipboard.writeText(JSON.stringify(result, null, 2));
+                          setCopiedResult(true); toast.success('Copied response JSON.'); setTimeout(() => setCopiedResult(false), 1500);
+                        } catch { toast.error('Clipboard unavailable. Select and copy the response manually.'); }
                       }}
                       className="inline-flex items-center gap-1 text-zinc-400 hover:text-zinc-200"
                     >
