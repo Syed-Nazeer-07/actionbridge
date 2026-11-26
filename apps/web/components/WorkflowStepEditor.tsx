@@ -1,0 +1,121 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2 } from 'lucide-react';
+import { apiFetch } from '@/lib/api';
+
+type Step = Record<string, unknown>;
+interface Tool {
+  name: string;
+  title: string;
+  provider: string;
+  actionType: 'read' | 'write' | 'destructive';
+  connected: boolean;
+  scopesSatisfied: boolean;
+}
+const field = 'w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950';
+const smallButton = 'rounded-lg border border-zinc-300 p-2 hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800';
+
+function parseSteps(value: string): Step[] | null {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!Array.isArray(parsed) || parsed.some((step) => !step || typeof step !== 'object' || Array.isArray(step))) return null;
+    return parsed as Step[];
+  } catch { return null; }
+}
+
+function makeStep(type: string): Step {
+  const id = 'step_' + crypto.randomUUID().replaceAll('-', '_');
+  if (type === 'action') return { id, name: 'Provider action', type, provider: '', toolName: '', inputMapping: {}, allowAutomatedWrite: false };
+  if (type === 'condition') return { id, name: 'Check condition', type, rules: [{ path: 'trigger.note', operator: 'exists' }], matchMode: 'all', onFalse: 'halt' };
+  return { id, name: 'Transform data', type: 'transform', outputTemplate: { message: '{{trigger.note}}' } };
+}
+
+export function WorkflowStepEditor({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const [mode, setMode] = useState<'visual' | 'json'>('visual');
+  const [tools, setTools] = useState<Tool[]>([]);
+  const [catalogError, setCatalogError] = useState(false);
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const steps = parseSteps(value);
+  useEffect(() => {
+    let active = true;
+    apiFetch<{ tools: Tool[] }>('/api/tools').then((res) => {
+      if (active) setTools(res.tools.filter((tool) => tool.actionType !== 'destructive'));
+    }).catch(() => { if (active) setCatalogError(true); });
+    return () => { active = false; };
+  }, []);
+  const save = (next: Step[]) => onChange(JSON.stringify(next, null, 2));
+  const update = (index: number, patch: Step) => {
+    if (steps) save(steps.map((step, i) => i === index ? { ...step, ...patch } : step));
+  };
+  const move = (from: number, to: number) => {
+    if (!steps || from === to || to < 0 || to >= steps.length) return;
+    const next = [...steps];
+    const [step] = next.splice(from, 1);
+    if (step) { next.splice(to, 0, step); save(next); }
+  };
+  return (
+    <section className="space-y-3 rounded-xl border border-zinc-200 p-4 dark:border-zinc-800" aria-label="Workflow step editor">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div><h3 className="text-sm font-semibold">Workflow steps</h3><p className="text-xs text-zinc-500">Build a sequence in the order it executes.</p></div>
+        <div className="flex rounded-lg border border-zinc-200 p-1 text-xs dark:border-zinc-700">
+          {(['visual', 'json'] as const).map((tab) => (
+            <button key={tab} type="button" aria-pressed={mode === tab} onClick={() => setMode(tab)} className={'rounded-md px-3 py-1.5 font-medium ' + (mode === tab ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900' : 'text-zinc-500')}>{tab === 'visual' ? 'Visual' : 'Advanced JSON'}</button>
+          ))}
+        </div>
+      </div>
+      {mode === 'json' || !steps ? (
+        <div>
+          {!steps && <p role="alert" className="mb-2 text-xs text-rose-600">Enter a valid JSON array of step objects before switching back to visual editing.</p>}
+          <label htmlFor="workflow-steps-json" className="text-xs font-medium">Steps definition</label>
+          <textarea id="workflow-steps-json" rows={12} value={value} onChange={(event) => onChange(event.target.value)} className="mt-1.5 w-full rounded-xl border border-zinc-300 bg-zinc-950 p-3 font-mono text-xs text-zinc-100 dark:border-zinc-700" />
+          <p className="mt-1 text-xs text-zinc-500">Edit input mappings, transforms, condition rules and step IDs here. Changes are shared with the visual editor.</p>
+        </div>
+      ) : (
+        <>
+          <div className="rounded-lg bg-zinc-100 px-3 py-2 text-xs font-medium dark:bg-zinc-800">Trigger → {steps.length} step{steps.length === 1 ? '' : 's'}</div>
+          {steps.map((step, index) => {
+            const selected = tools.find((tool) => tool.name === step.toolName);
+            const action = step.type === 'action';
+            return (
+              <article key={index} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); if (dragIndex !== null) move(dragIndex, index); setDragIndex(null); }} className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span draggable onDragStart={(event) => { setDragIndex(index); event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', String(index)); }} onDragEnd={() => setDragIndex(null)} className="cursor-grab text-zinc-400" title="Drag to reorder"><GripVertical size={18} /></span>
+                  <span className="text-xs font-semibold uppercase tracking-wide text-zinc-500">{index + 1} · {String(step.type ?? 'step')}</span>
+                  <div className="ml-auto flex gap-1">
+                    <button type="button" aria-label={'Move step ' + (index + 1) + ' up'} disabled={index === 0} className={smallButton} onClick={() => move(index, index - 1)}><ArrowUp size={14} /></button>
+                    <button type="button" aria-label={'Move step ' + (index + 1) + ' down'} disabled={index === steps.length - 1} className={smallButton} onClick={() => move(index, index + 1)}><ArrowDown size={14} /></button>
+                    <button type="button" aria-label={'Remove step ' + (index + 1)} className={smallButton} onClick={() => save(steps.filter((_, i) => i !== index))}><Trash2 size={14} /></button>
+                  </div>
+                </div>
+                <label className="mt-2 block text-xs font-medium">Step name<input aria-label={'Step ' + (index + 1) + ' name'} value={String(step.name ?? '')} onChange={(event) => update(index, { name: event.target.value })} className={field + ' mt-1'} /></label>
+                {action && <div className="mt-2 space-y-2">
+                  <label className="block text-xs font-medium">Provider tool
+                    <select aria-label={'Step ' + (index + 1) + ' tool'} className={field + ' mt-1'} value={String(step.toolName ?? '')} onChange={(event) => {
+                      const tool = tools.find((item) => item.name === event.target.value);
+                      update(index, { toolName: tool?.name ?? '', provider: tool?.provider ?? '', inputMapping: {}, allowAutomatedWrite: false });
+                    }}>
+                      <option value="">Select a tool</option>
+                      {!selected && typeof step.toolName === 'string' && step.toolName && <option value={step.toolName}>{step.toolName} (unavailable)</option>}
+                      {tools.map((tool) => <option key={tool.name} value={tool.name}>{tool.provider} · {tool.title} ({tool.actionType})</option>)}
+                    </select>
+                  </label>
+                  {catalogError && <p className="text-xs text-rose-600">Tool catalog unavailable. Advanced JSON remains available.</p>}
+                  {selected && (!selected.connected || !selected.scopesSatisfied) && <p className="text-xs text-amber-700 dark:text-amber-300">Connect the provider and grant required scopes before running this step.</p>}
+                  {selected?.actionType === 'write' && <label className="flex items-start gap-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-950 dark:bg-amber-950/40 dark:text-amber-100"><input type="checkbox" checked={step.allowAutomatedWrite === true} onChange={(event) => update(index, { allowAutomatedWrite: event.target.checked })} /> Allow this write automatically on future runs. Review the destination and mapping in Advanced JSON first.</label>}
+                </div>}
+                {step.type === 'condition' && <label className="mt-2 block text-xs font-medium">If the condition is false<select className={field + ' mt-1'} value={String(step.onFalse ?? 'halt')} onChange={(event) => update(index, { onFalse: event.target.value })}><option value="halt">Stop workflow</option><option value="skip_next">Skip next step</option></select></label>}
+                <p className="mt-2 break-all font-mono text-[11px] text-zinc-500">ID: {String(step.id ?? 'missing')}</p>
+                <button type="button" className="mt-2 text-xs font-medium text-indigo-600 underline dark:text-indigo-400" onClick={() => setMode('json')}>Edit {action ? 'input mapping' : step.type === 'condition' ? 'condition rules' : 'output mapping'}</button>
+              </article>
+            );
+          })}
+          <div className="flex flex-wrap gap-2">
+            {['transform', 'action', 'condition'].map((type) => <button type="button" key={type} disabled={steps.length >= 20} onClick={() => save([...steps, makeStep(type)])} className="inline-flex items-center gap-1 rounded-lg border border-dashed border-zinc-400 px-3 py-2 text-xs font-medium capitalize disabled:opacity-40"><Plus size={14} /> Add {type}</button>)}
+          </div>
+          <p className="text-xs text-zinc-500">Reordering can affect references and conditions. Review mappings before saving. Maximum 20 steps.</p>
+        </>
+      )}
+    </section>
+  );
+}

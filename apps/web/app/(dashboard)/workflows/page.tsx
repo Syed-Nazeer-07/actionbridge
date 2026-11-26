@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { PageSkeleton } from '@/components/Skeleton';
+import { WorkflowStepEditor } from '@/components/WorkflowStepEditor';
 import { useToast } from '@/components/ToastProvider';
 import { ApiClientError, apiFetch } from '@/lib/api';
 
@@ -92,7 +93,7 @@ const TRIGGER_LABELS: Record<string, string> = {
 
 const STEP_TYPE_STYLES: Record<string, string> = {
   transform: 'border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300',
-  tool: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+  action: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
   condition: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
   delay: 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300',
 };
@@ -429,18 +430,7 @@ export default function WorkflowsPage() {
                 className="mt-1.5 w-full rounded-xl border border-zinc-300 bg-zinc-950 p-3 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-500 dark:border-zinc-700"
               />
             </div>
-            <div>
-              <label className="block text-xs font-medium">Steps Definition (JSON Array)</label>
-              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                Read and transform steps do not need write consent. To authorize a non-destructive write step, explicitly add <code>"allowAutomatedWrite": true</code> to that step after reviewing its destination and input mapping. It can execute automatically on future runs. Destructive tools are not supported in workflows.
-              </p>
-              <textarea
-                rows={7}
-                value={stepsJson}
-                onChange={(e) => setStepsJson(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-zinc-300 bg-zinc-950 p-3 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-500 dark:border-zinc-700"
-              />
-            </div>
+            <WorkflowStepEditor value={stepsJson} onChange={setStepsJson} />
           </div>
 
           <div className="flex justify-end gap-2 pt-1">

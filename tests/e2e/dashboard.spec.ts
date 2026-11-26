@@ -79,11 +79,19 @@ test.describe('ActionBridge Dashboard E2E', () => {
     await expect(page).toHaveURL(/\/workflows/);
     await page.getByRole('button', { name: 'New Workflow' }).click();
     await page.locator('form input[type="text"]').first().fill('E2E Deterministic Transform');
+    await page.getByRole('button', { name: 'Add transform' }).click();
+    await page.getByRole('textbox', { name: 'Step 2 name' }).fill('Second transform');
+    await page.getByRole('button', { name: 'Move step 2 up' }).click();
+    await expect(page.getByRole('textbox', { name: 'Step 1 name' })).toHaveValue('Second transform');
+    await page.getByRole('button', { name: 'Advanced JSON' }).click();
+    await expect(page.getByLabel('Steps definition')).toHaveValue(/Second transform/);
+    await page.getByRole('button', { name: 'Visual', exact: true }).click();
     await page.getByRole('button', { name: 'Save Workflow' }).click();
     await expect(page.getByText('E2E Deterministic Transform')).toBeVisible();
 
     await page.getByRole('button', { name: 'Run Now' }).first().click();
-    await expect(page.getByText(/finished with status: succeeded/)).toBeVisible();
+    await expect(page.getByText(/Workflow run .* · succeeded/)).toBeVisible();
+    await expect(page.getByText('Execution history')).toBeVisible();
 
     // 8. Activity screen (verify logged CONNECTION_NOT_READY from Tool Explorer)
     await page.getByRole('link', { name: 'Activity' }).click();
