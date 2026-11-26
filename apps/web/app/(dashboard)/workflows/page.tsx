@@ -241,8 +241,10 @@ export default function WorkflowsPage() {
           body: JSON.stringify({ payload: { note: 'Manual run from ActionBridge UI' } }),
         }
       );
-      setMessage(`Workflow run ${res.run.id.slice(0, 8)} finished with status: ${res.run.status}`);
-      toast.success(`Run completed (${res.run.status}).`);
+      setMessage(`Workflow run ${res.run.id.slice(0, 8)} · ${res.run.status}`);
+      if (res.run.status === 'succeeded') toast.success('Run completed.');
+      else if (res.run.status === 'failed') toast.error('Run failed. Review the execution history.');
+      else toast.info('Run accepted. Refresh execution history to follow its progress.');
       await loadRuns(wf.id, true);
       await loadAll();
     } catch (err) {
@@ -583,7 +585,7 @@ export default function WorkflowsPage() {
                               <div className="flex items-center gap-2">
                                 <span
                                   className={`h-2 w-2 rounded-full ${
-                                    isSuccess ? 'bg-emerald-500' : 'bg-rose-500'
+                                    isSuccess ? 'bg-emerald-500' : run.status === 'failed' ? 'bg-rose-500' : 'bg-amber-500'
                                   }`}
                                 />
                                 <span className="font-mono font-semibold">

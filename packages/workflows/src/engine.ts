@@ -116,6 +116,12 @@ export class WorkflowEngine {
 
     const nextAttempt = run.attempt + 1;
     const maxAttempts = workflow.retryPolicy?.maxAttempts ?? 3;
+    if (nextAttempt > maxAttempts) {
+      const message = 'Workflow retry budget exhausted.';
+      await this.db.update(workflowRuns).set({ status: 'failed', finishedAt: new Date(), errorMessage: message })
+        .where(and(eq(workflowRuns.id, run.id), eq(workflowRuns.status, run.status), eq(workflowRuns.attempt, run.attempt)));
+      return { runId: run.id, workflowId: workflow.id, status: 'failed', attempt: run.attempt, errorMessage: message, stepOutputs: {} };
+    }
 
     const claimed = await this.db
       .update(workflowRuns)

@@ -5,6 +5,7 @@ import { createDefaultProviderRegistry } from '@actionbridge/providers';
 import { WorkflowEngine } from '@actionbridge/workflows';
 import { WorkflowQueueManager } from './queue.js';
 import { WorkflowScheduler } from './scheduler.js';
+import { DurableWorkflowDispatcher } from './dispatcher.js';
 
 async function main() {
   const logger = pino({
@@ -33,6 +34,8 @@ async function main() {
   });
 
   await queueManager.startWorker();
+  const dispatcher = new DurableWorkflowDispatcher(dbHandle.db, queueManager, logger);
+  if (queueManager.durableDispatchEnabled) dispatcher.start();
 
   const scheduler = new WorkflowScheduler({
     db: dbHandle.db,
@@ -45,6 +48,7 @@ async function main() {
   const shutdown = async (signal: string) => {
     logger.info({ signal }, 'Shutting down ActionBridge worker');
     scheduler.stop();
+    await dispatcher.stop();
     await queueManager.close();
     await dbHandle.close();
     process.exit(0);

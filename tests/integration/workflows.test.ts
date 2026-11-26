@@ -1,7 +1,9 @@
 import { createHmac } from 'node:crypto';
+import { pino } from 'pino';
+import { DurableWorkflowDispatcher } from '../../apps/worker/src/dispatcher.js';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { buildConnectionAad, providerConnections, workflows } from '@actionbridge/db';
+import { buildConnectionAad, providerConnections, workflows, workflowRuns } from '@actionbridge/db';
 import {
   NOTION_SCOPE_READ,
   NOTION_SCOPE_WRITE,
@@ -81,6 +83,49 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
       const rejected = await engine.executeRun(first.run.id);
       expect(rejected.status).toBe('failed');
       expect(rejected.errorMessage).toContain('changed');
+    } finally { await bundle.close(); }
+  });
+
+  it('recovers persisted runs after queue failure without replaying claimed work', async () => {
+    const bundle = await createTestServer();
+    try {
+      const user = await registerTestUser(bundle.baseUrl, {
+        email: 'durable-dispatch@actionbridge.dev', name: 'Dispatch Tester', password: 'StrongPassword123!',
+      });
+      const response = await fetch(`${bundle.baseUrl}/api/workflows`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: user.cookie, 'X-CSRF-Token': user.csrfToken },
+        body: JSON.stringify({
+          name: 'Durable', triggerType: 'manual',
+          steps: [{ id: 'format', name: 'Format', type: 'transform', outputTemplate: { text: 'hello' } }],
+        }),
+      });
+      expect(response.status).toBe(201);
+      const { workflow } = await response.json() as { workflow: { id: string } };
+      const [row] = await bundle.dbHandle.db.select().from(workflows).where(eq(workflows.id, workflow.id));
+      const engine = bundle.server.ctx.workflowEngine;
+      const pending = await engine.enqueueRun({ workflow: row!, triggerSource: 'manual', triggerPayload: {} });
+      const claimed = await engine.enqueueRun({ workflow: row!, triggerSource: 'manual', triggerPayload: {} });
+      await bundle.dbHandle.db.update(workflowRuns).set({ status: 'running', attempt: 1 }).where(eq(workflowRuns.id, claimed.run.id));
+      let unavailable = true;
+      const jobs = new Set<string>();
+      const dispatcher = new DurableWorkflowDispatcher(bundle.dbHandle.db, {
+        getJobState: async (id) => jobs.has(id) ? 'waiting' : undefined,
+        enqueueRun: async (payload) => {
+          if (unavailable) throw new Error('Injected Redis outage');
+          jobs.add(payload.runId);
+        },
+      }, pino({ level: 'silent' }));
+      expect(await dispatcher.dispatchPending()).toBe(0);
+      const [persisted] = await bundle.dbHandle.db.select().from(workflowRuns).where(eq(workflowRuns.id, pending.run.id));
+      expect(persisted?.status).toBe('queued');
+      unavailable = false;
+      expect(await dispatcher.dispatchPending()).toBe(1);
+      expect(await dispatcher.dispatchPending()).toBe(0);
+      expect([...jobs]).toEqual([pending.run.id]);
+      expect((await engine.executeRun(pending.run.id)).status).toBe('succeeded');
+      expect(await dispatcher.dispatchPending()).toBe(0);
+      await dispatcher.stop();
     } finally { await bundle.close(); }
   });
 

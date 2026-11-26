@@ -88,9 +88,9 @@ export class WorkflowQueueManager {
 
   async enqueueRun(
     payload: WorkflowJobPayload,
-    options?: { maxAttempts?: number; backoffMs?: number }
+    options?: { maxAttempts?: number; backoffMs?: number; backoffType?: 'fixed' | 'exponential' }
   ): Promise<void> {
-    if (this.driver === 'memory' || !this.queue) {
+    if (this.driver === 'memory') {
       // Execute with deterministic bounded retry loop in memory mode
       const maxAttempts = options?.maxAttempts ?? 3;
       const baseBackoff = options?.backoffMs ?? 50;
@@ -104,16 +104,28 @@ export class WorkflowQueueManager {
       return;
     }
 
+    if (!this.queue) throw new Error('Redis workflow queue is not initialized.');
     await this.queue.add('execute-workflow-run', payload, {
       jobId: payload.runId,
       attempts: options?.maxAttempts ?? 3,
       backoff: {
-        type: 'exponential',
+        type: options?.backoffType ?? 'exponential',
         delay: options?.backoffMs ?? 1000,
       },
       removeOnComplete: 500,
       removeOnFail: 1000,
     });
+  }
+
+  get durableDispatchEnabled(): boolean {
+    return this.driver === 'redis';
+  }
+
+  async getJobState(runId: string): Promise<string | undefined> {
+    if (!this.queue) throw new Error('Redis workflow queue is not initialized.');
+    const job = await this.queue.getJob(runId);
+    if (!job) return undefined;
+    return job.getState();
   }
 
   async checkHealth(): Promise<QueueHealthStatus> {

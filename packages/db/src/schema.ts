@@ -336,6 +336,7 @@ export const workflowRuns = pgTable(
   (table) => [
     index('workflow_runs_workflow_idx').on(table.workflowId, table.createdAt),
     index('workflow_runs_user_idx').on(table.userId),
+    index('workflow_runs_dispatch_idx').on(table.status, table.id),
     uniqueIndex('workflow_runs_event_unique_idx').on(table.workflowId, table.triggerEventId),
   ]
 );

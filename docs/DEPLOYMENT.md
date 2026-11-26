@@ -34,3 +34,7 @@ ActionBridge supports zero-downtime keyring rotation:
 - `GET /health` — Live PostgreSQL & Redis connectivity + latencies + MCP SDK version + registered provider/tool count.
 - `GET /ready` — Readiness probe (returns `503` if PostgreSQL is unreachable).
 - `GET /metrics` — Prometheus text counters (`actionbridge_http_requests_total`, `actionbridge_tool_executions_total`, `actionbridge_workflow_runs_total`).
+
+## Durable workflow dispatch
+
+In Redis mode the API and scheduler persist run rows, and the worker polls queued/retrying records every five seconds and submits stable BullMQ job IDs. Redis outages leave recoverable records in PostgreSQL; API requests never fall back to synchronous provider execution. A worker is required. Runs already marked running are deliberately not replayed automatically: inspect provider-side effects and reconcile interrupted executions before manually starting new runs. Queue completion without a terminal database record is treated as ambiguous. Real service fault injection remains a release gate.
