@@ -19,6 +19,7 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
   it('rejects inherited paths and unsafe template keys', () => {
     const context = { trigger: { title: 'safe' } };
     expect(getByPath(context, 'trigger.title')).toBe('safe');
+    expect(resolveTemplateValue('{{steps.first-step.data.message}}', { steps: { 'first-step': { data: { message: 'hyphen works' } } } })).toBe('hyphen works');
     expect(getByPath(context, 'trigger.toString')).toBeUndefined();
     expect(getByPath(context, 'trigger.constructor')).toBeUndefined();
     expect(() => resolveTemplateValue(JSON.parse('{"__proto__":{"polluted":true}}'), context)).toThrow();
@@ -82,6 +83,24 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
       const run = await fetch(`${bundle.baseUrl}/api/workflows/${workflow.id}/run`, { method: 'POST', headers, body: '{}' });
       expect(run.status).toBe(200);
       expect((await run.json() as { run: { status: string } }).run.status).toBe('succeeded');
+    } finally { await bundle.close(); }
+  });
+
+  it('preserves saved configuration when pausing or resuming a workflow', async () => {
+    const bundle = await createTestServer();
+    try {
+      const user = await registerTestUser(bundle.baseUrl, { email: 'patch-preserve@actionbridge.dev', name: 'Patch', password: 'StrongPassword123!' });
+      const headers = { 'Content-Type': 'application/json', Cookie: user.cookie, 'X-CSRF-Token': user.csrfToken };
+      const original = { name: 'Scheduled report', description: 'Keep description', enabled: false, triggerType: 'schedule', triggerConfig: { cron: '0 8 * * *' }, steps: [{ id: 'first-step', name: 'Format', type: 'transform', outputTemplate: { message: 'hello' } }], retryPolicy: { maxAttempts: 5, backoffMs: 2000, backoffType: 'fixed' } };
+      const response = await fetch(`${bundle.baseUrl}/api/workflows`, { method: 'POST', headers, body: JSON.stringify(original) });
+      expect(response.status).toBe(201);
+      const { workflow } = await response.json() as { workflow: { id: string } };
+      for (const paused of [true, false]) {
+        const res = await fetch(`${bundle.baseUrl}/api/workflows/${workflow.id}`, { method: 'PATCH', headers, body: JSON.stringify({ paused }) });
+        expect(res.status).toBe(200);
+        const body = await res.json() as { workflow: Record<string, unknown> };
+        expect(body.workflow).toMatchObject({ ...original, paused });
+      }
     } finally { await bundle.close(); }
   });
 

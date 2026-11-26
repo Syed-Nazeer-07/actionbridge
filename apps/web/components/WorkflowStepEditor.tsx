@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { WorkflowCanvas } from './WorkflowCanvas';
 
 type Step = Record<string, unknown>;
 interface Tool {
@@ -96,8 +97,9 @@ function ConditionFields({ step, onChange }: { step: Step; onChange: (patch: Ste
   );
 }
 
-export function WorkflowStepEditor({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  const [mode, setMode] = useState<'visual' | 'json'>('visual');
+export function WorkflowStepEditor({ value, onChange, trigger = 'Manual trigger' }: { value: string; onChange: (value: string) => void; trigger?: string }) {
+  const [mode, setMode] = useState<'visual' | 'canvas' | 'json'>('visual');
+  const [selectedIndex, setSelectedIndex] = useState(0);
   const [tools, setTools] = useState<Tool[]>([]);
   const [catalogError, setCatalogError] = useState(false);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -117,15 +119,35 @@ export function WorkflowStepEditor({ value, onChange }: { value: string; onChang
     if (!steps || from === to || to < 0 || to >= steps.length) return;
     const next = [...steps];
     const [step] = next.splice(from, 1);
-    if (step) { next.splice(to, 0, step); save(next); }
+    if (step) { next.splice(to, 0, step); save(next); setSelectedIndex(to); }
   };
+  const addAfter = (type: string, after: number) => {
+    if (!steps || steps.length >= 20) return;
+    const next = [...steps]; next.splice(after + 1, 0, makeStep(type)); save(next); setSelectedIndex(after + 1);
+  };
+  const remove = (index: number) => {
+    if (!steps) return;
+    save(steps.filter((_, i) => i !== index)); setSelectedIndex(Math.max(0, Math.min(index, steps.length - 2)));
+  };
+  const activeIndex = Math.max(0, Math.min(selectedIndex, (steps?.length ?? 1) - 1));
+  const issues = (steps ?? []).flatMap((step,index) => {
+    const ids = new Set((steps ?? []).slice(0,index).map((s) => String(s.id)));
+    const bindings = JSON.stringify(step.inputMapping ?? step.outputTemplate ?? {});
+    const refs = [...bindings.matchAll(/\{\{\s*steps\.([A-Za-z0-9_-]+)(?=\.|\[|\s*\}\})/g)].map((match) => match[1]!);
+    if (Array.isArray(step.rules)) for (const rule of step.rules) {
+      if (rule && typeof rule === 'object' && typeof rule.path === 'string') {
+        const match = /^steps\.([A-Za-z0-9_-]+)(?=\.|\[|$)/.exec(rule.path); if (match) refs.push(match[1]!);
+      }
+    }
+    return [...new Set(refs.filter((id) => !ids.has(id)))].map(id => 'Step ' + (index + 1) + ' references "' + id + '" before it is available.');
+  });
   return (
-    <section className="space-y-3 rounded-xl border border-zinc-200 p-4 dark:border-zinc-800" aria-label="Workflow step editor">
+    <section className="min-w-0 space-y-3 rounded-xl border border-zinc-200 p-4 dark:border-zinc-800" aria-label="Workflow step editor">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div><h3 className="text-sm font-semibold">Workflow steps</h3><p className="text-xs text-zinc-500">Build a sequence in the order it executes.</p></div>
         <div className="flex rounded-lg border border-zinc-200 p-1 text-xs dark:border-zinc-700">
-          {(['visual', 'json'] as const).map((tab) => (
-            <button key={tab} type="button" aria-pressed={mode === tab} onClick={() => setMode(tab)} className={'rounded-md px-3 py-1.5 font-medium ' + (mode === tab ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900' : 'text-zinc-500')}>{tab === 'visual' ? 'Visual' : 'Advanced JSON'}</button>
+          {(['visual', 'canvas', 'json'] as const).map((tab) => (
+            <button key={tab} type="button" aria-pressed={mode === tab} onClick={() => setMode(tab)} className={'rounded-md px-3 py-1.5 font-medium ' + (mode === tab ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900' : 'text-zinc-500')}>{tab === 'visual' ? 'Visual' : tab === 'canvas' ? 'Canvas' : 'Advanced JSON'}</button>
           ))}
         </div>
       </div>
@@ -138,8 +160,13 @@ export function WorkflowStepEditor({ value, onChange }: { value: string; onChang
         </div>
       ) : (
         <>
-          <div className="rounded-lg bg-zinc-100 px-3 py-2 text-xs font-medium dark:bg-zinc-800">Trigger → {steps.length} step{steps.length === 1 ? '' : 's'}</div>
+          {issues.length > 0 && <div role="alert" className="space-y-1 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200"><p className="font-semibold">Review step references</p>{issues.map((issue) => <p key={issue}>{issue}</p>)}</div>}
+          <div className={mode === 'canvas' ? 'grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]' : 'space-y-3'}>
+          {mode === 'canvas' && <WorkflowCanvas steps={steps} trigger={trigger} selectedIndex={activeIndex} onSelect={setSelectedIndex} onMove={move} onRemove={remove} onAdd={addAfter} />}
+          <div className="min-w-0 space-y-3">
+          {mode === 'visual' && <div className="rounded-lg bg-zinc-100 px-3 py-2 text-xs font-medium dark:bg-zinc-800">Trigger → {steps.length} step{steps.length === 1 ? '' : 's'}</div>}
           {steps.map((step, index) => {
+            if (mode === 'canvas' && index !== activeIndex) return null;
             const selected = tools.find((tool) => tool.name === step.toolName);
             const action = step.type === 'action';
             return (
@@ -150,7 +177,7 @@ export function WorkflowStepEditor({ value, onChange }: { value: string; onChang
                   <div className="ml-auto flex gap-1">
                     <button type="button" aria-label={'Move step ' + (index + 1) + ' up'} disabled={index === 0} className={smallButton} onClick={() => move(index, index - 1)}><ArrowUp size={14} /></button>
                     <button type="button" aria-label={'Move step ' + (index + 1) + ' down'} disabled={index === steps.length - 1} className={smallButton} onClick={() => move(index, index + 1)}><ArrowDown size={14} /></button>
-                    <button type="button" aria-label={'Remove step ' + (index + 1)} className={smallButton} onClick={() => save(steps.filter((_, i) => i !== index))}><Trash2 size={14} /></button>
+                    <button type="button" aria-label={'Remove step ' + (index + 1)} className={smallButton} onClick={() => remove(index)}><Trash2 size={14} /></button>
                   </div>
                 </div>
                 <label className="mt-2 block text-xs font-medium">Step name<input aria-label={'Step ' + (index + 1) + ' name'} value={String(step.name ?? '')} onChange={(event) => update(index, { name: event.target.value })} className={field + ' mt-1'} /></label>
@@ -179,9 +206,10 @@ export function WorkflowStepEditor({ value, onChange }: { value: string; onChang
             );
           })}
           <div className="flex flex-wrap gap-2">
-            {['transform', 'action', 'condition'].map((type) => <button type="button" key={type} disabled={steps.length >= 20} onClick={() => save([...steps, makeStep(type)])} className="inline-flex items-center gap-1 rounded-lg border border-dashed border-zinc-400 px-3 py-2 text-xs font-medium capitalize disabled:opacity-40"><Plus size={14} /> Add {type}</button>)}
+            {['transform', 'action', 'condition'].map((type) => <button type="button" key={type} disabled={steps.length >= 20} onClick={() => addAfter(type, steps.length - 1)} className="inline-flex items-center gap-1 rounded-lg border border-dashed border-zinc-400 px-3 py-2 text-xs font-medium capitalize disabled:opacity-40"><Plus size={14} /> Add {type}</button>)}
           </div>
           <p className="text-xs text-zinc-500">Reordering can affect references and conditions. Review mappings before saving. Maximum 20 steps.</p>
+          </div></div>
         </>
       )}
     </section>

@@ -107,6 +107,8 @@ export default function WorkflowsPage() {
   const [showBuilder, setShowBuilder] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [samplePayload, setSamplePayload] = useState('{"note":"Sample event"}');
+  const [runPayloadId, setRunPayloadId] = useState<string | null>(null);
+  const [manualPayload, setManualPayload] = useState('{"note":"Manual run from ActionBridge UI"}');
   const [preview, setPreview] = useState<Array<{ id: string; name: string; status: string; detail?: unknown }> | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -300,7 +302,10 @@ export default function WorkflowsPage() {
     await loadRuns(workflowId, true);
   };
 
-  const runNow = async (wf: WorkflowItem) => {
+  const runNow = async (wf: WorkflowItem, payload: Record<string, unknown> = { note: 'Manual run from ActionBridge UI' }) => {
+    if (runningId) return;
+    if (wf.steps.some((step) => step && typeof step === 'object' && (step as Record<string, unknown>).allowAutomatedWrite === true) && !window.confirm('Run this workflow with authorized provider writes? This may change external resources.')) return;
+    setRunPayloadId(null);
     setError(null);
     setMessage(null);
     setRunningId(wf.id);
@@ -309,7 +314,7 @@ export default function WorkflowsPage() {
         `/api/workflows/${wf.id}/run`,
         {
           method: 'POST',
-          body: JSON.stringify({ payload: { note: 'Manual run from ActionBridge UI' } }),
+          body: JSON.stringify({ payload }),
         }
       );
       setMessage(`Workflow run ${res.run.id.slice(0, 8)} · ${res.run.status}`);
@@ -325,6 +330,11 @@ export default function WorkflowsPage() {
     } finally {
       setRunningId(null);
     }
+  };
+
+  const runCustom = (wf: WorkflowItem) => {
+    try { const payload: unknown = JSON.parse(manualPayload); if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Expected object'); void runNow(wf, payload as Record<string, unknown>); }
+    catch { toast.error('Provide a valid JSON object as the run payload.'); }
   };
 
   const deleteWorkflow = async (id: string, wfName: string) => {
@@ -474,7 +484,7 @@ export default function WorkflowsPage() {
             />
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="space-y-4">
             <div>
               <label className="block text-xs font-medium">Trigger Config (JSON)</label>
               <textarea
@@ -484,7 +494,7 @@ export default function WorkflowsPage() {
                 className="mt-1.5 w-full rounded-xl border border-zinc-300 bg-zinc-950 p-3 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-500 dark:border-zinc-700"
               />
             </div>
-            <WorkflowStepEditor value={stepsJson} onChange={setStepsJson} />
+            <WorkflowStepEditor value={stepsJson} onChange={setStepsJson} trigger={TRIGGER_LABELS[triggerType] ?? triggerType} />
           </div>
 
           <section className="ab-panel space-y-3 p-4" aria-label="Workflow preview">
@@ -582,13 +592,14 @@ export default function WorkflowsPage() {
                     <button type="button" onClick={() => editWorkflow(wf)} className="rounded-xl border border-zinc-200 px-3 py-1.5 text-xs font-medium hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800" aria-label={'Edit ' + wf.name}>Edit</button>
                     <button
                       type="button"
-                      disabled={runningId === wf.id || wf.paused || !wf.enabled}
-                      onClick={() => runNow(wf)}
+                      disabled={runningId !== null || wf.paused || !wf.enabled}
+                      onClick={() => void runNow(wf)}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-500 disabled:opacity-50"
                     >
                       <Play className="h-3.5 w-3.5" />
                       {runningId === wf.id ? 'Running...' : 'Run Now'}
                     </button>
+                    <button type="button" disabled={runningId !== null || wf.paused || !wf.enabled} onClick={() => { setManualPayload('{"note":"Manual run from ActionBridge UI"}'); setRunPayloadId(runPayloadId === wf.id ? null : wf.id); }} className="ab-secondary-button text-xs disabled:opacity-40">Run with payload</button>
                     <button
                       type="button"
                       onClick={() => togglePaused(wf)}
@@ -619,6 +630,7 @@ export default function WorkflowsPage() {
                   </div>
                 </div>
 
+                {runPayloadId === wf.id && <section aria-label="Manual run payload" className="ab-panel mt-4 space-y-3 p-4"><label className="block text-xs font-medium">Trigger payload<textarea rows={4} value={manualPayload} onChange={(e) => setManualPayload(e.target.value)} className="mt-2 w-full rounded-lg bg-zinc-950 p-3 font-mono text-xs text-white" /></label><p className="text-xs text-[var(--ab-muted-text)]">This is a real execution, not a preview. The supplied JSON becomes trigger data.</p><div className="flex gap-2"><button type="button" className="ab-primary-button" onClick={() => runCustom(wf)} disabled={runningId !== null}>Execute with payload</button><button type="button" className="ab-secondary-button" onClick={() => setRunPayloadId(null)}>Cancel run</button></div></section>}
                 {/* Visual Step Pipeline Diagram */}
                 <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-zinc-100 bg-zinc-50/80 px-3.5 py-2.5 dark:border-zinc-800/80 dark:bg-zinc-950/60">
                   <div className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">

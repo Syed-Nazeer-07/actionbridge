@@ -62,7 +62,22 @@ const createWorkflowSchema = z.object({
     .default({ maxAttempts: 3, backoffMs: 1000, backoffType: 'exponential' }),
 });
 
-const updateWorkflowSchema = createWorkflowSchema.partial();
+// Zod defaults in a create schema can materialize absent PATCH keys.
+ // Keep every absent field absent, so pausing a workflow cannot reset its configuration.
+const updateWorkflowSchema = z.object({
+  name: z.string().trim().min(1).max(160).optional(),
+  description: z.string().max(1000).optional(),
+  enabled: z.boolean().optional(),
+  paused: z.boolean().optional(),
+  triggerType: z.enum(['manual', 'schedule', 'webhook_github', 'webhook_slack']).optional(),
+  triggerConfig: z.record(z.string(), z.unknown()).optional(),
+  steps: z.array(workflowStepSchema).min(1).max(20).optional(),
+  retryPolicy: z.object({
+    maxAttempts: z.number().int().min(1).max(10),
+    backoffMs: z.number().int().min(10).max(60_000),
+    backoffType: z.enum(['exponential', 'fixed']),
+  }).optional(),
+});
 
 function validateSteps(steps: z.infer<typeof workflowStepSchema>[], ctx: ApiContext, preview = false): void {
   const seen = new Set<string>();
@@ -248,7 +263,7 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
           safeMessage: 'Invalid 5-field cron expression.',
         });
       }
-      nextRunAt = computeNextRunAt(cron);
+      if (parsed.data.triggerType !== undefined || parsed.data.triggerConfig !== undefined || parsed.data.paused === false || parsed.data.enabled === true || !existing.nextRunAt) nextRunAt = computeNextRunAt(cron);
     } else {
       nextRunAt = null;
     }

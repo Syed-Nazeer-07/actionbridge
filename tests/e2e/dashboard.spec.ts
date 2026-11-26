@@ -89,6 +89,10 @@ test.describe('ActionBridge Dashboard E2E', () => {
     await page.getByRole('textbox', { name: 'Mapping message', exact: true }).nth(1).fill('Visual mapping verified');
     await page.getByRole('button', { name: 'Move step 2 up' }).click();
     await expect(page.getByRole('textbox', { name: 'Step 1 name' })).toHaveValue('Second transform');
+    await page.getByRole('button', { name: 'Canvas', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Workflow canvas' })).toBeVisible();
+    await page.getByRole('button', { name: 'Select node 2' }).click();
+    await expect(page.getByRole('textbox', { name: 'Step 2 name' })).toHaveValue('Format Payload');
     await page.getByRole('button', { name: 'Advanced JSON' }).click();
     await expect(page.getByLabel('Steps definition')).toHaveValue(/Second transform/);
     await page.getByRole('button', { name: 'Visual', exact: true }).click();
@@ -104,7 +108,9 @@ test.describe('ActionBridge Dashboard E2E', () => {
     await expect(page.getByText('E2E Updated Workflow')).toBeVisible();
     await expect(page.getByText('Retries: 2x exponential')).toBeVisible();
 
-    await page.getByRole('button', { name: 'Run Now' }).first().click();
+    await page.getByRole('button', { name: 'Run with payload' }).first().click();
+    await page.getByLabel('Trigger payload', { exact: true }).fill('{"note":"Canvas E2E"}');
+    await page.getByRole('button', { name: 'Execute with payload' }).click();
     await expect(page.getByText(/Workflow run .* · succeeded/)).toBeVisible();
     await expect(page.getByText('Execution history')).toBeVisible();
 

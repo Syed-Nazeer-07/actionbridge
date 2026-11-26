@@ -24,8 +24,8 @@ export function getByPath(root: unknown, rawPath: string): unknown {
   return current;
 }
 
-const EXACT_PLACEHOLDER_RE = /^\{\{\s*([A-Za-z0-9_.\[\]]+)\s*\}\}$/;
-const INLINE_PLACEHOLDER_RE = /\{\{\s*([A-Za-z0-9_.\[\]]+)\s*\}\}/g;
+const EXACT_PLACEHOLDER_RE = /^\{\{\s*([A-Za-z0-9_.\[\]-]+)\s*\}\}$/;
+const INLINE_PLACEHOLDER_RE = /\{\{\s*([A-Za-z0-9_.\[\]-]+)\s*\}\}/g;
 
 export function resolveTemplateValue(
   template: unknown,
