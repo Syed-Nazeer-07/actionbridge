@@ -222,6 +222,59 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
     }
   });
 
+  it('routes signed Slack events only to the configured workspace owner', async () => {
+    const bundle = await createTestServer();
+    try {
+      const first = await registerTestUser(bundle.baseUrl, {
+        email: 'slack-first@actionbridge.dev', name: 'First Tenant', password: 'StrongPassword123!',
+      });
+      const second = await registerTestUser(bundle.baseUrl, {
+        email: 'slack-second@actionbridge.dev', name: 'Second Tenant', password: 'StrongPassword123!',
+      });
+      const createWorkflow = async (user: typeof first) => {
+        const response = await fetch(`${bundle.baseUrl}/api/workflows`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Cookie: user.cookie, 'X-CSRF-Token': user.csrfToken },
+          body: JSON.stringify({
+            name: 'Slack event', triggerType: 'webhook_slack', triggerConfig: { eventType: 'message' },
+            steps: [{ id: 'format', name: 'Format event', type: 'transform', outputTemplate: { text: '{{trigger.event.text}}' } }],
+          }),
+        });
+        expect(response.status).toBe(201);
+        return (await response.json() as { workflow: { id: string } }).workflow.id;
+      };
+      const firstId = await createWorkflow(first);
+      const secondId = await createWorkflow(second);
+      bundle.server.ctx.env.SLACK_WEBHOOK_OWNER_BINDINGS = JSON.stringify({ T123: first.userId });
+      const sendEvent = async (team: string, eventId: string, valid = true) => {
+        const body = JSON.stringify({ type: 'event_callback', team_id: team, event_id: eventId, event: { type: 'message', text: 'hello' } });
+        const timestamp = String(Math.floor(Date.now() / 1000));
+        const signature = 'v0=' + createHmac('sha256', 'test-slack-signing-secret').update(`v0:${timestamp}:${body}`).digest('hex');
+        return fetch(`${bundle.baseUrl}/api/webhooks/slack`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Slack-Request-Timestamp': timestamp, 'X-Slack-Signature': valid ? signature : 'v0=bad' },
+          body,
+        });
+      };
+      expect((await sendEvent('T123', 'E_BAD', false)).status).toBe(401);
+      expect((await sendEvent('T999', 'E_OTHER')).status).toBe(403);
+      expect((await sendEvent('T123', '')).status).toBe(400);
+      expect((await sendEvent('T123', 'E_ALLOWED')).status).toBe(200);
+      expect((await sendEvent('T123', 'E_ALLOWED')).status).toBe(200);
+      const runs = async (user: typeof first, id: string) => {
+        const res = await fetch(`${bundle.baseUrl}/api/workflows/${id}/runs`, { headers: { Cookie: user.cookie } });
+        expect(res.status).toBe(200);
+        return (await res.json() as { runs: Array<{ status: string }> }).runs;
+      };
+      const ownerRuns = await runs(first, firstId);
+      expect(ownerRuns).toHaveLength(1);
+      expect(ownerRuns[0]?.status).toBe('succeeded');
+      expect(await runs(second, secondId)).toEqual([]);
+    } finally {
+      await bundle.close();
+    }
+  });
+
   it('executes Workflow 2 (YouTube -> Notion) with transient step failure, automatic retry, and step idempotency (does not re-run step 1)', async () => {
     let youtubeChannelsCallCount = 0;
     let notionCreateAttempt = 0;

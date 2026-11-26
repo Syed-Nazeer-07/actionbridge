@@ -5,7 +5,7 @@ import { AppError } from '@actionbridge/shared';
 import type { ApiContext } from '../context.js';
 
 // A provider signature authenticates the sender, not the ActionBridge tenant.
- // Only trusted deployment configuration may bind an external resource to an owner.
+// Only trusted deployment configuration may bind an external resource to an owner.
 function resolveWebhookOwner(rawBindings: string | undefined, resourceId: unknown): string {
   if (!rawBindings?.trim()) {
     throw new AppError({ code: 'CONFIG_ERROR', statusCode: 503, safeMessage: 'Webhook routing is not configured.' });
