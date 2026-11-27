@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { ActionBridgeLogo, ProviderBadge } from '@/components/ProviderIcon';
 import { useTheme } from '@/components/ThemeProvider';
 import { apiFetch } from '@/lib/api';
+import { ProductFilm, ScrollStory } from '@/components/ProductFilm';
 
 const providers = [
   { id: 'github', name: 'GitHub', description: 'Issues, pull requests and repositories' },
@@ -39,13 +40,13 @@ export default function HomePage() {
     return () => { active = false; };
   }, [router]);
   return (
-    <div className="ab-marketing ab-public min-h-screen">
+    <div className="ab-marketing ab-public ab-cinematic min-h-screen">
       <a href="#public-content" className="ab-skip">Skip to content</a>
       <header className="ab-public-header sticky top-0 z-30">
         <div className="ab-container flex flex-wrap items-center justify-between gap-x-5 gap-y-3 py-3.5">
           <Link href="/" className="ab-brand flex items-center gap-2.5" aria-label="ActionBridge home"><ActionBridgeLogo className="h-9 w-9 shrink-0" /><span>ActionBridge</span></Link>
           <nav aria-label="Product navigation" className="order-last flex w-full items-center gap-5 overflow-x-auto text-xs sm:order-none sm:w-auto sm:text-sm">
-            <a href="#platform">Platform</a><a href="#integrations">Integrations</a><a href="#security">Security</a>
+            <a href="#platform">Platform</a><a href="#inspector">Inspector</a><a href="#integrations">Integrations</a><a href="#security">Security</a>
           </nav>
           <div className="flex shrink-0 items-center gap-3">
             <button type="button" aria-label="Toggle theme" onClick={toggleTheme} className="ab-icon-button">{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>
@@ -55,16 +56,20 @@ export default function HomePage() {
         </div>
       </header>
       <main id="public-content">
-        <section className="ab-hero">
+        <section className="ab-hero"><div className="ab-orbit" aria-hidden="true"><i/><i/><i/></div>
           <div className="ab-container ab-hero-layout">
             <div className="ab-hero-intro ab-enter min-w-0">
               <p className="ab-hero-kicker"><span className="ab-live-dot" /> Universal MCP Integration</p>
-              <h1>Connect your tools.<br /><span>Stay in control.</span></h1>
+              <h1><span>Connect your tools.</span>{' '}<span className="ab-headline-accent">Stay in control.</span></h1>
               <p className="ab-hero-copy">A programmable gateway for tools, AI clients and automated workflows. Every request has a permission boundary. Every execution has a trace.</p>
               <div className="ab-hero-actions mt-8 flex flex-wrap items-center gap-3"><Link href="/register" className="ab-primary-button ab-hero-cta">Create account <ArrowRight size={18} aria-hidden="true" /></Link><a href="#platform" className="ab-secondary-button ab-hero-cta">Explore the platform <ArrowDown size={16} aria-hidden="true" /></a></div>
               <div className="ab-protocol-strip mt-7 flex flex-wrap gap-x-5 gap-y-2 text-xs text-[var(--ab-muted-text)]"><span className="flex items-center gap-1.5"><Check size={14} className="text-[var(--ab-accent)]" /> Streamable HTTP</span><span className="flex items-center gap-1.5"><Check size={14} className="text-[var(--ab-accent)]" /> OAuth 2.1 + PKCE</span><span className="flex items-center gap-1.5"><Check size={14} className="text-[var(--ab-accent)]" /> No LLM required for workflows</span></div>
             </div>
-            <figure className="ab-console ab-enter ab-enter-late min-w-0" aria-label="Interactive execution example">
+            <div className="ab-hero-film ab-enter ab-enter-late"><ProductFilm /></div>
+          </div>
+        </section>
+        <ScrollStory />
+        <section id="inspector" className="ab-section ab-inspector"><div className="ab-container ab-inspector-grid"><div><p className="ab-eyebrow">Developer experience</p><h2 className="ab-display mt-3">Inspect the request. Understand the boundary.</h2><p className="ab-hero-copy">Explore example payloads and permissions without executing a provider action.</p></div><figure className="ab-console min-w-0" aria-label="Interactive execution example">
               <figcaption className="ab-console-header"><span className="flex items-center gap-2 font-medium"><Network size={16} className="text-indigo-300" /> Execution inspector</span><span className="text-[11px] text-slate-400">Illustrative example</span></figcaption>
               <div className="ab-console-body">
                 <div className="ab-console-switch" role="group" aria-label="Example type">
@@ -84,7 +89,7 @@ export default function HomePage() {
               </div>
             </figure>
           </div>
-          <div className="ab-container ab-hero-foot"><span>01 / CONNECT</span><span>02 / AUTHORIZE</span><span>03 / EXECUTE</span><span>04 / OBSERVE</span></div>
+
         </section>
 
         <section id="integrations" className="ab-section ab-section-line">

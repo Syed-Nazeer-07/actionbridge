@@ -193,16 +193,36 @@ test('landing inspector supports both examples and reduced-motion mobile users',
 });
 
 
-test('workshop identity renders the green theme and horizontal execution trace on desktop', async ({ page }) => {
+test('studio identity renders the blue theme and execution inspector on desktop', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: /Connect your tools.*Stay in control/ })).toBeVisible();
   const trace = page.locator('.ab-example-flow');
-  await expect(trace).toHaveCSS('display', 'grid');
-  await expect(page.locator('html')).toHaveCSS('--ab-accent', '#176b48');
+  await expect(trace).toHaveCSS('display', 'block');
+  await expect(page.locator('html')).toHaveCSS('--ab-accent', '#17658e');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await page.getByRole('button', { name: 'Toggle theme' }).click();
   await expect(page.locator('html')).toHaveClass(/dark/);
-  await expect(page.locator('html')).toHaveCSS('--ab-accent', '#8bd3aa');
+  await expect(page.locator('html')).toHaveCSS('--ab-accent', '#8be3ef');
+});
+
+test('product film chapter controls and scroll story remain usable with reduced motion', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  const film = page.locator('.ab-hero-film .ab-film');
+  await expect(film).toHaveAttribute('data-chapter', '0');
+  await film.getByRole('button', { name: 'Authorize', exact: true }).click();
+  await expect(film).toHaveAttribute('data-chapter', '1');
+  await expect(film.getByRole('heading', { name: 'Policy decides what happens next.' })).toBeVisible();
+  await film.getByRole('button', { name: 'Restart product film' }).click();
+  await expect(film).toHaveAttribute('data-chapter', '0');
+  await film.getByRole('button', { name: 'Play product film' }).click();
+  await expect(film.getByRole('button', { name: 'Pause product film' })).toBeVisible();
+  await film.getByRole('button', { name: 'Pause product film' }).click();
+  const story = page.getByRole('region', { name: 'How ActionBridge handles a request' });
+  await story.getByRole('heading', { name: 'Every outcome leaves a trace.' }).scrollIntoViewIfNeeded();
+  await expect(story.getByRole('heading', { name: 'Every outcome leaves a trace.' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
 });
