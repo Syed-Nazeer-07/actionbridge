@@ -109,7 +109,9 @@ test.describe('ActionBridge Dashboard E2E', () => {
     await expect(page.getByText('Retries: 2x exponential')).toBeVisible();
 
     await page.getByRole('button', { name: 'Run with payload' }).first().click();
-    await page.getByLabel('Trigger payload', { exact: true }).fill('{"note":"Canvas E2E"}');
+    const runPayloadPanel = page.getByRole('region', { name: 'Manual run payload' });
+    await expect(runPayloadPanel).toBeVisible();
+    await runPayloadPanel.getByRole('textbox', { name: 'Trigger payload', exact: true }).fill('{"note":"Canvas E2E"}');
     await page.getByRole('button', { name: 'Execute with payload' }).click();
     await expect(page.getByText(/Workflow run .* · succeeded/)).toBeVisible();
     await expect(page.getByText('Execution history')).toBeVisible();
