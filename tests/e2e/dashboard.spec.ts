@@ -8,8 +8,7 @@ test.describe('ActionBridge Dashboard E2E', () => {
 
     // 1. Landing -> Register
     await page.goto('/');
-    await expect(page.getByText('Universal MCP Integration')).toBeVisible();
-    await expect(page.getByRole('heading', { name: /One gateway for.*MCP and automation/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Your tools.*Connected/ })).toBeVisible();
     await page.getByRole('link', { name: 'Create account' }).first().click();
     await expect(page).toHaveURL(/\/register/);
 
@@ -162,11 +161,11 @@ test('mobile dashboard navigation traps focus and closes via Escape or link sele
 test('public pages fit mobile viewports and theme navigation remains usable', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: /One gateway for/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Your tools.*Connected/ })).toBeVisible();
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
   expect(await fits()).toBe(true);
   await page.getByRole('button', { name: 'Toggle theme' }).click();
-  await expect(page.getByText('Illustrative example', { exact: true })).toBeVisible();
+  await expect(page.getByRole('figure', { name: 'AI and workflows connect to apps through ActionBridge' })).toBeVisible();
   await page.locator('main').getByRole('link', { name: 'Create account', exact: true }).first().click();
   await expect(page.getByRole('heading', { name: 'Create your ActionBridge account' })).toBeVisible();
   expect(await fits()).toBe(true);
@@ -176,10 +175,12 @@ test('public pages fit mobile viewports and theme navigation remains usable', as
 });
 
 
-test('landing inspector supports both examples and reduced-motion mobile users', async ({ page }) => {
+test('technical demo inspector supports both examples and reduced-motion mobile users', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
+  await page.getByRole('navigation', { name: 'Product navigation' }).getByRole('link', { name: 'Demo' }).click();
+  await expect(page).toHaveURL(/\/demo/);
   const demo = page.getByRole('figure', { name: 'Interactive execution example' });
   await expect(demo.getByRole('button', { name: 'MCP request' })).toHaveAttribute('aria-pressed', 'true');
   await demo.getByRole('button', { name: 'Workflow run' }).click();
@@ -193,13 +194,15 @@ test('landing inspector supports both examples and reduced-motion mobile users',
 });
 
 
-test('studio identity renders the blue theme and execution inspector on desktop', async ({ page }) => {
+test('minimal landing renders the bridge visual and keeps technical details off the main page', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: /One gateway for.*MCP and automation/ })).toBeVisible();
-  const trace = page.locator('.ab-example-flow');
-  await expect(trace).toHaveCSS('display', 'block');
+  await expect(page.getByRole('heading', { name: /Your tools.*Connected/ })).toBeVisible();
+  await expect(page.getByRole('figure', { name: 'AI and workflows connect to apps through ActionBridge' })).toBeVisible();
+  await expect(page.getByRole('figure', { name: 'Interactive execution example' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'How ActionBridge handles a request' })).toHaveCount(0);
+  expect(await page.locator('main').innerText().then(s => s.trim().split(/\s+/).length)).toBeLessThan(100);
   await expect(page.locator('html')).toHaveCSS('--ab-accent', '#17658e');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await page.getByRole('button', { name: 'Toggle theme' }).click();
@@ -210,7 +213,7 @@ test('studio identity renders the blue theme and execution inspector on desktop'
 test('product film chapter controls and scroll story remain usable with reduced motion', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/');
+  await page.goto('/demo');
   const film = page.locator('.ab-hero-film .ab-film');
   await expect(film).toHaveAttribute('data-chapter', '0');
   await film.getByRole('button', { name: 'Authorize', exact: true }).click();
