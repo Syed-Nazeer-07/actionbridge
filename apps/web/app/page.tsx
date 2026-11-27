@@ -45,13 +45,10 @@ export default function HomePage() {
         <section id="integrations" className="ab-simple-integrations">
           <div className="ab-container"><p className="ab-simple-label">Supported integrations</p><div className="ab-simple-provider-list">{providers.map(([id,name])=><div key={id}><ProviderIcon provider={id} className="h-7 w-7"/><span>{name}</span></div>)}</div></div>
         </section>
-        <section id="platform" className="ab-container ab-simple-platform">
-          <h2 className="ab-scroll-reveal">Connect. Automate. Control.</h2>
-          <div className="ab-simple-features">
-            {[['01','Connect your apps','Manage connections in one place.'],['02','Build workflows','Automate tasks across your tools.'],['03','Stay in control','Set permissions and review actions.']].map(([number,title,body])=><article key={number} className="ab-scroll-reveal"><span>{number}</span><h3>{title}</h3><p>{body}</p></article>)}
-          </div>
-          <LandingFeatures />
-          <div className="ab-simple-bottom"><h2>Get started.</h2><Link href="/register" className="ab-primary-button">Create account <ArrowRight size={17}/></Link></div>
+        <LandingFeatures />
+        <section className="ab-container ab-finish">
+          <div><h2>Bring your tools together.</h2><p>Start with a single connection.</p></div>
+          <Link href="/register" className="ab-primary-button">Create account <ArrowRight size={17}/></Link>
         </section>
       </main>
       <footer className="ab-simple-footer"><div className="ab-container"><Link href="/" className="flex items-center gap-2 font-medium"><ActionBridgeLogo className="h-7 w-7"/>ActionBridge</Link><nav aria-label="Footer navigation"><a href="#security">Security</a><Link href="/login">Sign in</Link></nav></div></footer>
