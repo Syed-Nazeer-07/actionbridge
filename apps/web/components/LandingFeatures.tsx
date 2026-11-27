@@ -66,16 +66,33 @@ export function LandingFeatures() {
   const [selected, setSelected] = useState<0|1>(0);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!root.current || typeof IntersectionObserver==='undefined') return;
+    if (!root.current) return;
     const nodes = Array.from(root.current.querySelectorAll<HTMLElement>('[data-chapter]'));
-    // A narrow viewport band tracks the chapter near the top of the preview.
-    // Do not hide or intercept normal scrolling.
-    const observer = new IntersectionObserver(entries=>{
-      const visible = entries.filter(e=>e.isIntersecting).sort((a,b)=>Math.abs(a.boundingClientRect.top-160)-Math.abs(b.boundingClientRect.top-160));
-      if(visible.length) setActive(Number((visible[0].target as HTMLElement).dataset.chapter));
-    }, {rootMargin:'-18% 0px -55% 0px',threshold:0});
-    nodes.forEach(node=>observer.observe(node));
-    return ()=>observer.disconnect();
+    const desktop = window.matchMedia('(min-width: 1024px) and (min-height: 741px)');
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      if (!desktop.matches) return;
+      // Use viewport height, not percentage rootMargins (which resolve against
+      // width). This remains stable on wide monitors and on reverse scrolling.
+      const marker = Math.min(window.innerHeight * .35, 260);
+      let index = 0;
+      for (let i = 0; i < nodes.length; i++) {
+        if (nodes[i].getBoundingClientRect().top <= marker) index = i;
+      }
+      setActive(previous => previous === index ? previous : index);
+    };
+    const schedule = () => { if (!frame) frame = window.requestAnimationFrame(update); };
+    update();
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
+    desktop.addEventListener('change', schedule);
+    return () => {
+      window.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+      desktop.removeEventListener('change', schedule);
+      if (frame) window.cancelAnimationFrame(frame);
+    };
   },[]);
   function panel(index:number) {
     return index===0?<WorkflowPreview selected={selected} setSelected={setSelected}/>:index===1?<ApprovalsPreview/>:<ActivityPreview/>;

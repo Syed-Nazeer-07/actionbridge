@@ -238,8 +238,14 @@ test('landing scroll updates the workspace preview and captures public design sc
   await expect(page.getByRole('figure',{name:'Illustrative access policy'})).toBeVisible();
   await page.locator('#activity').evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));
   await expect(page.getByRole('figure',{name:'Illustrative activity history'})).toBeVisible();
+  await page.locator('#workflows').evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));
+  await expect(page.getByRole('figure',{name:'Illustrative workflow sequence'})).toBeVisible();
   await page.evaluate(()=>window.scrollTo(0,0));
   await page.screenshot({path:testInfo.outputPath('landing-desktop.png'),fullPage:true,animations:'disabled'});
+  await page.setViewportSize({width:1280,height:650});
+  await expect(page.getByRole('navigation',{name:'Product preview chapters'})).toBeHidden();
+  await expect(page.getByRole('figure',{name:'Illustrative access policy'})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
   await page.setViewportSize({width:390,height:844});
   await expect(page.getByRole('navigation',{name:'Product preview chapters'})).toBeHidden();
   await expect(page.getByRole('figure',{name:'Illustrative workflow sequence'})).toBeVisible();
