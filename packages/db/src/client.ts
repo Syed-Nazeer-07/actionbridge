@@ -69,7 +69,7 @@ export async function createDatabase(
     ...(privateSchema ? {
       // Session-mode poolers retain this setting until the connection closes.
       // pg awaits onConnect before exposing the client to queries.
-      onConnect: async (client: import('pg').Client) => {
+      onConnect: async (client: import('pg').ClientBase) => {
         await client.query('SET search_path TO actionbridge, pg_catalog');
         const result = await client.query('SELECT current_schema() AS schema');
         if (result.rows[0]?.schema !== 'actionbridge') throw new Error('Private application schema unavailable');
