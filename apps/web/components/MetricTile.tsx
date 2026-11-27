@@ -27,7 +27,7 @@ export function MetricTile({
   children,
 }: MetricTileProps) {
   return (
-    <section className="ab-panel flex min-h-36 flex-col justify-between p-5">
+    <section className="ab-panel ab-metric flex min-h-36 flex-col justify-between p-5">
       <div className="flex items-start justify-between gap-3">
         <h2 className="text-xs font-medium leading-5 text-zinc-500 dark:text-zinc-400">
           {label}
@@ -37,7 +37,7 @@ export function MetricTile({
         </span>
       </div>
       <div className="mt-4">
-        <div className="text-2xl font-semibold tracking-tight text-zinc-950 dark:text-zinc-50">
+        <div className="text-[1.8rem] font-semibold leading-tight tracking-[-.045em] tabular-nums text-[var(--ab-text)]">
           {value}
         </div>
         <div className="mt-1.5 text-xs leading-5 text-zinc-500 dark:text-zinc-400">

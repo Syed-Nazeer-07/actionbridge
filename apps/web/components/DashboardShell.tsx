@@ -213,17 +213,17 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const pageTitle = ROUTE_TITLES[pathname] ?? 'Dashboard';
 
   const sidebarContent = (
-    <div className="flex h-full min-h-0 flex-col justify-between overflow-y-auto border-r border-[var(--ab-border)] bg-[var(--ab-surface)] px-4 py-5">
+    <div className="ab-sidebar flex h-full min-h-0 flex-col justify-between overflow-y-auto px-4 py-5">
       <div>
         <div className="mb-7 flex items-center justify-between px-2">
           <Link href="/overview" className="flex items-center gap-2.5">
-            <ActionBridgeLogo className="h-7 w-7 shadow-xs" />
+            <ActionBridgeLogo className="h-9 w-9 shrink-0" />
             <div>
-              <div className="text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+              <div className="text-[15px] font-semibold tracking-tight text-[var(--ab-text)]">
                 ActionBridge
               </div>
               <div className="font-mono text-[10px] uppercase tracking-wider text-zinc-400">
-                MCP Gateway
+                Personal workspace
               </div>
             </div>
           </Link>
@@ -252,7 +252,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           </kbd>
         </button>
 
-        <nav className="space-y-6" aria-label="Primary Navigation">
+        <nav className="ab-primary-nav space-y-5" aria-label="Primary Navigation">
           {navGroups.map((group) => (
             <div key={group.label}>
               <div className="mb-1.5 px-3 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
@@ -268,7 +268,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                       href={item.href}
                       aria-current={active ? 'page' : undefined}
                       onClick={() => setMobileOpen(false)}
-                      className={`group flex items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium transition-all ${
+                      className={`ab-nav-item group flex items-center justify-between rounded-lg px-3 py-2.5 text-[13px] font-medium transition-all ${
                         active
                           ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-500/20 shadow-[inset_3px_0_0_#6366f1] dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-400/20'
                           : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100'
@@ -365,7 +365,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       >
         Skip to main content
       </a>
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 lg:block">{sidebarContent}</aside>
+      <aside className="sticky top-0 hidden h-screen w-[256px] shrink-0 lg:block">{sidebarContent}</aside>
 
       {mobileOpen && (
         <div
@@ -390,7 +390,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             }
           }}
         >
-          <div className="relative z-10 w-[min(18rem,85vw)] shadow-2xl">{sidebarContent}</div>
+          <div className="ab-mobile-drawer relative z-10 w-[min(18rem,85vw)] shadow-2xl">{sidebarContent}</div>
           <button
             type="button"
             aria-label="Close navigation overlay"
@@ -401,7 +401,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex min-w-0 items-center justify-between gap-2 border-b border-[var(--ab-border)] bg-[var(--ab-surface)] px-4 py-3 lg:px-8">
+        <header className="ab-workspace-header sticky top-0 z-30 flex min-w-0 items-center justify-between gap-2 px-4 py-3.5 lg:px-8">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -415,7 +415,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               <Menu className="h-5 w-5" />
             </button>
             <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-              <span className="hidden font-mono sm:inline">actionbridge</span>
+              <span className="hidden sm:inline">Workspace</span>
               <span className="hidden sm:inline">/</span>
               <span className="font-medium text-zinc-900 dark:text-zinc-100">{pageTitle}</span>
             </div>
@@ -447,9 +447,9 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main id="main-content" tabIndex={-1} className="mx-auto w-full min-w-0 max-w-7xl flex-1 px-4 py-7 sm:px-6 lg:px-10 lg:py-9">
+        <main id="main-content" tabIndex={-1} className="ab-workspace-main mx-auto w-full min-w-0 max-w-[1440px] flex-1 px-4 py-7 sm:px-6 lg:px-10 lg:py-9">
           {logoutError && <div role="alert" className="ab-panel mb-4 p-3 text-sm text-rose-600 dark:text-rose-300">Sign-out request failed. Your session may still be active. <button type="button" onClick={handleLogout} className="underline">Retry sign out</button></div>}
-          {children}
+          <div className="ab-route-enter" key={pathname}>{children}</div>
         </main>
       </div>
 

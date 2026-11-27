@@ -172,9 +172,9 @@ export default function OverviewPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-5">
+      <div className="ab-overview-hero flex flex-wrap items-end justify-between gap-5">
         <div>
-          <div className="ab-eyebrow mb-2">Workspace / Control center</div>
+          <div className="ab-eyebrow mb-2 flex items-center gap-2"><span className="ab-live-dot" /> Workspace / Control center</div>
           <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Overview</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-500 dark:text-zinc-400">
             Your connected services, automation activity, and approvals in one place.
@@ -236,7 +236,7 @@ export default function OverviewPage() {
         </div>
       )}
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="ab-metric-grid grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <MetricTile
           label="Connected providers"
           value={`${connectedCount} / ${integrations.length}`}
@@ -301,7 +301,7 @@ export default function OverviewPage() {
       )}
 
       {connectedCount === 0 && (
-        <div className="rounded-xl border border-dashed border-indigo-300 bg-indigo-50/40 p-6 dark:border-indigo-500/30 dark:bg-indigo-500/5">
+        <div className="ab-onboarding rounded-xl border p-6">
           <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
             Getting Started Checklist
           </h2>

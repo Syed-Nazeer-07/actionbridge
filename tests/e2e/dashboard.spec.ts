@@ -174,3 +174,20 @@ test('public pages fit mobile viewports and theme navigation remains usable', as
   await expect(page.getByRole('heading', { name: 'Sign in to ActionBridge' })).toBeVisible();
   expect(await fits()).toBe(true);
 });
+
+
+test('landing inspector supports both examples and reduced-motion mobile users', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  const demo = page.getByRole('figure', { name: 'Interactive execution example' });
+  await expect(demo.getByRole('button', { name: 'MCP request' })).toHaveAttribute('aria-pressed', 'true');
+  await demo.getByRole('button', { name: 'Workflow run' }).click();
+  await expect(demo.getByText('Standing consent required', { exact: true })).toBeVisible();
+  await demo.getByRole('button', { name: 'Inspect example payload' }).click();
+  await expect(demo.getByText(/slack_send_message/)).toBeVisible();
+  await demo.getByRole('button', { name: 'MCP request' }).click();
+  await expect(demo.getByText('Approval required', { exact: true })).toBeVisible();
+  await expect(demo.getByRole('button', { name: 'Inspect example payload' })).toHaveAttribute('aria-expanded', 'false');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+});
