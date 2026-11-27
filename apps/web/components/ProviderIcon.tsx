@@ -1,9 +1,8 @@
 export function ActionBridgeLogo({ className = 'h-7 w-7' }: { className?: string }) {
   return <svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" className={className} aria-hidden="true">
-    <rect width="40" height="40" rx="11" fill="#25234b" />
-    <path d="M8 28 17 12h6l9 16" stroke="white" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
-    <path d="M11 23h18" stroke="#9d9aff" strokeWidth="3.5" strokeLinecap="round" />
-    <circle cx="20" cy="12" r="2.4" fill="#b9f6d8" />
+    <rect width="40" height="40" rx="6" fill="#182c28" />
+    <path d="M8 27V13h6l12 14h6V13" stroke="#d7f5e8" strokeWidth="3.2" strokeLinejoin="round" strokeLinecap="square" />
+    <path d="M8 27h8M24 13h8" stroke="#54ca9b" strokeWidth="3.2" strokeLinecap="square" />
   </svg>;
 }
 

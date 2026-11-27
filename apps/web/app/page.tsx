@@ -43,7 +43,7 @@ export default function HomePage() {
       <a href="#public-content" className="ab-skip">Skip to content</a>
       <header className="ab-public-header sticky top-0 z-30">
         <div className="ab-container flex flex-wrap items-center justify-between gap-x-5 gap-y-3 py-3.5">
-          <Link href="/" className="ab-brand flex items-center gap-2.5" aria-label="ActionBridge home"><ActionBridgeLogo className="h-9 w-9 shrink-0" /><span>ActionBridge<span className="ab-brand-period">.</span></span></Link>
+          <Link href="/" className="ab-brand flex items-center gap-2.5" aria-label="ActionBridge home"><ActionBridgeLogo className="h-9 w-9 shrink-0" /><span>ActionBridge</span></Link>
           <nav aria-label="Product navigation" className="order-last flex w-full items-center gap-5 overflow-x-auto text-xs sm:order-none sm:w-auto sm:text-sm">
             <a href="#platform">Platform</a><a href="#integrations">Integrations</a><a href="#security">Security</a>
           </nav>
@@ -57,12 +57,12 @@ export default function HomePage() {
       <main id="public-content">
         <section className="ab-hero">
           <div className="ab-container ab-hero-layout">
-            <div className="ab-enter min-w-0">
+            <div className="ab-hero-intro ab-enter min-w-0">
               <p className="ab-hero-kicker"><span className="ab-live-dot" /> Universal MCP Integration</p>
               <h1>Connect your tools.<br /><span>Stay in control.</span></h1>
-              <p className="ab-hero-copy">The control plane between your AI clients and the tools they use. Connect accounts, define permissions, and orchestrate deterministic workflows with confidence.</p>
-              <div className="mt-8 flex flex-wrap items-center gap-3"><Link href="/register" className="ab-primary-button ab-hero-cta">Create account <ArrowRight size={18} aria-hidden="true" /></Link><a href="#platform" className="ab-secondary-button ab-hero-cta">Explore the platform <ArrowDown size={16} aria-hidden="true" /></a></div>
-              <div className="mt-7 flex flex-wrap gap-x-5 gap-y-2 text-xs text-[var(--ab-muted-text)]"><span className="flex items-center gap-1.5"><Check size={14} className="text-[var(--ab-accent)]" /> Streamable HTTP</span><span className="flex items-center gap-1.5"><Check size={14} className="text-[var(--ab-accent)]" /> OAuth 2.1 + PKCE</span><span className="flex items-center gap-1.5"><Check size={14} className="text-[var(--ab-accent)]" /> No LLM required for workflows</span></div>
+              <p className="ab-hero-copy">A programmable gateway for tools, AI clients and automated workflows. Every request has a permission boundary. Every execution has a trace.</p>
+              <div className="ab-hero-actions mt-8 flex flex-wrap items-center gap-3"><Link href="/register" className="ab-primary-button ab-hero-cta">Create account <ArrowRight size={18} aria-hidden="true" /></Link><a href="#platform" className="ab-secondary-button ab-hero-cta">Explore the platform <ArrowDown size={16} aria-hidden="true" /></a></div>
+              <div className="ab-protocol-strip mt-7 flex flex-wrap gap-x-5 gap-y-2 text-xs text-[var(--ab-muted-text)]"><span className="flex items-center gap-1.5"><Check size={14} className="text-[var(--ab-accent)]" /> Streamable HTTP</span><span className="flex items-center gap-1.5"><Check size={14} className="text-[var(--ab-accent)]" /> OAuth 2.1 + PKCE</span><span className="flex items-center gap-1.5"><Check size={14} className="text-[var(--ab-accent)]" /> No LLM required for workflows</span></div>
             </div>
             <figure className="ab-console ab-enter ab-enter-late min-w-0" aria-label="Interactive execution example">
               <figcaption className="ab-console-header"><span className="flex items-center gap-2 font-medium"><Network size={16} className="text-indigo-300" /> Execution inspector</span><span className="text-[11px] text-slate-400">Illustrative example</span></figcaption>
@@ -84,19 +84,19 @@ export default function HomePage() {
               </div>
             </figure>
           </div>
-          <div className="ab-container ab-hero-foot"><span>CONNECT</span><span>PERMISSION</span><span>EXECUTE</span><span>OBSERVE</span></div>
+          <div className="ab-container ab-hero-foot"><span>01 / CONNECT</span><span>02 / AUTHORIZE</span><span>03 / EXECUTE</span><span>04 / OBSERVE</span></div>
         </section>
 
         <section id="integrations" className="ab-section ab-section-line">
           <div className="ab-container ab-scroll-reveal">
             <div className="ab-section-heading"><div><p className="ab-eyebrow">Provider catalog</p><h2>Five supported integrations</h2></div><p>Bring the tools you already use under a single permission model.</p></div>
-            <div className="mt-7 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">{providers.map(p => <article key={p.id} className="ab-provider-card"><ProviderBadge provider={p.id} /><h3 className="mt-4 text-sm font-semibold">{p.name}</h3><p className="mt-1.5 text-xs leading-relaxed text-[var(--ab-muted-text)]">{p.description}</p></article>)}</div>
+            <div className="ab-integration-directory mt-7 grid sm:grid-cols-2 lg:grid-cols-5">{providers.map(p => <article key={p.id} className="ab-provider-card"><ProviderBadge provider={p.id} /><h3 className="mt-4 text-sm font-semibold">{p.name}</h3><p className="mt-1.5 text-xs leading-relaxed text-[var(--ab-muted-text)]">{p.description}</p></article>)}</div>
           </div>
         </section>
         <section id="platform" className="ab-section">
           <div className="ab-container">
             <div className="ab-section-heading ab-scroll-reveal"><div><p className="ab-eyebrow">The control plane</p><h2>From connection to execution,<br className="hidden sm:block" /> one workspace.</h2></div><p>Built for developers who want predictable, auditable integrations rather than opaque autonomous actions.</p></div>
-            <div className="mt-9 grid gap-4 lg:grid-cols-3 ab-scroll-reveal">
+            <div className="ab-feature-directory mt-9 grid lg:grid-cols-3 ab-scroll-reveal">
               {[{ icon: Network, number:'01', title:'Connect accounts', body:'Use supported OAuth flows or provider tokens. Review connection state, granted scopes and available tools.' },{ icon: ShieldCheck, number:'02', title:'Define the boundary', body:'Configure MCP permissions, issue scoped client tokens and review exact-action approval requests.' },{ icon: Workflow, number:'03', title:'Build and monitor', body:'Compose triggers, transforms, conditions and actions. Preview deterministic steps and review run history.' }].map(item => <article key={item.number} className="ab-feature-card"><div className="flex items-center justify-between"><span className="ab-feature-icon"><item.icon size={23} /></span><span className="font-mono text-xs text-[var(--ab-muted-text)]">/{item.number}</span></div><h3 className="mt-9 text-xl font-semibold tracking-tight">{item.title}</h3><p className="mt-3 text-sm leading-relaxed text-[var(--ab-muted-text)]">{item.body}</p></article>)}
             </div>
             <div className="ab-studio ab-scroll-reveal">
@@ -108,7 +108,7 @@ export default function HomePage() {
         <section id="security" className="ab-section ab-section-line">
           <div className="ab-container ab-scroll-reveal grid gap-9 lg:grid-cols-[.8fr_1.2fr]">
             <div><p className="ab-eyebrow">Security model</p><h2 className="ab-display mt-4">Permission is part of the workflow.</h2><p className="mt-4 max-w-md text-sm leading-relaxed text-[var(--ab-muted-text)]">Authorization, execution and recovery are distinct. External actions aren't always reversible, and interrupted runs may need manual review.</p></div>
-            <div className="grid gap-4 sm:grid-cols-2">{[{icon:LockKeyhole,title:'Credential encryption',body:'Tenant-bound AES-256-GCM encryption for provider credentials.'},{icon:ShieldCheck,title:'Action approval',body:'One-time, argument-bound approval for sensitive interactive requests.'},{icon:CircleDot,title:'Automation consent',body:'Non-destructive workflow writes require explicit standing consent.'},{icon:Activity,title:'Execution review',body:'Persisted run history helps investigate uncertain external effects.'}].map(item => <article key={item.title} className="ab-feature-card p-5"><item.icon size={20} className="text-[var(--ab-accent)]" /><h3 className="mt-4 text-sm font-semibold">{item.title}</h3><p className="mt-2 text-sm leading-relaxed text-[var(--ab-muted-text)]">{item.body}</p></article>)}</div>
+            <div className="ab-security-directory grid sm:grid-cols-2">{[{icon:LockKeyhole,title:'Credential encryption',body:'Tenant-bound AES-256-GCM encryption for provider credentials.'},{icon:ShieldCheck,title:'Action approval',body:'One-time, argument-bound approval for sensitive interactive requests.'},{icon:CircleDot,title:'Automation consent',body:'Non-destructive workflow writes require explicit standing consent.'},{icon:Activity,title:'Execution review',body:'Persisted run history helps investigate uncertain external effects.'}].map(item => <article key={item.title} className="ab-feature-card p-5"><item.icon size={20} className="text-[var(--ab-accent)]" /><h3 className="mt-4 text-sm font-semibold">{item.title}</h3><p className="mt-2 text-sm leading-relaxed text-[var(--ab-muted-text)]">{item.body}</p></article>)}</div>
           </div>
         </section>
         <section className="ab-container py-14 sm:py-20"><div className="ab-cta-panel ab-scroll-reveal"><div><p className="text-xs font-medium uppercase tracking-[.16em] text-indigo-200">Your tools. Your rules.</p><h2 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">Put your tools to work.</h2><p className="mt-3 text-sm text-slate-300">Create a workspace and configure your first integration.</p></div><Link href="/register" className="ab-cta-light">Create account <ChevronRight size={17} aria-hidden="true" /></Link></div></section>

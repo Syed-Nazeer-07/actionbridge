@@ -270,7 +270,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                       onClick={() => setMobileOpen(false)}
                       className={`ab-nav-item group flex items-center justify-between rounded-lg px-3 py-2.5 text-[13px] font-medium transition-all ${
                         active
-                          ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-500/20 shadow-[inset_3px_0_0_#6366f1] dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-400/20'
+                          ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-500/20 shadow-[inset_3px_0_0_var(--ab-accent)] dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-400/20'
                           : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100'
                       }`}
                     >
@@ -415,7 +415,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               <Menu className="h-5 w-5" />
             </button>
             <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-              <span className="hidden sm:inline">Workspace</span>
+              <span className="hidden font-mono sm:inline">WORKSPACE</span>
               <span className="hidden sm:inline">/</span>
               <span className="font-medium text-zinc-900 dark:text-zinc-100">{pageTitle}</span>
             </div>

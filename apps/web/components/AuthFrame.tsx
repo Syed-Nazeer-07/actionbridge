@@ -17,7 +17,7 @@ export function AuthFrame({ children, mode }: { children: React.ReactNode; mode:
           <div className="relative z-10"><p className="text-xs font-semibold uppercase tracking-[.16em] text-indigo-200">ActionBridge workspace</p>
           <h2>{mode === 'login' ? 'Back to your control plane.' : 'A single place to connect your tools.'}</h2>
           <p className="mt-4 max-w-md text-sm leading-relaxed text-slate-300">Connect providers, configure MCP access, and build workflows with explicit permissions.</p></div>
-          <div className="ab-auth-diagram" aria-hidden="true">
+          <div className="ab-auth-diagram" aria-hidden="true"><div className="ab-auth-diagram-label">SYSTEM / REQUEST ROUTING</div>
             <div className="ab-auth-providers">{['github','slack','notion','google-calendar','youtube'].map(provider => <ProviderBadge key={provider} provider={provider} />)}</div>
             <div className="ab-auth-connector" /><div className="ab-auth-hub"><ActionBridgeLogo className="h-12 w-12" /><div><p className="font-semibold">ActionBridge</p><p className="text-xs text-slate-400">Permission gateway</p></div><ShieldCheck className="ml-auto text-emerald-300" size={22} /></div><div className="ab-auth-connector" /><div className="ab-auth-endpoints"><span><Network size={16} /> MCP clients</span><span><Workflow size={16} /> Workflows</span></div>
           </div>

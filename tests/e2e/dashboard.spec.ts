@@ -191,3 +191,18 @@ test('landing inspector supports both examples and reduced-motion mobile users',
   await expect(demo.getByRole('button', { name: 'Inspect example payload' })).toHaveAttribute('aria-expanded', 'false');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
 });
+
+
+test('workshop identity renders the green theme and horizontal execution trace on desktop', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: /Connect your tools.*Stay in control/ })).toBeVisible();
+  const trace = page.locator('.ab-example-flow');
+  await expect(trace).toHaveCSS('display', 'grid');
+  await expect(page.locator('html')).toHaveCSS('--ab-accent', '#176b48');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  await page.getByRole('button', { name: 'Toggle theme' }).click();
+  await expect(page.locator('html')).toHaveClass(/dark/);
+  await expect(page.locator('html')).toHaveCSS('--ab-accent', '#8bd3aa');
+});
