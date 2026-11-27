@@ -60,12 +60,23 @@ export async function createDatabase(
     };
   }
 
+  const privateSchema = process.env.ACTIONBRIDGE_PRIVATE_SCHEMA === '1';
   const pool = new Pool({
     connectionString: databaseUrl,
-    max: 15,
+    max: privateSchema ? 5 : 15,
     idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 5_000,
+    connectionTimeoutMillis: privateSchema ? 10_000 : 5_000,
+    ...(privateSchema ? {
+      // Session-mode poolers retain this setting until the connection closes.
+      // pg awaits onConnect before exposing the client to queries.
+      onConnect: async (client: import('pg').Client) => {
+        await client.query('SET search_path TO actionbridge, pg_catalog');
+        const result = await client.query('SELECT current_schema() AS schema');
+        if (result.rows[0]?.schema !== 'actionbridge') throw new Error('Private application schema unavailable');
+      },
+    } : {}),
   });
+  pool.on('error', () => console.error('Idle PostgreSQL connection failed; pool will reconnect.'));
 
   const db = drizzlePg(pool, { schema });
 

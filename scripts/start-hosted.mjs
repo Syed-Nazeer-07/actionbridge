@@ -14,7 +14,12 @@ const url = new URL(process.env.DATABASE_URL);
 if (!['postgres:', 'postgresql:'].includes(url.protocol)) throw new Error('Hosted mode requires PostgreSQL.');
 url.searchParams.set('sslmode', 'verify-full');
 process.env.DATABASE_URL = url.toString();
-process.env.PGOPTIONS = '-c search_path=actionbridge,pg_catalog';
+// Supavisor session pooling can ignore startup options. Initialize each real session explicitly.
+delete process.env.PGOPTIONS;
+url.searchParams.delete('options');
+if (url.port === '6543') throw new Error('Hosted mode requires a session pooler (port 5432), not transaction pooling.');
+process.env.DATABASE_URL = url.toString();
+process.env.ACTIONBRIDGE_PRIVATE_SCHEMA = '1';
 process.env.NODE_ENV = 'production';
 process.env.QUEUE_DRIVER = 'redis';
 process.env.HOST = '0.0.0.0';
@@ -22,12 +27,18 @@ if (process.env.RENDER_EXTERNAL_URL) process.env.API_BASE_URL = process.env.REND
 
 // Verify that the remote session actually uses the private application schema.
 // Refuse to start if a connection pooler ignores the search_path configuration.
-const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 1, connectionTimeoutMillis: 5000 });
+const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 1, connectionTimeoutMillis: 10000 });
 try {
-  const { rows } = await pool.query("select current_schema() as schema, to_regclass('actionbridge._actionbridge_migrations') is not null as migrated");
-  if (rows[0]?.schema !== 'actionbridge' || !rows[0]?.migrated) throw new Error('Private schema preflight failed.');
-} catch {
-  console.error('PostgreSQL private-schema or TLS preflight failed. Check hosted DATABASE_URL and connection settings.');
+  const client = await pool.connect();
+  try {
+    await client.query('SET search_path TO actionbridge, pg_catalog');
+    const { rows } = await client.query("select current_schema() as schema, to_regclass('actionbridge._actionbridge_migrations') is not null as migrated");
+    if (rows[0]?.schema !== 'actionbridge' || !rows[0]?.migrated) throw Object.assign(new Error('Private schema preflight failed'), { code: 'AB_SCHEMA' });
+    console.info('PostgreSQL TLS connection and private schema verified.');
+  } finally { client.release(); }
+} catch (error) {
+  const code = typeof error?.code === 'string' && /^[A-Z0-9_]{1,50}$/.test(error.code) ? error.code : 'UNKNOWN';
+  console.error('PostgreSQL hosted preflight failed [' + code + ']. No credentials logged.');
   process.exitCode = 1;
 } finally {
   await pool.end();
