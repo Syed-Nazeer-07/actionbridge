@@ -3,7 +3,7 @@ import { ArrowLeft, LockKeyhole, Moon, Sun } from 'lucide-react';
 import Link from 'next/link';
 import { ActionBridgeLogo } from './ProviderIcon';
 import { useTheme } from './ThemeProvider';
-import { ProductFilm } from './ProductFilm';
+
 
 export function AuthFrame({ children, mode }: { children: React.ReactNode; mode: 'login' | 'register' }) {
   const { theme, toggleTheme } = useTheme();
@@ -16,9 +16,9 @@ export function AuthFrame({ children, mode }: { children: React.ReactNode; mode:
       <main className="ab-container ab-auth-grid">
         <section className="ab-auth-art ab-enter hidden lg:flex">
           <div className="relative z-10"><p className="text-xs font-semibold uppercase tracking-[.16em] text-indigo-200">ActionBridge workspace</p>
-          <h2>{mode === 'login' ? 'Back to your control plane.' : 'A single place to connect your tools.'}</h2>
+          <h2>{mode === 'login' ? 'Manage your integrations.' : 'Set up your workspace.'}</h2>
           <p className="mt-4 max-w-md text-sm leading-relaxed text-slate-300">Connect providers, configure MCP access, and build workflows with explicit permissions.</p></div>
-          <ProductFilm compact />
+          <div className="ab-auth-spec"><div className="ab-auth-spec-header">Workspace architecture</div><dl><div><dt>Client access</dt><dd>Scoped MCP tokens</dd></div><div><dt>Provider credentials</dt><dd>AES-256-GCM encryption</dd></div><div><dt>Action policy</dt><dd>Explicit approvals</dd></div><div><dt>Execution</dt><dd>Auditable run history</dd></div></dl></div>
           <div className="relative z-10 flex items-center gap-2 text-xs text-slate-300"><LockKeyhole size={15} /> Encrypted credentials · Scoped access · Action approvals</div>
         </section>
         <section className="ab-auth-form ab-enter ab-enter-late mx-auto w-full max-w-md">{children}</section>

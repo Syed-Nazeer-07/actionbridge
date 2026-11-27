@@ -9,7 +9,7 @@ test.describe('ActionBridge Dashboard E2E', () => {
     // 1. Landing -> Register
     await page.goto('/');
     await expect(page.getByText('Universal MCP Integration')).toBeVisible();
-    await expect(page.getByRole('heading', { name: /Connect your tools.*Stay in control/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /One gateway for.*MCP and automation/ })).toBeVisible();
     await page.getByRole('link', { name: 'Create account' }).first().click();
     await expect(page).toHaveURL(/\/register/);
 
@@ -162,7 +162,7 @@ test('mobile dashboard navigation traps focus and closes via Escape or link sele
 test('public pages fit mobile viewports and theme navigation remains usable', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: /Connect your tools/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /One gateway for/ })).toBeVisible();
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
   expect(await fits()).toBe(true);
   await page.getByRole('button', { name: 'Toggle theme' }).click();
@@ -197,7 +197,7 @@ test('studio identity renders the blue theme and execution inspector on desktop'
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: /Connect your tools.*Stay in control/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /One gateway for.*MCP and automation/ })).toBeVisible();
   const trace = page.locator('.ab-example-flow');
   await expect(trace).toHaveCSS('display', 'block');
   await expect(page.locator('html')).toHaveCSS('--ab-accent', '#17658e');
@@ -215,14 +215,14 @@ test('product film chapter controls and scroll story remain usable with reduced 
   await expect(film).toHaveAttribute('data-chapter', '0');
   await film.getByRole('button', { name: 'Authorize', exact: true }).click();
   await expect(film).toHaveAttribute('data-chapter', '1');
-  await expect(film.getByRole('heading', { name: 'Policy decides what happens next.' })).toBeVisible();
+  await expect(film.getByRole('heading', { name: 'Evaluate access policy' })).toBeVisible();
   await film.getByRole('button', { name: 'Restart product film' }).click();
   await expect(film).toHaveAttribute('data-chapter', '0');
   await film.getByRole('button', { name: 'Play product film' }).click();
   await expect(film.getByRole('button', { name: 'Pause product film' })).toBeVisible();
   await film.getByRole('button', { name: 'Pause product film' }).click();
   const story = page.getByRole('region', { name: 'How ActionBridge handles a request' });
-  await story.getByRole('heading', { name: 'Every outcome leaves a trace.' }).scrollIntoViewIfNeeded();
-  await expect(story.getByRole('heading', { name: 'Every outcome leaves a trace.' })).toBeVisible();
+  await story.getByRole('heading', { name: 'Record the execution outcome' }).scrollIntoViewIfNeeded();
+  await expect(story.getByRole('heading', { name: 'Record the execution outcome' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
 });
