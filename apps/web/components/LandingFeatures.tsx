@@ -1,71 +1,116 @@
 'use client';
 
-import { ArrowRight, Check, Clock, LockKeyhole, ShieldCheck, Workflow } from 'lucide-react';
+import { Activity, ArrowRight, Braces, Check, ChevronRight, Clock, LockKeyhole, ShieldCheck, Workflow } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ActionBridgeLogo, ProviderIcon } from './ProviderIcon';
 
-const workflows = [
-  { name: 'GitHub to Slack', from: 'github', to: 'slack', trigger: 'New issue', step: 'Format message', action: 'Notify channel' },
-  { name: 'Calendar to Notion', from: 'google-calendar', to: 'notion', trigger: 'Calendar event', step: 'Prepare details', action: 'Create page' },
+const chapters = [
+  { id: 'workflows', nav: 'Workflows', title: 'Make your apps work together.', body: 'Turn an event or schedule into a sequence of actions.', icon: Workflow },
+  { id: 'security', nav: 'Approvals', title: 'Decide what runs.', body: 'Review sensitive requests before allowing them to execute.', icon: ShieldCheck },
+  { id: 'activity', nav: 'Activity', title: 'Stay on top of every run.', body: 'See what completed, what failed, and what needs review.', icon: Activity },
 ] as const;
 
-export function LandingFeatures() {
-  const root = useRef<HTMLDivElement>(null);
-  const [selected, setSelected] = useState<0 | 1>(0);
-  const w = workflows[selected];
-  useEffect(() => {
-    const node = root.current;
-    if (!node || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(entries => {
-      for (const entry of entries) {
-        if (entry.isIntersecting) {
-          entry.target.setAttribute('data-entered', 'true');
-          observer.unobserve(entry.target);
-        }
-      }
-    }, { threshold: .18 });
-    node.querySelectorAll('[data-scene]').forEach(el => observer.observe(el));
-    return () => observer.disconnect();
-  }, []);
-  return <div ref={root} className="ab-product-story" id="platform">
-    <section className="ab-container ab-story-scene ab-story-workflow" data-scene="">
-      <div className="ab-scene-heading"><span className="ab-scene-number">01 / AUTOMATION</span><h2>From trigger to action.</h2><p>Build workflows between the apps you already use.</p></div>
-      <figure className="ab-scene-flow" aria-label="Illustrative workflow sequence">
-        <div className="ab-scene-flow-top"><span className="ab-scene-flow-title"><Workflow size={17}/> Workflow</span><div className="ab-scene-options" role="group" aria-label="Example workflows">{workflows.map((item,i)=><button key={item.name} type="button" aria-pressed={i===selected} onClick={()=>setSelected(i===0?0:1)}>{item.name}</button>)}</div></div>
-        <div className="ab-scene-pipeline" key={w.name}>
-          <div className="ab-scene-node"><div className="ab-scene-symbol"><ProviderIcon provider={w.from} className="h-9 w-9"/></div><div><small>Trigger</small><strong>{w.trigger}</strong></div></div>
-          <div className="ab-scene-wire" aria-hidden="true"><span/></div>
-          <div className="ab-scene-node ab-scene-node-center"><div className="ab-scene-symbol"><ActionBridgeLogo className="h-12 w-12"/></div><div><small>Transform</small><strong>{w.step}</strong></div></div>
-          <div className="ab-scene-wire" aria-hidden="true"><span/></div>
-          <div className="ab-scene-node"><div className="ab-scene-symbol"><ProviderIcon provider={w.to} className="h-9 w-9"/></div><div><small>Action</small><strong>{w.action}</strong></div></div>
-        </div>
-        <figcaption>Illustrative workflow</figcaption>
-      </figure>
-    </section>
+const examples = [
+  { name: 'GitHub to Slack', label: 'Issue notification', trigger: 'Issue opened', nodes: [{provider:'github',type:'Webhook',label:'New issue'},{provider:'transform',type:'Transform',label:'Format message'},{provider:'slack',type:'Action',label:'Notify channel'}] },
+  { name: 'YouTube to Notion', label: 'Daily channel report', trigger: 'Daily at 08:00', nodes: [{provider:'youtube',type:'Read',label:'Fetch videos'},{provider:'transform',type:'Transform',label:'Build report'},{provider:'notion',type:'Action',label:'Create page'}] },
+] as const;
 
-    <section id="security" className="ab-scene-security" data-scene="">
-      <div className="ab-container ab-security-inner">
-        <div className="ab-scene-heading"><span className="ab-scene-number">02 / ACCESS CONTROL</span><h2>You're in control.</h2><p>Choose what your AI clients can do. Review sensitive actions before they run.</p></div>
-        <figure className="ab-security-visual" aria-label="Illustrative access policy">
-          <div className="ab-permission-source"><ActionBridgeLogo className="h-12 w-12"/><span>MCP client</span><ShieldCheck size={19} strokeWidth={1.6}/></div>
-          <div className="ab-permission-branch" aria-hidden="true"><svg viewBox="0 0 320 52" preserveAspectRatio="none"><path d="M160 0 V20 H52 V52 M160 20 V52 M160 20 H268 V52"/></svg></div>
-          <div className="ab-permission-results">
-            <div><div className="ab-permission-icon allow"><Check size={24} strokeWidth={1.7}/></div><strong>Allowed</strong><small>Read repositories</small></div>
-            <div><div className="ab-permission-icon review"><Clock size={24} strokeWidth={1.7}/></div><strong>Approval</strong><small>Create issue</small></div>
-            <div><div className="ab-permission-icon block"><LockKeyhole size={24} strokeWidth={1.7}/></div><strong>Blocked</strong><small>Delete repository</small></div>
-          </div>
-          <figcaption>Illustrative access policy</figcaption>
-        </figure>
+function WorkflowPreview({ selected, setSelected }: { selected: 0|1; setSelected: (value: 0|1) => void }) {
+  const example = examples[selected];
+  return <figure className="ab-show-panel" aria-label="Illustrative workflow sequence">
+    <div className="ab-show-panel-head"><div><span className="ab-show-kicker">Workflows / Builder</span><h3>{example.label}</h3></div><span className="ab-show-outline">Draft</span></div>
+    <div className="ab-show-switch" role="group" aria-label="Example workflows">
+      {examples.map((item,i)=><button key={item.name} type="button" aria-pressed={i===selected} onClick={()=>setSelected(i===0?0:1)}>{item.name}</button>)}
+    </div>
+    <div className="ab-show-canvas" key={selected}>
+      <div className="ab-show-trigger"><Clock size={14}/>{example.trigger}</div>
+      <div className="ab-show-nodes">
+        {example.nodes.map((node,i)=><div className="ab-show-node-unit" key={node.label}><div className="ab-show-node"><div className="ab-show-node-icon">{node.provider==='transform'?<Braces size={24} strokeWidth={1.6}/>:<ProviderIcon provider={node.provider} className="h-7 w-7"/>}</div><small>{node.type}</small><strong>{node.label}</strong></div>{i<2&&<div className="ab-show-wire" aria-hidden="true"><ArrowRight size={15}/></div>}</div>)}
       </div>
-    </section>
+      <div className="ab-show-consent"><ShieldCheck size={15}/> Automated writes require explicit consent.</div>
+    </div>
+    <figcaption>Illustrative workflow · No actions are executed</figcaption>
+  </figure>;
+}
 
-    <section className="ab-container ab-story-scene ab-story-activity" id="activity" data-scene="">
-      <div className="ab-scene-heading"><span className="ab-scene-number">03 / ACTIVITY</span><h2>See the full picture.</h2><p>Track execution results and actions that need your attention.</p></div>
-      <figure className="ab-scene-history" aria-label="Illustrative activity history">
-        <div className="ab-history-track" aria-hidden="true"/>
-        {[['github','Issue retrieved','Completed'],['slack','Message sent','Completed'],['notion','Page creation','Awaiting approval']].map(([id,label,status],i)=><div className="ab-history-event" key={id} style={{'--event-delay':(i*130)+'ms'} as React.CSSProperties}><div className="ab-history-dot"/><div className="ab-history-provider"><ProviderIcon provider={id} className="h-7 w-7"/></div><div className="ab-history-content"><strong>{label}</strong><span className={status==='Completed'?'ab-policy-allow':'ab-policy-review'}>{status==='Completed'?<Check size={13}/>:<Clock size={13}/>} {status}</span></div></div>)}
-        <figcaption>Illustrative activity</figcaption>
-      </figure>
+function ApprovalsPreview() {
+  return <figure className="ab-show-panel" aria-label="Illustrative access policy">
+    <div className="ab-show-panel-head"><div><span className="ab-show-kicker">Approvals / Requests</span><h3>Action review</h3></div><span className="ab-show-outline">Example</span></div>
+    <div className="ab-show-request">
+      <div className="ab-show-request-top"><ProviderIcon provider="github" className="h-7 w-7"/><div><strong>Create issue</strong><small>GitHub · MCP client</small></div><span className="ab-show-status review"><Clock size={13}/> Pending</span></div>
+      <dl className="ab-show-request-data"><div><dt>Repository</dt><dd>example/project</dd></div><div><dt>Title</dt><dd>Review integration setup</dd></div></dl>
+      <div className="ab-show-request-note"><LockKeyhole size={15}/> Awaiting explicit approval</div>
+    </div>
+    <div className="ab-show-access"><span><Check size={14}/> Read access</span><span><ShieldCheck size={14}/> Scoped permissions</span></div>
+    <figcaption>Illustrative request · No approval is submitted</figcaption>
+  </figure>;
+}
+
+function ActivityPreview() {
+  const rows = [
+    {provider:'github', name:'List issues', source:'MCP client', state:'Completed', kind:'done'},
+    {provider:'slack', name:'Send message', source:'Workflow', state:'Completed', kind:'done'},
+    {provider:'notion', name:'Create page', source:'MCP client', state:'Denied', kind:'denied'},
+  ];
+  return <figure className="ab-show-panel" aria-label="Illustrative activity history">
+    <div className="ab-show-panel-head"><div><span className="ab-show-kicker">Activity / Execution log</span><h3>Recent executions</h3></div><span className="ab-show-outline">Example</span></div>
+    <div className="ab-show-log"><div className="ab-show-log-head"><span>Action</span><span>Outcome</span></div>
+      {rows.map(row=><div className="ab-show-log-row" key={row.name}><ProviderIcon provider={row.provider} className="h-6 w-6"/><div><strong>{row.name}</strong><small>{row.source}</small></div><span className={'ab-show-status '+row.kind}>{row.kind==='done'?<Check size={13}/>:<LockKeyhole size={13}/>} {row.state}</span></div>)}
+    </div>
+    <figcaption>Illustrative history · Not live account data</figcaption>
+  </figure>;
+}
+
+export function LandingFeatures() {
+  const [active, setActive] = useState(0);
+  const [selected, setSelected] = useState<0|1>(0);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!root.current || typeof IntersectionObserver==='undefined') return;
+    const nodes = Array.from(root.current.querySelectorAll<HTMLElement>('[data-chapter]'));
+    // A narrow viewport band tracks the chapter near the top of the preview.
+    // Do not hide or intercept normal scrolling.
+    const observer = new IntersectionObserver(entries=>{
+      const visible = entries.filter(e=>e.isIntersecting).sort((a,b)=>Math.abs(a.boundingClientRect.top-160)-Math.abs(b.boundingClientRect.top-160));
+      if(visible.length) setActive(Number((visible[0].target as HTMLElement).dataset.chapter));
+    }, {rootMargin:'-18% 0px -55% 0px',threshold:0});
+    nodes.forEach(node=>observer.observe(node));
+    return ()=>observer.disconnect();
+  },[]);
+  function panel(index:number) {
+    return index===0?<WorkflowPreview selected={selected} setSelected={setSelected}/>:index===1?<ApprovalsPreview/>:<ActivityPreview/>;
+  }
+  return <div ref={root} id="platform" className="ab-showcase">
+    <section className="ab-container ab-show-intro">
+      <h2>One workspace.<br/>All your tools.</h2>
+      <p>Connect, automate and manage access without switching between apps.</p>
+    </section>
+    <div className="ab-container ab-show-layout">
+      <div className="ab-show-chapters">
+        {chapters.map((chapter,i)=><section key={chapter.id} id={chapter.id} data-chapter={i} className="ab-show-chapter">
+          <div className="ab-show-chapter-copy"><span className="ab-show-chapter-index">0{i+1} / {chapter.nav}</span><h3>{chapter.title}</h3><p>{chapter.body}</p></div>
+          <div className="ab-show-mobile">{panel(i)}</div>
+        </section>)}
+      </div>
+      <div className="ab-show-desktop">
+        <div className="ab-show-window" aria-label="Illustrative ActionBridge workspace">
+          <div className="ab-show-windowbar"><span><ActionBridgeLogo className="h-6 w-6"/> ActionBridge</span><span className="ab-show-window-label">Product preview</span></div>
+          <div className="ab-show-window-body">
+            <nav className="ab-show-navigation" aria-label="Product preview chapters">
+              <span className="ab-show-nav-label">Workspace</span>
+              {chapters.map((chapter,i)=><a key={chapter.id} href={'#'+chapter.id} aria-current={i===active?'location':undefined} onClick={()=>setActive(i)}><chapter.icon size={17} strokeWidth={1.7}/><span>{chapter.nav}</span>{i===active&&<ChevronRight size={13}/>}</a>)}
+            </nav>
+            <div className="ab-show-screen" key={active}>{panel(active)}</div>
+          </div>
+          <div className="ab-show-windowfoot"><span>0{active+1} / 03</span><div className="ab-show-progress" aria-hidden="true">{chapters.map((chapter,i)=><i key={chapter.id} className={i===active?'current':i<active?'past':''}/>)}</div><span>{chapters[active].nav}</span></div>
+        </div>
+      </div>
+    </div>
+    <section className="ab-show-trust">
+      <div className="ab-container ab-show-trust-inner">
+        <div><h2>Built around trust.</h2><p>Your connections, your permissions.</p></div>
+        <div className="ab-show-trust-items"><div><LockKeyhole size={20} strokeWidth={1.6}/><span>Encrypted credentials</span></div><div><ShieldCheck size={20} strokeWidth={1.6}/><span>Scoped access</span></div><div><Activity size={20} strokeWidth={1.6}/><span>Execution history</span></div></div>
+      </div>
     </section>
   </div>;
 }

@@ -46,10 +46,7 @@ export default function HomePage() {
           <div className="ab-container"><p className="ab-simple-label">Supported integrations</p><div className="ab-simple-provider-list">{providers.map(([id,name])=><div key={id}><ProviderIcon provider={id} className="h-7 w-7"/><span>{name}</span></div>)}</div></div>
         </section>
         <LandingFeatures />
-        <section className="ab-container ab-finish">
-          <div><h2>Bring your tools together.</h2><p>Start with a single connection.</p></div>
-          <Link href="/register" className="ab-primary-button">Create account <ArrowRight size={17}/></Link>
-        </section>
+        <section className="ab-container ab-show-finish"><ActionBridgeLogo className="h-12 w-12"/><h2>Ready to connect?</h2><Link href="/register" className="ab-primary-button">Create account <ArrowRight size={17}/></Link></section>
       </main>
       <footer className="ab-simple-footer"><div className="ab-container"><Link href="/" className="flex items-center gap-2 font-medium"><ActionBridgeLogo className="h-7 w-7"/>ActionBridge</Link><nav aria-label="Footer navigation"><a href="#security">Security</a><Link href="/login">Sign in</Link></nav></div></footer>
     </div>
