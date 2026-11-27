@@ -1,8 +1,23 @@
-import { Bot, Workflow } from 'lucide-react';
+'use client';
+
+import { Bot, Pause, Play, Workflow } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { ActionBridgeLogo, ProviderIcon } from './ProviderIcon';
 
 export function BridgePreview() {
-  return <figure className="ab-bridge-preview" aria-label="AI and workflows connect to apps through ActionBridge">
+  const root = useRef<HTMLElement>(null);
+  const [visible, setVisible] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [reduced, setReduced] = useState(true);
+  useEffect(() => {
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => setReduced(query.matches);
+    sync(); query.addEventListener('change', sync);
+    const observer = new IntersectionObserver(entries => setVisible(entries[0]?.isIntersecting ?? false), { threshold: 0.05 });
+    if (root.current) observer.observe(root.current);
+    return () => { observer.disconnect(); query.removeEventListener('change', sync); };
+  }, []);
+  return <figure ref={root} data-motion={!paused && visible && !reduced ? 'running' : 'paused'} className="ab-bridge-preview" aria-label="AI and workflows connect to apps through ActionBridge">
     <div className="ab-bridge-grid" aria-hidden="true">
       <div className="ab-bridge-column">
         <div className="ab-bridge-tile"><Bot size={27} strokeWidth={1.6}/><span>AI clients</span></div>
@@ -16,6 +31,6 @@ export function BridgePreview() {
         <div className="ab-bridge-tile"><ProviderIcon provider="slack" className="h-7 w-7"/><span>Slack</span></div>
       </div>
     </div>
-    <figcaption className="ab-bridge-caption">One connection layer. Your choice of tools.</figcaption>
+    <figcaption className="ab-bridge-caption"><span>One connection layer. Your choice of tools.</span>{!reduced && <button type="button" className="ab-bridge-motion" aria-label={paused ? 'Resume connection animation' : 'Pause connection animation'} onClick={() => setPaused(p => !p)}>{paused ? <Play size={14}/> : <Pause size={14}/>}</button>}</figcaption>
   </figure>;
 }

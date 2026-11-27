@@ -175,57 +175,52 @@ test('public pages fit mobile viewports and theme navigation remains usable', as
 });
 
 
-test('technical demo inspector supports both examples and reduced-motion mobile users', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/');
-  await page.getByRole('navigation', { name: 'Product navigation' }).getByRole('link', { name: 'Demo' }).click();
-  await expect(page).toHaveURL(/\/demo/);
-  const demo = page.getByRole('figure', { name: 'Interactive execution example' });
-  await expect(demo.getByRole('button', { name: 'MCP request' })).toHaveAttribute('aria-pressed', 'true');
-  await demo.getByRole('button', { name: 'Workflow run' }).click();
-  await expect(demo.getByText('Standing consent required', { exact: true })).toBeVisible();
-  await demo.getByRole('button', { name: 'Inspect example payload' }).click();
-  await expect(demo.getByText(/slack_send_message/)).toBeVisible();
-  await demo.getByRole('button', { name: 'MCP request' }).click();
-  await expect(demo.getByText('Approval required', { exact: true })).toBeVisible();
-  await expect(demo.getByRole('button', { name: 'Inspect example payload' })).toHaveAttribute('aria-expanded', 'false');
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
-});
 
-
-test('minimal landing renders the bridge visual and keeps technical details off the main page', async ({ page }) => {
+test('landing includes visual product sections, security anchor, and no separate demo', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: /Your tools.*Connected/ })).toBeVisible();
-  await expect(page.getByRole('figure', { name: 'AI and workflows connect to apps through ActionBridge' })).toBeVisible();
-  await expect(page.getByRole('figure', { name: 'Interactive execution example' })).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'How ActionBridge handles a request' })).toHaveCount(0);
-  expect(await page.locator('main').innerText().then(s => s.trim().split(/\s+/).length)).toBeLessThan(100);
-  await expect(page.locator('html')).toHaveCSS('--ab-accent', '#17658e');
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
-  await page.getByRole('button', { name: 'Toggle theme' }).click();
-  await expect(page.locator('html')).toHaveClass(/dark/);
-  await expect(page.locator('html')).toHaveCSS('--ab-accent', '#8be3ef');
+  const bridge = page.getByRole('figure', { name: 'AI and workflows connect to apps through ActionBridge' });
+  await expect(bridge).toBeVisible();
+  await expect(bridge).toHaveAttribute('data-motion','paused');
+  await expect(page.getByRole('link', { name: 'Demo', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'See how it works' })).toHaveAttribute('href','#platform');
+  await page.getByRole('link', { name: 'See how it works' }).click();
+  await expect(page).toHaveURL(/#platform/);
+  const workflow = page.getByRole('figure', { name: 'Illustrative workflow sequence' });
+  await workflow.getByRole('button', { name: 'Event to page' }).click();
+  await expect(workflow.getByText('Create page', { exact: true })).toBeVisible();
+  await expect(workflow.getByRole('button', { name: 'Event to page' })).toHaveAttribute('aria-pressed','true');
+  await workflow.getByRole('button', { name: 'Issue to message' }).click();
+  await expect(workflow.getByText('Notify channel', { exact: true })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Product navigation' }).getByRole('link', { name: 'Security' }).click();
+  await expect(page).toHaveURL(/#security/);
+  await expect(page.getByRole('figure', { name: 'Illustrative access policy' })).toBeVisible();
+  await expect(page.getByRole('figure', { name: 'Illustrative activity history' })).toBeVisible();
+  expect(await page.locator('main').innerText().then(s=>s.trim().split(/\s+/).length)).toBeLessThan(220);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1)).toBe(true);
+  expect(await page.evaluate(()=>document.documentElement.scrollHeight > innerHeight*2)).toBe(true);
+  await expect(page.locator('html')).toHaveCSS('--ab-accent','#17658e');
+  await page.getByRole('button', { name:'Toggle theme' }).click();
+  await expect(page.locator('html')).toHaveCSS('--ab-accent','#8be3ef');
+  await page.goto('/demo');
+  await expect(page).toHaveURL(/\/#platform$/);
 });
 
-test('product film chapter controls and scroll story remain usable with reduced motion', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/demo');
-  const film = page.locator('.ab-hero-film .ab-film');
-  await expect(film).toHaveAttribute('data-chapter', '0');
-  await film.getByRole('button', { name: 'Authorize', exact: true }).click();
-  await expect(film).toHaveAttribute('data-chapter', '1');
-  await expect(film.getByRole('heading', { name: 'Evaluate access policy' })).toBeVisible();
-  await film.getByRole('button', { name: 'Restart product film' }).click();
-  await expect(film).toHaveAttribute('data-chapter', '0');
-  await film.getByRole('button', { name: 'Play product film' }).click();
-  await expect(film.getByRole('button', { name: 'Pause product film' })).toBeVisible();
-  await film.getByRole('button', { name: 'Pause product film' }).click();
-  const story = page.getByRole('region', { name: 'How ActionBridge handles a request' });
-  await story.getByRole('heading', { name: 'Record the execution outcome' }).scrollIntoViewIfNeeded();
-  await expect(story.getByRole('heading', { name: 'Record the execution outcome' })).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+test('connection motion loops and can be paused', async ({ page }) => {
+  await page.setViewportSize({ width:1280,height:900 });
+  await page.emulateMedia({ reducedMotion:'no-preference' });
+  await page.goto('/');
+  const bridge = page.getByRole('figure', { name:'AI and workflows connect to apps through ActionBridge' });
+  await expect(bridge).toHaveAttribute('data-motion','running');
+  await expect(bridge.locator('.ab-bridge-signal').first()).toHaveCSS('animation-iteration-count','infinite');
+  await bridge.getByRole('button', {name:'Pause connection animation'}).click();
+  await expect(bridge).toHaveAttribute('data-motion','paused');
+  await bridge.getByRole('button', {name:'Resume connection animation'}).click();
+  await expect(bridge).toHaveAttribute('data-motion','running');
+  await page.setViewportSize({width:360,height:800});
+  await page.getByRole('figure',{name:'Illustrative activity history'}).scrollIntoViewIfNeeded();
+  await expect(bridge).toHaveAttribute('data-motion','paused');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1)).toBe(true);
 });
