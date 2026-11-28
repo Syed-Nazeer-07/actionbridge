@@ -1096,3 +1096,10 @@ body { background:var(--ab-canvas); color:var(--ab-text); }
  .ab-account-heading,.ab-account-name,.ab-account-spinner { animation:none!important; }
  .ab-account-switch button,.ab-account-field input { transition:none!important; }
 }
+
+.ab-google-button { display:flex;align-items:center;justify-content:center;gap:11px;min-height:46px;width:100%;border:1px solid var(--ab-border);border-radius:8px;background:var(--ab-surface);color:var(--ab-text);font-size:14px;font-weight:600;transition:background .18s,border-color .18s; }
+.ab-google-button:hover:not(:disabled) { background:var(--ab-surface-muted);border-color:var(--ab-accent); }
+.ab-google-button:disabled { opacity:.55;cursor:not-allowed; }
+.ab-google-note { font-size:11px;color:var(--ab-muted-text);margin-top:7px;text-align:center; }
+.ab-google-divider { display:flex;align-items:center;gap:12px;margin:20px 0;color:var(--ab-muted-text);font-size:11px; }
+.ab-google-divider:before,.ab-google-divider:after { content:'';height:1px;flex:1;background:var(--ab-border); }

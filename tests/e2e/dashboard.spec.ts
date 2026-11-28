@@ -300,9 +300,9 @@ test('unified authentication switches in place, preserves email and clears passw
   await expect(page.locator('#login-password')).toHaveAttribute('autocomplete','current-password');
   await page.locator('#login-password').fill('InvalidPassword123!');
   await page.getByRole('form',{name:'Sign in'}).getByRole('button',{name:'Sign in',exact:true}).click();
-  await expect(page.getByRole('alert')).toContainText('Invalid email or password');
+  await expect(page.locator('.ab-account-error')).toContainText('Invalid email or password');
   await page.getByRole('button',{name:'Switch to sign up'}).click();
-  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.locator('.ab-account-error')).toHaveCount(0);
   await expect(page.locator('#reg-password')).toHaveValue('');
   await page.setViewportSize({width:360,height:800});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
@@ -328,3 +328,5 @@ test('account registration and subsequent login retain safe dashboard destinatio
   await page.getByRole('form',{name:'Sign in'}).getByRole('button',{name:'Sign in',exact:true}).click();
   await expect(page).toHaveURL(/\/overview$/);
 });
+
+test('Google account entry is visible and honestly disabled without OAuth configuration',async({page})=>{await page.goto('/auth');const google=page.getByRole('button',{name:'Continue with Google'});await expect(google).toBeVisible();await expect(google).toBeDisabled();await expect(page.getByText('Google sign-in is not configured yet.')).toBeVisible();await page.getByRole('button',{name:'Switch to sign up'}).click();await expect(google).toBeVisible();});

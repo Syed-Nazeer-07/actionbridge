@@ -6,7 +6,7 @@ import { Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { AuthFrame } from '@/components/AuthFrame';
 import { ApiClientError, apiFetch } from '@/lib/api';
 
-const DASHBOARD_PATHS = new Set(['/overview','/integrations','/mcp','/explorer','/approvals','/workflows','/activity','/settings']);
+const DASHBOARD_PATHS = new Set(['/overview','/integrations','/mcp','/explorer','/approvals','/workflows','/activity','/settings','/oauth/consent']);
 
 function safeDestination(value: string | null): string {
   if (!value || !value.startsWith('/') || value.startsWith('//') || /[\\\u0000-\u0020]/.test(value)) return '/overview';
@@ -28,6 +28,11 @@ function AccountForm() {
   const [showPassword,setShowPassword] = useState(false);
   const [error,setError] = useState<string|null>(null);
   const [submitting,setSubmitting] = useState(false);
+  const [google,setGoogle] = useState<{enabled:boolean;origin:string|null}|null>(null);
+  const [googleBusy,setGoogleBusy] = useState(false);
+  useEffect(()=>{let active=true;apiFetch<{enabled:boolean;origin:string|null}>('/api/auth/google/status').then(value=>{if(active)setGoogle(value)}).catch(()=>{if(active)setGoogle({enabled:false,origin:null})});return()=>{active=false}},[]);
+  const googleError = params.get('google_error');
+  const googleMessages: Record<string,string> = {expired:'Google sign-in expired. Please try again.',cancelled:'Google sign-in was cancelled.',account_exists:'An account with this email already exists. Sign in using your password.',failed:'Google sign-in could not be completed. Please try again.'};
   const pending = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const priorMode = useRef(signup);
@@ -74,6 +79,25 @@ function AccountForm() {
     }
   }
 
+  async function continueGoogle() {
+    if(pending.current || !google?.enabled || !google.origin) return;
+    if(window.location.origin!==google.origin) {
+      const query=new URLSearchParams({mode:signup?'signup':'signin',next:destination});
+      window.location.assign(google.origin+'/auth?'+query.toString());
+      return;
+    }
+    pending.current=true;setSubmitting(true);setGoogleBusy(true);setError(null);setPassword('');
+    try {
+      const result=await apiFetch<{authorizeUrl:string}>('/api/auth/google/start',{method:'POST',body:JSON.stringify({mode:signup?'signup':'signin',next:destination})});
+      const url=new URL(result.authorizeUrl);
+      if(url.origin!=='https://accounts.google.com' || url.pathname!=='/o/oauth2/v2/auth') throw Error('Invalid Google authorization URL');
+      window.location.assign(url.toString());
+    } catch(err) {
+      setError(err instanceof ApiClientError?err.message:'Unable to start Google sign-in.');
+      pending.current=false;setSubmitting(false);setGoogleBusy(false);
+    }
+  }
+
   const prefix = signup ? 'reg' : 'login';
   return <AuthFrame>
     <div className="ab-account-switch" role="group" aria-label="Authentication mode">
@@ -84,7 +108,13 @@ function AccountForm() {
       <h1 ref={heading}>{signup ? 'Create your ActionBridge account' : 'Sign in to ActionBridge'}</h1>
       <p>{signup ? 'Start connecting your tools.' : 'Welcome back to your workspace.'}</p>
     </div>
-    {error && <div role="alert" className="ab-account-error">{error}</div>}
+    {(error || (googleError && googleMessages[googleError])) && <div role="alert" className="ab-account-error">{error || (googleError && googleMessages[googleError])}</div>}
+    <button type="button" className="ab-google-button" disabled={submitting||!google?.enabled} onClick={continueGoogle}>
+      {googleBusy ? <LoaderCircle size={18} className="ab-account-spinner"/> : <svg viewBox="0 0 48 48" width="19" height="19" aria-hidden="true"><path fill="#4285F4" d="M43.6 24.5c0-1.5-.1-3-.4-4.4H24v8.3h11a9.4 9.4 0 0 1-4.1 6.2v5.4h6.7c3.9-3.6 6-8.8 6-15.5Z"/><path fill="#34A853" d="M24 44c5.5 0 10.1-1.8 13.5-4.9l-6.7-5.4c-1.9 1.3-4.2 2-6.8 2-5.3 0-9.8-3.6-11.4-8.4H5.7v5.6A20 20 0 0 0 24 44Z"/><path fill="#FBBC05" d="M12.6 27.3a12 12 0 0 1 0-7.6V14H5.7a20 20 0 0 0 0 18l6.9-4.7Z"/><path fill="#EA4335" d="M24 12.3c3 0 5.6 1 7.7 3l5.8-5.8A19.5 19.5 0 0 0 24 4 20 20 0 0 0 5.7 14l6.9 5.7C14.2 15 18.7 12.3 24 12.3Z"/></svg>}
+      {googleBusy?'Connecting…':'Continue with Google'}
+    </button>
+    {google && !google.enabled && <p className="ab-google-note">Google sign-in is not configured yet.</p>}
+    <div className="ab-google-divider"><span>or continue with email</span></div>
     <form onSubmit={submit} className="ab-account-form" aria-label={signup?'Create account':'Sign in'} aria-busy={submitting}>
       <fieldset disabled={submitting}>
         {signup && <div className="ab-account-field ab-account-name">
@@ -103,7 +133,7 @@ function AccountForm() {
           </div>
           {signup && <p id="password-hint" className="ab-account-hint">Use at least 8 characters.</p>}
         </div>
-        <button type="submit" className="ab-primary-button ab-account-submit" disabled={submitting}>{submitting?<><LoaderCircle size={17} className="ab-account-spinner"/>{signup?'Creating account…':'Signing in…'}</>:<>{signup?'Create account':'Sign in'}<ArrowRight size={17}/></>}</button>
+        <button type="submit" className="ab-primary-button ab-account-submit" disabled={submitting}>{submitting&&!googleBusy?<><LoaderCircle size={17} className="ab-account-spinner"/>{signup?'Creating account…':'Signing in…'}</>:<>{signup?'Create account':'Sign in'}<ArrowRight size={17}/></>}</button>
       </fieldset>
     </form>
     <div className="ab-account-secure"><LockKeyhole size={14}/> Secure account access</div>

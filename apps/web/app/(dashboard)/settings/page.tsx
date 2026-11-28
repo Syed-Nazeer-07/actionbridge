@@ -13,6 +13,7 @@ interface UserInfo {
   email: string;
   name: string;
   createdAt: string;
+  signInMethod?: 'google' | 'password';
 }
 
 interface SessionInfo {
@@ -90,7 +91,7 @@ export default function SettingsPage() {
     try {
       await apiFetch('/api/auth/account', {
         method: 'DELETE',
-        body: JSON.stringify({ password: deletePassword }),
+        body: JSON.stringify(user?.signInMethod==='google' ? {confirmGoogleDeletion:true} : { password: deletePassword }),
       });
       router.replace('/register');
     } catch (err) {
@@ -280,14 +281,14 @@ export default function SettingsPage() {
             </p>
 
             <form onSubmit={deleteAccount} className="mt-4 flex flex-wrap items-center gap-3">
-              <input
+              {user?.signInMethod==='google' ? <p className="text-xs text-[var(--ab-muted-text)]">For Google accounts, sign in again within 5 minutes before confirming deletion.</p> : <input
                 type="password"
                 required
                 value={deletePassword}
                 onChange={(e) => setDeletePassword(e.target.value)}
                 placeholder="Confirm your password..."
                 className="rounded-xl border border-rose-300 bg-white px-3.5 py-2 text-xs outline-none focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 dark:border-rose-500/40 dark:bg-zinc-950"
-              />
+              />}
               <button
                 type="submit"
                 disabled={deleting}

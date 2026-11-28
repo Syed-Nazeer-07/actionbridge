@@ -15,6 +15,7 @@ import { MetricsCollector } from './metrics.js';
 import { registerActivityRoutes } from './routes/activity.js';
 import { registerApprovalRoutes } from './routes/approvals.js';
 import { registerAuthRoutes } from './routes/auth.js';
+import { registerGoogleSigninRoutes } from './routes/google-signin.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerIntegrationRoutes } from './routes/integrations.js';
 import { registerMcpRoutes } from './routes/mcp.js';
@@ -139,6 +140,7 @@ export async function createApiServer(
     trustProxy: true,
     bodyLimit: 4 * 1024 * 1024,
     logger: {
+      serializers: { req(request: { method?:string; url?:string }) { return { method:request.method, url:request.url?.split('?')[0] }; } },
       level: options.loggerLevel ?? env.LOG_LEVEL ?? (env.NODE_ENV === 'test' ? 'silent' : 'info'),
       redact: {
         paths: [
@@ -230,6 +232,7 @@ export async function createApiServer(
 
   await registerHealthRoutes(app, ctx);
   await registerAuthRoutes(app, ctx);
+  await registerGoogleSigninRoutes(app, ctx);
   await registerIntegrationRoutes(app, ctx);
   await registerMcpRoutes(app, ctx);
   await registerToolRoutes(app, ctx);
