@@ -40,15 +40,15 @@ ActionBridge separates control-plane, protocol-gateway, integration-execution, a
 
 ### Separate MCP Tokens vs. Downstream Provider Credentials
 - **Decision:** MCP clients never receive or see downstream provider OAuth tokens (`ya29.`, `ghp_`, `xoxb-`, `ntn_`). Clients hold ActionBridge-issued `ab_mcp_...` tokens verified against `mcp_access_tokens` (SHA-256 hash, issuer, and RFC 8707 audience).
-- **Why:** Revoking an MCP client or limiting its scope does not require revoking the user's downstream YouTube/GitHub connection, and an AI prompt injection cannot exfiltrate downstream secrets.
+- **Why:** Revoking an MCP client or limiting its scope does not require revoking the user's downstream YouTube/GitHub connection, and MCP clients do not receive downstream credentials.
 
 ### Server-Enforced Approvals Bound to Canonical JSON Arguments
 - **Decision:** Rather than relying on client-side elicitation UIs (which many MCP clients do not support), `ToolExecutionEngine` computes a SHA-256 digest of deterministic sorted-key JSON arguments (`hashArguments(validatedArgs)`), creates a short-lived `pending` record in `action_approvals`, and rejects execution until the account owner approves it in `/approvals`. On retry with `_approvalId`, the database atomically transitions `status = 'approved'` -> `'consumed'` only if `tool_name` and `arguments_hash` match identically.
 - **Why:** Works across every MCP client, prevents argument tampering between approval and execution, and blocks replay attacks.
 
 ### PostgreSQL + Drizzle ORM with PGlite Parity
-- **Decision:** Standard PostgreSQL DDL (`packages/db/drizzle/0000_init.sql`) executed against `pg` in production/Docker and `@electric-sql/pglite` in embedded dev/tests.
-- **Why:** Zero SQL dialect drift between tests and production without requiring a running local Docker daemon during CI/unit runs.
+- **Decision:** Standard PostgreSQL DDL (versioned migrations in `packages/db/drizzle/`) executed against `pg` in production/Docker and `@electric-sql/pglite` in embedded dev/tests.
+- **Why:** Embedded tests use PostgreSQL-compatible SQL; CI additionally exercises actual PostgreSQL and Redis. This does not eliminate all environment differences.
 
 ### Monolith API + Dedicated Worker (No Microservice Sprawl)
 - **Decision:** Two backend processes (`apps/api` and `apps/worker`) + one frontend (`apps/web`).

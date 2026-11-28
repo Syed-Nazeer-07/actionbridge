@@ -53,3 +53,15 @@ For hosted Supabase, the launcher downloads the public Supabase Root 2021 CA ove
 
 ## Google account sign-in
 Create a Google Cloud OAuth Web application client with only openid, email and profile scopes. In Render, configure GOOGLE_SIGNIN_CLIENT_ID, GOOGLE_SIGNIN_CLIENT_SECRET, and GOOGLE_SIGNIN_REDIRECT_URI (the exact stable frontend origin followed by /api/auth/google/callback). Register that exact URI in Google Cloud. Do not place the secret in Vercel public variables or GitHub. The feature is disabled until configured. Preview origins redirect to the configured frontend before beginning OAuth. Google accounts use immutable verified subjects, with no automatic linking to existing password accounts. Google-only account deletion requires a recent (under five-minute) authenticated session and explicit confirmation. Google provider integration credentials remain separate. Only the OIDC identity is retained, never Google access or refresh tokens.
+
+## Local development without Docker
+
+Use Node.js 24, run `npm ci` and `npm run build` from the repository root. Copy `.env.example` to `.env`, replace the encryption key, set `QUEUE_DRIVER=memory` and keep `DATABASE_URL=pglite://./data/actionbridge-pg`. Start the API from the root so its relative database path resolves consistently:
+
+```bash
+node --env-file=.env apps/api/dist/index.js
+```
+
+In another terminal, run `npm run dev:web`. The API applies migrations at startup. Do not start a separate worker against the embedded database. For scheduled or durable background execution, use PostgreSQL and Redis with the full-stack deployment instead.
+
+The example environment file contains placeholders only. Replace the all-zero key before startup. Google account sign-in is configured separately from provider integrations; the Docker Compose environment currently does not forward its dedicated variables, so use the hosted or explicit Node environment configuration for that feature.

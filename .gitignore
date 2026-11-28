@@ -12,3 +12,12 @@ playwright-report
 .DS_Store
 Thumbs.db
 data/
+
+# Local environment files, generated build artifacts and editor state
+.env.*
+!.env.example
+*.pem
+*.key
+.vercel/
+.vscode/
+.idea/

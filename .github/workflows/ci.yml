@@ -1,8 +1,13 @@
-name: Web quality checks
+name: CI
 
 on:
+  push:
+    branches: [main]
   pull_request:
     paths:
+      - 'README.md'
+      - 'SECURITY.md'
+      - 'docs/**'
       - 'apps/web/**'
       - 'apps/api/**'
       - 'apps/worker/**'
@@ -21,7 +26,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: actionbridge-web-quality-${{ github.ref }}
+  group: actionbridge-ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

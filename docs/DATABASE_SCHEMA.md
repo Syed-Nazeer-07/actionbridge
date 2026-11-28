@@ -1,10 +1,11 @@
 # Database Schema (`packages/db`)
 
-All 15 tables reside in PostgreSQL and are defined in `packages/db/src/schema.ts` with SQL DDL in `packages/db/drizzle/0000_init.sql`. Every user-owned table enforces `REFERENCES users(id) ON DELETE CASCADE` for clean account deletion.
+The application defines 16 tables in `packages/db/src/schema.ts`. SQL migrations live in `packages/db/drizzle/`, including the initial schema and subsequent workflow and Google sign-in changes. User-owned records use foreign keys and cascade relationships; transient OAuth state is stored separately.
 
 | Table | Purpose | Key Indexes / Constraints |
 | :--- | :--- | :--- |
-| `users` | Registered platform accounts (`scrypt` password hashes) | `email` unique |
+| `users` | Password or Google identity accounts | Unique email and Google subject |
+| `google_signin_states` | Expiring, browser-bound Google login state | State hash primary key |
 | `sessions` | Cookie session hashes (`SHA-256`), CSRF tokens, user-agent/IP metadata | `token_hash` unique, `user_id` idx |
 | `provider_connections` | Encrypted downstream OAuth/PAT/API credentials + granted scopes + health status | `(user_id, provider)` unique |
 | `oauth_states` | Short-lived single-use OAuth state hashes + encrypted PKCE `code_verifier` | `state_hash` unique |
@@ -17,5 +18,5 @@ All 15 tables reside in PostgreSQL and are defined in `packages/db/src/schema.ts
 | `idempotency_keys` | Cached responses for deduplicating retried write operations | `(user_id, tool_name, key_hash)` unique |
 | `execution_logs` | Redacted audit trail (`mcp` / `explorer` / `workflow`), durations, safe errors & internal details | `(user_id, created_at)` idx |
 | `workflows` | Automation definitions (`manual`, `schedule`, `webhook_github`, `webhook_slack`) + steps + retry policy | `user_id` idx |
-| `workflow_runs` | Execution instances with trigger payload, attempt counter, status, and event dedupe ID | `(workflow_id, created_at)` idx |
+| `workflow_runs` | Run state, definition hash, heartbeat, event deduplication and review metadata | Unique workflow/event pair; dispatch index |
 | `workflow_step_runs` | Per-step snapshots & status (`succeeded` steps are skipped on retry for idempotency) | `(workflow_run_id, step_id)` unique |
