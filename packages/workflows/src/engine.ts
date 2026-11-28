@@ -9,6 +9,7 @@ import type { ToolExecutionEngine } from '@actionbridge/mcp-server';
 import {
   AppError,
   redactSecrets,
+  hashArguments,
   type WorkflowStep,
 } from '@actionbridge/shared';
 import { evaluateConditions } from './conditions.js';
@@ -20,10 +21,14 @@ export type WorkflowRunRow = typeof workflowRuns.$inferSelect;
 export interface WorkflowExecutionResult {
   runId: string;
   workflowId: string;
-  status: 'succeeded' | 'retrying' | 'failed';
+  status: 'succeeded' | 'retrying' | 'failed' | 'needs_review' | 'reconciled';
   attempt: number;
   errorMessage?: string;
   stepOutputs: Record<string, unknown>;
+}
+
+function definitionHash(workflow: WorkflowRow): string {
+  return hashArguments({ steps: workflow.steps, triggerType: workflow.triggerType, triggerConfig: workflow.triggerConfig, retryPolicy: workflow.retryPolicy });
 }
 
 export class WorkflowEngine {
@@ -41,22 +46,6 @@ export class WorkflowEngine {
     triggerPayload: Record<string, unknown>;
     triggerEventId?: string;
   }): Promise<{ run: WorkflowRunRow; deduplicated: boolean }> {
-    if (params.triggerEventId) {
-      const [existing] = await this.db
-        .select()
-        .from(workflowRuns)
-        .where(
-          and(
-            eq(workflowRuns.workflowId, params.workflow.id),
-            eq(workflowRuns.triggerEventId, params.triggerEventId)
-          )
-        )
-        .limit(1);
-      if (existing) {
-        return { run: existing, deduplicated: true };
-      }
-    }
-
     const [created] = await this.db
       .insert(workflowRuns)
       .values({
@@ -65,12 +54,22 @@ export class WorkflowEngine {
         triggerSource: params.triggerSource,
         triggerEventId: params.triggerEventId ?? null,
         triggerPayload: params.triggerPayload,
+        definitionHash: definitionHash(params.workflow),
         status: 'queued',
         attempt: 0,
       })
+      .onConflictDoNothing({ target: [workflowRuns.workflowId, workflowRuns.triggerEventId] })
       .returning();
 
-    return { run: created!, deduplicated: false };
+    if (created) return { run: created, deduplicated: false };
+    if (params.triggerEventId != null) {
+      const [existing] = await this.db.select().from(workflowRuns).where(and(
+        eq(workflowRuns.workflowId, params.workflow.id),
+        eq(workflowRuns.triggerEventId, params.triggerEventId),
+      )).limit(1);
+      if (existing) return { run: existing, deduplicated: true };
+    }
+    throw new AppError({ code: 'IDEMPOTENCY_CONFLICT', statusCode: 409, safeMessage: 'Run could not be enqueued.' });
   }
 
   async executeRun(runId: string): Promise<WorkflowExecutionResult> {
@@ -102,18 +101,50 @@ export class WorkflowEngine {
       });
     }
 
+    if (run.status === 'succeeded' || run.status === 'failed' || run.status === 'needs_review' || run.status === 'reconciled') {
+      return { runId: run.id, workflowId: workflow.id, status: run.status, attempt: run.attempt, errorMessage: run.errorMessage ?? undefined, stepOutputs: {} };
+    }
+    if (run.status === 'running') {
+      throw new AppError({ code: 'IDEMPOTENCY_CONFLICT', statusCode: 409, safeMessage: 'Run is already claimed; interrupted runs require reconciliation.' });
+    }
+    if (!workflow.enabled || workflow.paused || !run.definitionHash || run.definitionHash !== definitionHash(workflow)) {
+      const message = 'Workflow is disabled, paused, changed, or predates version protection. Start a new authorized run.';
+      await this.db.update(workflowRuns).set({ status: 'failed', finishedAt: new Date(), errorMessage: message })
+        .where(and(eq(workflowRuns.id, run.id), eq(workflowRuns.status, run.status), eq(workflowRuns.attempt, run.attempt)));
+      return { runId: run.id, workflowId: workflow.id, status: 'failed', attempt: run.attempt, errorMessage: message, stepOutputs: {} };
+    }
+
     const nextAttempt = run.attempt + 1;
     const maxAttempts = workflow.retryPolicy?.maxAttempts ?? 3;
+    if (nextAttempt > maxAttempts) {
+      const message = 'Workflow retry budget exhausted.';
+      await this.db.update(workflowRuns).set({ status: 'failed', finishedAt: new Date(), errorMessage: message })
+        .where(and(eq(workflowRuns.id, run.id), eq(workflowRuns.status, run.status), eq(workflowRuns.attempt, run.attempt)));
+      return { runId: run.id, workflowId: workflow.id, status: 'failed', attempt: run.attempt, errorMessage: message, stepOutputs: {} };
+    }
 
-    await this.db
+    const claimed = await this.db
       .update(workflowRuns)
       .set({
         status: 'running',
         attempt: nextAttempt,
         startedAt: run.startedAt ?? new Date(),
+        heartbeatAt: new Date(),
         errorMessage: null,
       })
-      .where(eq(workflowRuns.id, run.id));
+      .where(and(eq(workflowRuns.id, run.id), eq(workflowRuns.status, run.status), eq(workflowRuns.attempt, run.attempt)))
+      .returning({ id: workflowRuns.id });
+    if (!claimed.length) {
+      throw new AppError({ code: 'IDEMPOTENCY_CONFLICT', statusCode: 409, safeMessage: 'Another worker already claimed this run.' });
+    }
+
+    // Fence further execution if the dispatcher has quarantined this attempt.
+    const refreshClaim = async () => {
+      const active = await this.db.update(workflowRuns).set({ heartbeatAt: new Date() })
+        .where(and(eq(workflowRuns.id, run.id), eq(workflowRuns.status, 'running'), eq(workflowRuns.attempt, nextAttempt)))
+        .returning({ id: workflowRuns.id });
+      if (!active.length) throw new AppError({ code: 'IDEMPOTENCY_CONFLICT', statusCode: 409, safeMessage: 'Workflow execution claim is no longer active.' });
+    };
 
     const existingSteps = await this.db
       .select()
@@ -121,7 +152,7 @@ export class WorkflowEngine {
       .where(eq(workflowStepRuns.workflowRunId, run.id));
 
     const existingByStepId = new Map(existingSteps.map((s) => [s.stepId, s]));
-    const stepOutputs: Record<string, unknown> = {};
+    const stepOutputs: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
 
     for (const prev of existingSteps) {
       if (prev.status === 'succeeded' && prev.outputSnapshot) {
@@ -134,6 +165,7 @@ export class WorkflowEngine {
 
     for (let index = 0; index < steps.length; index++) {
       const step = steps[index]!;
+      await refreshClaim();
 
       if (skipNext) {
         skipNext = false;
@@ -156,6 +188,12 @@ export class WorkflowEngine {
       const priorStep = existingByStepId.get(step.id);
       if (priorStep && priorStep.status === 'succeeded') {
         stepOutputs[step.id] = priorStep.outputSnapshot ?? {};
+        // Reapply the persisted branch decision on resume; otherwise a retry
+        // can execute a previously skipped consequential action.
+        if (step.type === 'condition' && priorStep.outputSnapshot?.passed === false) {
+          if (step.onFalse === 'halt') break;
+          if (step.onFalse === 'skip_next') skipNext = true;
+        }
         continue;
       }
 
@@ -225,18 +263,30 @@ export class WorkflowEngine {
           unknown
         >;
 
+        if (!resolvedInput || typeof resolvedInput !== 'object' || Array.isArray(resolvedInput) ||
+            Object.hasOwn(resolvedInput, '_approvalId') || Object.hasOwn(resolvedInput, '_idempotencyKey')) {
+          throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Invalid workflow action mapping or reserved execution metadata.' });
+        }
+        const [latestDefinition] = await this.db.select().from(workflows)
+          .where(and(eq(workflows.id, workflow.id), eq(workflows.userId, workflow.userId))).limit(1);
+        if (!latestDefinition || !latestDefinition.enabled || latestDefinition.paused || definitionHash(latestDefinition) !== run.definitionHash) {
+          throw new AppError({ code: 'FORBIDDEN', statusCode: 403, safeMessage: 'Workflow authorization changed; remaining actions are blocked.' });
+        }
+        await refreshClaim();
         const result = await this.toolEngine.executeTool({
           userId: workflow.userId,
           toolName: step.toolName,
+          expectedProvider: step.provider,
           rawArguments: {
             ...resolvedInput,
             _idempotencyKey: idempotencyKey,
           },
           source: 'workflow',
           workflowRunId: run.id,
-          skipApprovalGate: true,
+          workflowWriteAuthorized: step.allowAutomatedWrite === true,
         });
 
+        await refreshClaim();
         const snapshot = { data: result.data };
         stepOutputs[step.id] = snapshot;
 
@@ -278,7 +328,7 @@ export class WorkflowEngine {
             finishedAt: finalStatus === 'failed' ? new Date() : null,
             errorMessage: message,
           })
-          .where(eq(workflowRuns.id, run.id));
+          .where(and(eq(workflowRuns.id, run.id), eq(workflowRuns.status, 'running'), eq(workflowRuns.attempt, nextAttempt)));
 
         return {
           runId: run.id,
@@ -291,15 +341,18 @@ export class WorkflowEngine {
       }
     }
 
+    await refreshClaim();
     const now = new Date();
-    await this.db
+    const finished = await this.db
       .update(workflowRuns)
       .set({
         status: 'succeeded',
         finishedAt: now,
         errorMessage: null,
       })
-      .where(eq(workflowRuns.id, run.id));
+      .where(and(eq(workflowRuns.id, run.id), eq(workflowRuns.status, 'running'), eq(workflowRuns.attempt, nextAttempt)))
+      .returning({ id: workflowRuns.id });
+    if (!finished.length) throw new AppError({ code: 'IDEMPOTENCY_CONFLICT', statusCode: 409, safeMessage: 'Workflow claim expired before completion.' });
 
     await this.db
       .update(workflows)

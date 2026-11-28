@@ -8,12 +8,15 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  RefreshCcw,
   Server,
+  Workflow,
   ShieldAlert,
   XCircle,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { MetricTile } from '@/components/MetricTile';
 import { ProviderBadge } from '@/components/ProviderIcon';
 import { PageSkeleton } from '@/components/Skeleton';
 import { useToast } from '@/components/ToastProvider';
@@ -50,6 +53,29 @@ interface ActivityLog {
   createdAt: string;
 }
 
+interface WorkflowSummary {
+  id: string;
+  enabled: boolean;
+  paused: boolean;
+}
+
+interface TokenSummary {
+  revokedAt: string | null;
+  expiresAt: string | null;
+}
+
+async function readPlatformStatus(): Promise<'ok' | 'degraded' | 'unavailable'> {
+  try {
+    // Unlike apiFetch, preserve the useful JSON from a degraded /health (503).
+    const response = await fetch('/health', { cache: 'no-store' });
+    const data = (await response.json()) as { status?: string };
+    if (data.status === 'ok' || data.status === 'degraded') return data.status;
+  } catch {
+    // Health status is secondary to the authenticated workspace snapshot.
+  }
+  return 'unavailable';
+}
+
 export default function OverviewPage() {
   const { toast } = useToast();
   const [integrations, setIntegrations] = useState<IntegrationItem[]>([]);
@@ -57,335 +83,132 @@ export default function OverviewPage() {
   const [logs, setLogs] = useState<ActivityLog[]>([]);
   const [pendingApprovals, setPendingApprovals] = useState(0);
   const [activeTokens, setActiveTokens] = useState(0);
+  const [workflows, setWorkflows] = useState<WorkflowSummary[]>([]);
+  const [platformStatus, setPlatformStatus] = useState<'ok' | 'degraded' | 'unavailable'>('unavailable');
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [copied, setCopied] = useState(false);
   const [loading, setLoading] = useState(true);
+  const loadingRef = useRef(false);
+
+  const loadOverview = useCallback(async () => {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
+    setRefreshing(true);
+    try {
+      const [intRes, epRes, actRes, appRes, tokRes, wfRes, healthStatus] = await Promise.all([
+        apiFetch<{ integrations: IntegrationItem[] }>('/api/integrations'),
+        apiFetch<{ endpoints: EndpointItem[] }>('/api/mcp/endpoints'),
+        apiFetch<{ logs: ActivityLog[] }>('/api/activity?limit=12'),
+        apiFetch<{ approvals: Array<{ id: string }> }>('/api/approvals?status=pending'),
+        apiFetch<{ tokens: TokenSummary[] }>('/api/mcp/tokens'),
+        apiFetch<{ workflows: WorkflowSummary[] }>('/api/workflows'),
+        readPlatformStatus(),
+      ]);
+      setIntegrations(intRes.integrations);
+      setEndpoint(epRes.endpoints[0] ?? null);
+      setLogs(actRes.logs);
+      setPendingApprovals(appRes.approvals.length);
+      const now = Date.now();
+      setActiveTokens(
+        tokRes.tokens.filter((t) => !t.revokedAt && (!t.expiresAt || Date.parse(t.expiresAt) > now)).length
+      );
+      setWorkflows(wfRes.workflows);
+      setPlatformStatus(healthStatus);
+      setLastUpdated(new Date());
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load workspace data.');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+      loadingRef.current = false;
+    }
+  }, []);
 
   useEffect(() => {
-    Promise.all([
-      apiFetch<{ integrations: IntegrationItem[] }>('/api/integrations'),
-      apiFetch<{ endpoints: EndpointItem[] }>('/api/mcp/endpoints'),
-      apiFetch<{ logs: ActivityLog[] }>('/api/activity?limit=12'),
-      apiFetch<{ approvals: Array<{ id: string }> }>('/api/approvals?status=pending'),
-      apiFetch<{ tokens: Array<{ revokedAt: string | null }> }>('/api/mcp/tokens'),
-    ])
-      .then(([intRes, epRes, actRes, appRes, tokRes]) => {
-        setIntegrations(intRes.integrations);
-        setEndpoint(epRes.endpoints[0] ?? null);
-        setLogs(actRes.logs);
-        setPendingApprovals(appRes.approvals.length);
-        setActiveTokens(tokRes.tokens.filter((t) => !t.revokedAt).length);
-      })
-      .finally(() => setLoading(false));
-  }, []);
+    void loadOverview();
+  }, [loadOverview]);
 
   const connectedCount = integrations.filter((i) => i.connection.status === 'connected').length;
   const totalToolsReady = integrations.reduce((acc, i) => acc + i.toolsAvailableCount, 0);
   const failedLogs = logs.filter((l) => l.status === 'failed' || l.status === 'denied');
+  const activeWorkflows = workflows.filter((w) => w.enabled && !w.paused).length;
   const progressPct = integrations.length
     ? Math.round((connectedCount / integrations.length) * 100)
     : 0;
 
   const copyUrl = async () => {
     if (!endpoint) return;
-    await navigator.clipboard.writeText(endpoint.url);
-    setCopied(true);
-    toast.success('Copied MCP endpoint URL.');
-    setTimeout(() => setCopied(false), 1800);
+    try {
+      await navigator.clipboard.writeText(endpoint.url);
+      setCopied(true);
+      toast.success('Copied MCP endpoint URL.');
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      toast.error('Could not access clipboard. You can select the URL directly.');
+    }
   };
 
   if (loading) {
     return <PageSkeleton rows={3} />;
   }
 
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Overview</h1>
-          <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-            Real-time status of connected providers, MCP endpoint health, and recent executions.
-          </p>
-        </div>
-        <div className="flex gap-2.5">
-          <Link
-            href="/integrations"
-            className="rounded-lg border border-zinc-300 bg-white px-3.5 py-2 text-sm font-medium shadow-2xs transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800"
-          >
-            Connect apps
-          </Link>
-          <Link
-            href="/mcp"
-            className="rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white shadow-xs transition-colors hover:bg-indigo-500"
-          >
-            Configure MCP
-          </Link>
-        </div>
+  if (error && !lastUpdated) {
+    return (
+      <div className="ab-panel mx-auto max-w-xl p-8 text-center" role="alert">
+        <AlertTriangle className="mx-auto h-8 w-8 text-amber-600" />
+        <h1 className="mt-4 text-xl font-semibold">Overview unavailable</h1>
+        <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">{error}</p>
+        <button
+          type="button"
+          onClick={() => void loadOverview()}
+          disabled={refreshing}
+          className="mt-5 inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+        >
+          <RefreshCcw className="h-4 w-4" />
+          Retry loading
+        </button>
       </div>
+    );
+  }
 
-      {pendingApprovals > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-200">
-          <div className="flex items-center gap-2.5">
-            <ShieldAlert className="h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
-            <span>
-              <strong>{pendingApprovals}</strong> sensitive action(s) are waiting for your explicit
-              approval.
-            </span>
-          </div>
-          <Link
-            href="/approvals"
-            className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-500"
-          >
-            Review approvals <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
-        </div>
-      )}
+  const setupSteps = [
+    { title: 'Connect an app', detail: 'Link a provider account.', href: '/integrations', done: connectedCount > 0, icon: Blocks },
+    { title: 'Create an access token', detail: 'Give an MCP client scoped access.', href: '/mcp', done: activeTokens > 0, icon: Server },
+    { title: 'Try a tool', detail: 'Inspect and run a provider tool.', href: '/explorer', done: logs.some(log => log.status === 'success'), icon: Activity },
+  ];
+  const setupCount = setupSteps.filter(step => step.done).length;
+  const showSetup = connectedCount === 0 || activeTokens === 0;
+  const nextStep = setupSteps.find(step => !step.done);
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-              Connected Providers
-            </span>
-            <span className="rounded-lg bg-indigo-500/10 p-1.5 text-indigo-600 dark:text-indigo-400">
-              <Blocks className="h-3.5 w-3.5" />
-            </span>
-          </div>
-          <div className="mt-2.5 text-2xl font-semibold tracking-tight">
-            {connectedCount} / {integrations.length}
-          </div>
-          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
-            <div
-              className="h-full rounded-full bg-indigo-600 transition-all dark:bg-indigo-500"
-              style={{ width: `${progressPct}%` }}
-            />
-          </div>
-          <div className="mt-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-            {totalToolsReady} tool(s) authorized
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-              MCP Gateway Status
-            </span>
-            <span className="rounded-lg bg-emerald-500/10 p-1.5 text-emerald-600 dark:text-emerald-400">
-              <Server className="h-3.5 w-3.5" />
-            </span>
-          </div>
-          <div className="mt-2.5 flex items-center gap-2 text-2xl font-semibold tracking-tight">
-            <span>{endpoint?.enabled ? 'Active' : 'Disabled'}</span>
-          </div>
-          <div className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-            {activeTokens} active client token(s)
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-              Recent Executions
-            </span>
-            <span className="rounded-lg bg-sky-500/10 p-1.5 text-sky-600 dark:text-sky-400">
-              <Activity className="h-3.5 w-3.5" />
-            </span>
-          </div>
-          <div className="mt-2.5 text-2xl font-semibold tracking-tight">{logs.length}</div>
-          <div className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-            In latest activity window
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-              Failed / Denied Actions
-            </span>
-            <span className="rounded-lg bg-rose-500/10 p-1.5 text-rose-600 dark:text-rose-400">
-              <ShieldAlert className="h-3.5 w-3.5" />
-            </span>
-          </div>
-          <div className="mt-2.5 text-2xl font-semibold tracking-tight">{failedLogs.length}</div>
-          <div className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-            Server-enforced blocks &amp; errors
-          </div>
-        </div>
-      </div>
-
-      {endpoint && (
-        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 text-xs font-medium text-zinc-500 dark:text-zinc-400">
-                <span>Streamable HTTP MCP Endpoint</span>
-                <span className="rounded bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[10px] text-indigo-600 dark:text-indigo-300">
-                  OAuth 2.1 / Bearer
-                </span>
-              </div>
-              <div className="mt-1 truncate font-mono text-sm text-zinc-900 dark:text-zinc-100">
-                {endpoint.url}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={copyUrl}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-medium transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800"
-            >
-              {copied ? (
-                <Check className="h-3.5 w-3.5 text-emerald-500" />
-              ) : (
-                <Copy className="h-3.5 w-3.5" />
-              )}
-              {copied ? 'Copied' : 'Copy Endpoint URL'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {connectedCount === 0 && (
-        <div className="rounded-xl border border-dashed border-indigo-300 bg-indigo-50/40 p-6 dark:border-indigo-500/30 dark:bg-indigo-500/5">
-          <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-            Getting Started Checklist
-          </h2>
-          <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
-            <Link
-              href="/integrations"
-              className="rounded-xl border border-zinc-200 bg-white p-3.5 transition-colors hover:border-indigo-400 dark:border-zinc-800 dark:bg-zinc-900"
-            >
-              <div className="font-mono text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
-                STEP 1
-              </div>
-              <div className="mt-1 text-sm font-medium">Connect a Provider</div>
-              <div className="mt-0.5 text-xs text-zinc-500">
-                GitHub PAT/OAuth, YouTube, Notion, Slack, or Calendar
-              </div>
-            </Link>
-            <Link
-              href="/mcp"
-              className="rounded-xl border border-zinc-200 bg-white p-3.5 transition-colors hover:border-indigo-400 dark:border-zinc-800 dark:bg-zinc-900"
-            >
-              <div className="font-mono text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
-                STEP 2 {activeTokens > 0 ? '· DONE' : ''}
-              </div>
-              <div className="mt-1 text-sm font-medium">Mint MCP Token</div>
-              <div className="mt-0.5 text-xs text-zinc-500">
-                Create an audience-bound client token in MCP Server
-              </div>
-            </Link>
-            <Link
-              href="/explorer"
-              className="rounded-xl border border-zinc-200 bg-white p-3.5 transition-colors hover:border-indigo-400 dark:border-zinc-800 dark:bg-zinc-900"
-            >
-              <div className="font-mono text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
-                STEP 3 {logs.length > 0 ? '· DONE' : ''}
-              </div>
-              <div className="mt-1 text-sm font-medium">Test in Tool Explorer</div>
-              <div className="mt-0.5 text-xs text-zinc-500">
-                Validate arguments &amp; run live provider queries
-              </div>
-            </Link>
-          </div>
-        </div>
-      )}
-
-      <div className="grid gap-6 lg:grid-cols-2">
-        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-sm font-semibold">Provider Connections</h2>
-            <Link
-              href="/integrations"
-              className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
-            >
-              Manage all
-            </Link>
-          </div>
-          <div className="space-y-2.5">
-            {integrations.map((item) => {
-              const isConnected = item.connection.status === 'connected';
-              return (
-                <div
-                  key={item.provider}
-                  className="flex items-center justify-between rounded-xl border border-zinc-100 bg-zinc-50/50 px-3.5 py-2.5 dark:border-zinc-800/80 dark:bg-zinc-950/50"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <ProviderBadge provider={item.provider} size="sm" />
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium">{item.displayName}</div>
-                      <div className="truncate text-xs text-zinc-500 dark:text-zinc-400">
-                        {isConnected
-                          ? item.connection.externalAccountName || 'Connected'
-                          : item.connection.lastErrorMessage || 'Not connected'}
-                      </div>
-                    </div>
-                  </div>
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                      isConnected
-                        ? 'bg-emerald-500/15 text-emerald-700 ring-1 ring-inset ring-emerald-500/20 dark:text-emerald-300'
-                        : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400'
-                    }`}
-                  >
-                    {item.connection.status}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-sm font-semibold">Recent Executions</h2>
-            <Link
-              href="/activity"
-              className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
-            >
-              Full log
-            </Link>
-          </div>
-
-          {logs.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-10 text-center">
-              <Activity className="h-7 w-7 text-zinc-300 dark:text-zinc-700" />
-              <p className="mt-2 text-sm font-medium text-zinc-700 dark:text-zinc-300">
-                No executions yet
-              </p>
-              <p className="mt-0.5 text-xs text-zinc-500">
-                Calls from MCP clients, Tool Explorer, and Workflows appear here.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {logs.slice(0, 7).map((log) => (
-                <div
-                  key={log.id}
-                  className="flex items-center justify-between rounded-xl border border-zinc-100 bg-zinc-50/50 px-3 py-2 text-xs dark:border-zinc-800/80 dark:bg-zinc-950/50"
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    {log.status === 'success' ? (
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
-                    ) : log.status === 'approval_required' ? (
-                      <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
-                    ) : (
-                      <XCircle className="h-4 w-4 shrink-0 text-rose-500" />
-                    )}
-                    <div className="min-w-0">
-                      <div className="truncate font-mono font-medium">{log.toolName}</div>
-                      <div className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
-                        {log.source} · {log.durationMs}ms
-                        {log.safeErrorMessage ? ` · ${log.safeErrorMessage}` : ''}
-                      </div>
-                    </div>
-                  </div>
-                  <span className="ml-2 shrink-0 font-mono text-[11px] text-zinc-400">
-                    {new Date(log.createdAt).toLocaleTimeString()}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
+  return <div className="ws-overview">
+    <div className="ws-overview-heading">
+      <div><h1>Overview</h1><p>Manage your connections and automation.</p></div>
+      <div className="ws-heading-actions"><button type="button" onClick={()=>void loadOverview()} disabled={refreshing} aria-label="Refresh overview" className="ab-secondary-button"><RefreshCcw size={15} className={refreshing?'animate-spin':''}/> Refresh</button><Link href="/workflows" className="ab-primary-button"><Workflow size={16}/> Workflows <ArrowRight size={15}/></Link></div>
     </div>
-  );
+    {error && <div role="alert" className="ws-notice"><span>Could not refresh: {error}. Showing the last successful snapshot.</span><button onClick={()=>void loadOverview()} type="button">Retry</button></div>}
+    {pendingApprovals>0 && <div className="ws-notice"><ShieldAlert size={18}/><span><strong>{pendingApprovals}</strong> pending approval{pendingApprovals===1?'':'s'}</span><Link href="/approvals">Review requests <ArrowRight size={15}/></Link></div>}
+    {showSetup && <section className="ws-setup" aria-label="Getting Started Checklist">
+      <div className="ws-setup-intro"><div><span className="ws-section-kicker">Workspace setup</span><h2>Getting Started Checklist</h2><p>Connect your first tools in a few simple steps.</p></div><div className="ws-setup-progress"><span>{setupCount} of 3 ready</span><div role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={3} aria-valuenow={setupCount}><i style={{width:(setupCount/3*100)+'%'}}/></div></div></div>
+      <div className="ws-setup-steps">{setupSteps.map((step,i)=><Link key={step.href} href={step.href} className="ws-setup-step" data-done={step.done} data-next={step===nextStep}><span className="ws-setup-index">{step.done?<Check size={17}/>:<step.icon size={18} strokeWidth={1.7}/>}</span><div><small>Step {i+1}{step.done?' · Ready':''}</small><strong>{step.title}</strong><p>{step.detail}</p></div><ArrowRight size={16} className="ws-step-arrow"/></Link>)}</div>
+      <p className="ws-setup-note">Setup reflects current connections, tokens and recent successful executions.</p>
+    </section>}
+    <section aria-label="Workspace metrics" className="ws-stats">
+      <MetricTile label="Connected providers" value={`${connectedCount} / ${integrations.length}`} detail={`${totalToolsReady} authorized tools`} icon={Blocks}><div className="ws-mini-progress" aria-hidden="true"><i style={{width:progressPct+'%'}}/></div></MetricTile>
+      <MetricTile label="MCP gateway" value={endpoint?.enabled?'Enabled':endpoint?'Disabled':'Not configured'} detail={`${activeTokens} active token${activeTokens===1?'':'s'} · API ${platformStatus}`} icon={Server} tone={platformStatus==='ok'&&endpoint?.enabled?'positive':'caution'}/>
+      <MetricTile label="Active workflows" value={`${activeWorkflows} / ${workflows.length}`} detail="Enabled and not paused" icon={Workflow}/>
+      <MetricTile label="Attention needed" value={pendingApprovals+failedLogs.length} detail={`${pendingApprovals} approvals · ${failedLogs.length} recent failures/denials`} icon={ShieldAlert} tone={pendingApprovals+failedLogs.length>0?'caution':'positive'}/>
+    </section>
+    <div className="ws-overview-grid">
+      <section className="ws-section" aria-label="Provider connections"><div className="ws-section-head"><div><h2>Connections</h2><p>{connectedCount} of {integrations.length} apps connected</p></div><Link href="/integrations">Manage <ArrowRight size={14}/></Link></div>
+      <div className="ws-connection-list">{integrations.map(item=>{const connected=item.connection.status==='connected';return <Link href="/integrations" key={item.provider} className="ws-connection-row"><ProviderBadge provider={item.provider} size="sm"/><div className="ws-row-name"><strong>{item.displayName}</strong><small>{connected?item.connection.externalAccountName||'Connected':item.connection.lastErrorMessage||'Not connected'}</small></div><span className="ws-connection-state" data-connected={connected}><i/>{connected?'Connected':item.connection.status}</span><ArrowRight size={14} className="ws-row-arrow"/></Link>})}</div></section>
+      <section className="ws-section" aria-label="Recent executions"><div className="ws-section-head"><div><h2>Recent executions</h2><p>Latest activity across your tools</p></div><Link href="/activity">View log <ArrowRight size={14}/></Link></div>
+      {logs.length===0?<div className="ws-empty"><div className="ws-empty-visual" aria-hidden="true"><Activity size={27} strokeWidth={1.4}/><span/><span/></div><h3>No executions yet</h3><p>Run a tool or workflow to see the results here.</p><Link href="/explorer" className="ab-secondary-button">Explore tools <ArrowRight size={14}/></Link></div>:<div className="ws-execution-list">{logs.slice(0,7).map(log=><Link href="/activity" key={log.id} className="ws-execution-row"><div className="ws-execution-icon">{log.status==='success'?<CheckCircle2 size={18} className="text-emerald-600 dark:text-emerald-400"/>:log.status==='approval_required'?<AlertTriangle size={18} className="text-amber-600 dark:text-amber-400"/>:<XCircle size={18} className="text-rose-600 dark:text-rose-400"/>}</div><div className="ws-row-name"><strong>{log.toolName}</strong><small>{log.source} · {log.durationMs}ms{log.safeErrorMessage?' · '+log.safeErrorMessage:''}</small></div><time dateTime={log.createdAt}>{new Date(log.createdAt).toLocaleTimeString()}</time></Link>)}</div>}
+      </section>
+    </div>
+    {endpoint && <section className="ws-endpoint"><div className="ws-endpoint-icon"><Server size={20} strokeWidth={1.7}/></div><div className="ws-endpoint-copy"><h2>MCP endpoint</h2><code>{endpoint.url}</code></div><button type="button" className="ab-secondary-button" onClick={copyUrl} aria-label="Copy endpoint URL">{copied?<Check size={15}/>:<Copy size={15}/>} {copied?'Copied':'Copy URL'}</button><Link href="/mcp" className="ws-endpoint-link">Configure <ArrowRight size={15}/></Link></section>}
+    {lastUpdated&&<p className="ws-snapshot">Last updated at {lastUpdated.toLocaleTimeString()}</p>}
+  </div>;
 }

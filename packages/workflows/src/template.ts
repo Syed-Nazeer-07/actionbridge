@@ -1,3 +1,7 @@
+import { AppError } from '@actionbridge/shared';
+
+const blockedKeys = new Set(['__proto__', 'constructor', 'prototype']);
+
 export function getByPath(root: unknown, rawPath: string): unknown {
   if (!rawPath) return undefined;
   const normalized = rawPath.replace(/\[(\d+)\]/g, '.$1');
@@ -5,12 +9,13 @@ export function getByPath(root: unknown, rawPath: string): unknown {
 
   let current: unknown = root;
   for (const part of parts) {
-    if (current === null || current === undefined) return undefined;
+    if (blockedKeys.has(part) || current === null || current === undefined) return undefined;
     if (Array.isArray(current)) {
       const idx = Number(part);
       if (!Number.isInteger(idx) || idx < 0 || idx >= current.length) return undefined;
       current = current[idx];
     } else if (typeof current === 'object') {
+      if (!Object.hasOwn(current, part)) return undefined;
       current = (current as Record<string, unknown>)[part];
     } else {
       return undefined;
@@ -19,8 +24,8 @@ export function getByPath(root: unknown, rawPath: string): unknown {
   return current;
 }
 
-const EXACT_PLACEHOLDER_RE = /^\{\{\s*([A-Za-z0-9_.\[\]]+)\s*\}\}$/;
-const INLINE_PLACEHOLDER_RE = /\{\{\s*([A-Za-z0-9_.\[\]]+)\s*\}\}/g;
+const EXACT_PLACEHOLDER_RE = /^\{\{\s*([A-Za-z0-9_.\[\]-]+)\s*\}\}$/;
+const INLINE_PLACEHOLDER_RE = /\{\{\s*([A-Za-z0-9_.\[\]-]+)\s*\}\}/g;
 
 export function resolveTemplateValue(
   template: unknown,
@@ -46,6 +51,9 @@ export function resolveTemplateValue(
   if (template !== null && typeof template === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(template as Record<string, unknown>)) {
+      if (blockedKeys.has(k)) {
+        throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Unsafe key in workflow template.' });
+      }
       out[k] = resolveTemplateValue(v, context);
     }
     return out;

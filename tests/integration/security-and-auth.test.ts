@@ -9,6 +9,8 @@ import {
 import {
   assertSafeExternalUrl,
   decryptSecret,
+  downloadSafeMedia,
+  resolveMediaTarget,
   encryptSecret,
   isPrivateOrReservedIp,
   parseKeyringFromEnv,
@@ -64,6 +66,40 @@ describe('Security, Authentication, Encryption, SSRF & Tenant Isolation', () => 
       resolveDns: async () => [{ address: '93.184.216.34' }],
     });
     expect(safe.hostname).toBe('cdn.example.com');
+  });
+
+  it('pins media DNS, refuses redirects and limits streamed bytes', async () => {
+    const target = await resolveMediaTarget('https://cdn.example.com/video', {
+      resolveDns: async () => [{ address: '93.184.216.34' }],
+    });
+    expect(target.address).toBe('93.184.216.34');
+    expect(target.url.hostname).toBe('cdn.example.com');
+    await expect(resolveMediaTarget('https://cdn.example.com/video', {
+      resolveDns: async () => [{ address: '93.184.216.34' }, { address: '127.0.0.1' }],
+    })).rejects.toMatchObject({ code: 'SSRF_BLOCKED' });
+    await expect(resolveMediaTarget('https://[::ffff:7f00:1]/video')).rejects.toMatchObject({ code: 'SSRF_BLOCKED' });
+    await expect(resolveMediaTarget('https://93.184.216.34:8443/video')).rejects.toMatchObject({ code: 'SSRF_BLOCKED' });
+    const url = 'https://93.184.216.34/video';
+    await expect(downloadSafeMedia(url, {
+      maxBytes: 8,
+      testFetch: async (_input, init) => {
+        expect(init?.redirect).toBe('manual');
+        return new Response(null, { status: 302, headers: { Location: 'http://127.0.0.1/' } });
+      },
+    })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    await expect(downloadSafeMedia(url, {
+      maxBytes: 4, testFetch: async () => new Response(new Uint8Array(8)),
+    })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    await expect(downloadSafeMedia(url, {
+      maxBytes: 4, testFetch: async () => new Response(new Uint8Array(2), { headers: { 'content-length': '1000' } }),
+    })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    await expect(downloadSafeMedia(url, {
+      maxBytes: 8, testFetch: async () => new Response(new Uint8Array(2), { headers: { 'content-encoding': 'gzip' } }),
+    })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    const media = await downloadSafeMedia(url, {
+      maxBytes: 4, testFetch: async () => new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'video/mp4', 'content-length': '3' } }),
+    });
+    expect([...media.bytes]).toEqual([1, 2, 3]);
   });
 
   it('supports auth, CSRF protection, session revocation, key rotation, tenant isolation, and cascade delete', async () => {

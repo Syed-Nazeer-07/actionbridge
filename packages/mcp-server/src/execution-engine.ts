@@ -33,6 +33,7 @@ import { InMemoryToolRateLimiter } from './rate-limiter.js';
 export interface ExecuteToolParams {
   userId: string;
   toolName: string;
+  expectedProvider?: ProviderId;
   rawArguments: Record<string, unknown>;
   source: ExecutionSource;
   endpointId?: string;
@@ -42,6 +43,7 @@ export interface ExecuteToolParams {
   workflowRunId?: string;
   correlationId?: string;
   skipApprovalGate?: boolean;
+  workflowWriteAuthorized?: boolean;
 }
 
 export interface ExecuteToolResult {
@@ -115,6 +117,9 @@ export class ToolExecutionEngine {
       });
     }
 
+    if (params.expectedProvider && params.expectedProvider !== tool.provider) {
+      throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Workflow action provider does not match its registered tool.' });
+    }
     const adapter = this.registry.getProvider(tool.provider);
     if (!adapter) {
       throw new AppError({
@@ -341,9 +346,17 @@ export class ToolExecutionEngine {
         });
       }
 
+      // Workflow consent is explicit, attached to the saved step, and never permits destructive tools.
+      const testBypass = this.env.NODE_ENV === 'test' && params.skipApprovalGate === true;
+      const workflowAuthorized = params.source === 'workflow' && !!params.workflowRunId &&
+        params.workflowWriteAuthorized === true && tool.actionType === 'write';
+      if (params.source === 'workflow' && !testBypass &&
+          (tool.actionType === 'destructive' || (tool.actionType === 'write' && !workflowAuthorized))) {
+        throw new AppError({ code: 'FORBIDDEN', statusCode: 403, safeMessage: 'Workflow write not explicitly authorized or action is destructive.' });
+      }
       // 7. Server-enforced human approval gate for consequential actions
       const requireApproval =
-        !params.skipApprovalGate &&
+        !testBypass && !workflowAuthorized &&
         (policy
           ? policy.requireApproval || (Boolean(endpoint?.requireApprovalForWrites) && tool.actionType !== 'read')
           : tool.requiresApprovalByDefault || (Boolean(endpoint?.requireApprovalForWrites) && tool.actionType !== 'read'));
@@ -393,7 +406,7 @@ export class ToolExecutionEngine {
             await this.db
               .update(actionApprovals)
               .set({ status: 'expired' })
-              .where(eq(actionApprovals.id, existingApproval.id));
+              .where(and(eq(actionApprovals.id, existingApproval.id), eq(actionApprovals.userId, params.userId), eq(actionApprovals.status, 'approved')));
             throw new AppError({
               code: 'APPROVAL_INVALID',
               statusCode: 403,

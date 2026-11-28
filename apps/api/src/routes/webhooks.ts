@@ -4,6 +4,29 @@ import { workflows } from '@actionbridge/db';
 import { AppError } from '@actionbridge/shared';
 import type { ApiContext } from '../context.js';
 
+// A provider signature authenticates the sender, not the ActionBridge tenant.
+// Only trusted deployment configuration may bind an external resource to an owner.
+function resolveWebhookOwner(rawBindings: string | undefined, resourceId: unknown): string {
+  if (!rawBindings?.trim()) {
+    throw new AppError({ code: 'CONFIG_ERROR', statusCode: 503, safeMessage: 'Webhook routing is not configured.' });
+  }
+  let bindings: unknown;
+  try { bindings = JSON.parse(rawBindings); } catch {
+    throw new AppError({ code: 'CONFIG_ERROR', statusCode: 503, safeMessage: 'Invalid webhook routing configuration.' });
+  }
+  if (!bindings || typeof bindings !== 'object' || Array.isArray(bindings) ||
+      Object.values(bindings).some((value) => typeof value !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value))) {
+    throw new AppError({ code: 'CONFIG_ERROR', statusCode: 503, safeMessage: 'Invalid webhook routing configuration.' });
+  }
+  const id = typeof resourceId === 'string' ? resourceId :
+    typeof resourceId === 'number' && Number.isSafeInteger(resourceId) && resourceId > 0 ? String(resourceId) : '';
+  const routes = bindings as Record<string, string>;
+  if (!id || !Object.hasOwn(routes, id)) {
+    throw new AppError({ code: 'FORBIDDEN', statusCode: 403, safeMessage: 'Webhook source is not authorized.' });
+  }
+  return routes[id]!;
+}
+
 export async function registerWebhookRoutes(app: FastifyInstance, ctx: ApiContext) {
   await app.register(async function webhookScope(scoped) {
     scoped.removeAllContentTypeParsers();
@@ -59,11 +82,18 @@ export async function registerWebhookRoutes(app: FastifyInstance, ctx: ApiContex
       const deliveryId = String(request.headers['x-github-delivery'] ?? '');
       const action = typeof payload.action === 'string' ? payload.action : undefined;
 
+      const repository = payload.repository && typeof payload.repository === 'object'
+        ? payload.repository as Record<string, unknown> : {};
+      const ownerId = resolveWebhookOwner(ctx.env.GITHUB_WEBHOOK_OWNER_BINDINGS, repository.id);
+      if (!deliveryId) {
+        throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Missing GitHub delivery identifier.' });
+      }
       const matching = await ctx.db
         .select()
         .from(workflows)
         .where(
           and(
+            eq(workflows.userId, ownerId),
             eq(workflows.enabled, true),
             eq(workflows.paused, false),
             eq(workflows.triggerType, 'webhook_github')
@@ -151,11 +181,16 @@ export async function registerWebhookRoutes(app: FastifyInstance, ctx: ApiContex
           : {};
       const eventType = typeof eventObj.type === 'string' ? eventObj.type : String(payload.type ?? '');
 
+      const ownerId = resolveWebhookOwner(ctx.env.SLACK_WEBHOOK_OWNER_BINDINGS, payload.team_id);
+      if (!eventId || eventId === 'slack:') {
+        throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Missing Slack event identifier.' });
+      }
       const matching = await ctx.db
         .select()
         .from(workflows)
         .where(
           and(
+            eq(workflows.userId, ownerId),
             eq(workflows.enabled, true),
             eq(workflows.paused, false),
             eq(workflows.triggerType, 'webhook_slack')

@@ -29,8 +29,16 @@ export const users = pgTable('users', {
   email: text('email').notNull().unique(),
   name: text('name').notNull(),
   passwordHash: text('password_hash').notNull(),
+  googleSubject: text('google_subject').unique(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const googleSigninStates = pgTable('google_signin_states', {
+  stateHash: text('state_hash').primaryKey(),
+  browserHash: text('browser_hash').notNull(),
+  envelope: text('envelope').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 });
 
 export const sessions = pgTable(
@@ -324,6 +332,10 @@ export const workflowRuns = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     triggerSource: text('trigger_source').notNull(),
     triggerEventId: text('trigger_event_id'),
+    definitionHash: text('definition_hash'),
+    heartbeatAt: timestamp('heartbeat_at', { withTimezone: true }),
+    reconciledAt: timestamp('reconciled_at', { withTimezone: true }),
+    reconciliationNote: text('reconciliation_note'),
     triggerPayload: jsonb('trigger_payload').$type<Record<string, unknown>>().default({}).notNull(),
     status: text('status').$type<WorkflowRunStatus>().notNull(),
     attempt: integer('attempt').default(1).notNull(),
@@ -335,6 +347,8 @@ export const workflowRuns = pgTable(
   (table) => [
     index('workflow_runs_workflow_idx').on(table.workflowId, table.createdAt),
     index('workflow_runs_user_idx').on(table.userId),
+    index('workflow_runs_dispatch_idx').on(table.status, table.id),
+    uniqueIndex('workflow_runs_event_unique_idx').on(table.workflowId, table.triggerEventId),
   ]
 );
 

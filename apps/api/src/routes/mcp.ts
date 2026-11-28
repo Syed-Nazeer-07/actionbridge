@@ -671,9 +671,9 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
       .onConflictDoUpdate({
         target: [toolPolicies.endpointId, toolPolicies.toolName],
         set: {
-          enabled: nextEnabled,
-          requireApproval: nextRequireApproval,
-          maxCallsPerMinute: nextMaxCalls,
+          ...(parsed.data.enabled !== undefined ? { enabled: parsed.data.enabled } : {}),
+          ...(parsed.data.requireApproval !== undefined ? { requireApproval: parsed.data.requireApproval } : {}),
+          ...(parsed.data.maxCallsPerMinute !== undefined ? { maxCallsPerMinute: parsed.data.maxCallsPerMinute } : {}),
           updatedAt: now,
         },
       })

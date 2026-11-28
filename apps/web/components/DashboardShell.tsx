@@ -18,8 +18,8 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
-import { apiFetch } from '@/lib/api';
+import { useEffect, useRef, useState } from 'react';
+import { ApiClientError, apiFetch } from '@/lib/api';
 import { CommandPalette } from './CommandPalette';
 import { ActionBridgeLogo } from './ProviderIcon';
 import { useTheme } from './ThemeProvider';
@@ -35,6 +35,18 @@ interface HealthSummary {
   providersCount: number;
   toolsCount: number;
   database?: { ok: boolean; dialect: string };
+  queue?: { driver: string; ok: boolean };
+}
+
+async function fetchGatewayHealth(): Promise<HealthSummary | null> {
+  try {
+    const response = await fetch('/health', { cache: 'no-store' });
+    const body = (await response.json()) as HealthSummary;
+    // /health returns 503 for a degraded service; its JSON body is still useful.
+    return body?.status === 'ok' || body?.status === 'degraded' ? body : null;
+  } catch {
+    return null;
+  }
 }
 
 const ROUTE_TITLES: Record<string, string> = {
@@ -55,11 +67,16 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
-  const [pendingApprovals, setPendingApprovals] = useState(0);
+  const [pendingApprovals, setPendingApprovals] = useState<number | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authRetry, setAuthRetry] = useState(0);
+  const [logoutError, setLogoutError] = useState(false);
   const [health, setHealth] = useState<HealthSummary | null>(null);
   const [endpointUrl, setEndpointUrl] = useState<string | undefined>(undefined);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
+  const mobileCloseButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -76,26 +93,29 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     let active = true;
     async function load() {
       try {
+        setAuthError(null);
         const me = await apiFetch<{ user: CurrentUser }>('/api/auth/me');
         if (!active) return;
         setUser(me.user);
 
         const [approvalsRes, healthRes, epRes] = await Promise.all([
           apiFetch<{ approvals: Array<{ id: string }> }>('/api/approvals?status=pending').catch(
-            () => ({ approvals: [] })
+            () => null
           ),
-          apiFetch<HealthSummary>('/health').catch(() => null),
+          fetchGatewayHealth(),
           apiFetch<{ endpoints: Array<{ url: string }> }>('/api/mcp/endpoints').catch(() => ({
             endpoints: [],
           })),
         ]);
         if (!active) return;
-        setPendingApprovals(approvalsRes.approvals.length);
+        setPendingApprovals(approvalsRes ? approvalsRes.approvals.length : null);
         setHealth(healthRes);
         setEndpointUrl(epRes.endpoints[0]?.url);
-      } catch {
+      } catch (error) {
         if (active) {
-          router.replace(`/login?next=${encodeURIComponent(pathname || '/overview')}`);
+          setUser(null);
+          if (error instanceof ApiClientError && error.status === 401) router.replace(`/auth?mode=signin&next=${encodeURIComponent(pathname || '/overview')}`);
+          else setAuthError('Unable to verify your session. Check your connection and try again.');
         }
       } finally {
         if (active) setLoadingAuth(false);
@@ -105,42 +125,60 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [pathname, router]);
+  }, [pathname, router, authRetry]);
+
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    mobileCloseButtonRef.current?.focus();
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileOpen(false);
+    };
+    document.addEventListener('keydown', onEscape);
+    return () => {
+      document.removeEventListener('keydown', onEscape);
+      document.body.style.overflow = previousOverflow;
+      mobileMenuButtonRef.current?.focus();
+    };
+  }, [mobileOpen]);
 
   const handleLogout = async () => {
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch {
-      // ignore
+      setLogoutError(true);
+      return;
     }
-    router.replace('/login');
+    router.replace('/auth?mode=signin');
   };
 
   const navGroups = [
     {
-      label: 'Platform',
+      label: 'Workspace',
       items: [
         { href: '/overview', label: 'Overview', icon: LayoutDashboard },
         { href: '/integrations', label: 'Integrations', icon: Blocks },
         { href: '/mcp', label: 'MCP Server', icon: Server },
         { href: '/explorer', label: 'Tool Explorer', icon: Compass },
+        { href: '/workflows', label: 'Workflows', icon: Workflow },
       ],
     },
     {
-      label: 'Governance',
+      label: 'Monitoring',
       items: [
         {
           href: '/approvals',
           label: 'Approvals',
           icon: ShieldCheck,
-          badge: pendingApprovals > 0 ? pendingApprovals : undefined,
+          badge: pendingApprovals !== null && pendingApprovals > 0 ? pendingApprovals : undefined,
         },
         { href: '/activity', label: 'Activity', icon: Activity },
       ],
-    },
-    {
-      label: 'Automation',
-      items: [{ href: '/workflows', label: 'Workflows', icon: Workflow }],
     },
     {
       label: 'Account',
@@ -159,6 +197,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     );
   }
 
+  if (authError) return <main className="ab-workspace flex min-h-screen items-center justify-center p-4"><div className="ab-panel max-w-sm space-y-3 p-6" role="alert"><h1 className="text-lg font-semibold">Session check unavailable</h1><p className="text-sm text-[var(--ab-muted-text)]">{authError}</p><button type="button" className="ab-primary-button" onClick={() => { setLoadingAuth(true); setAuthRetry((n) => n + 1); }}>Retry session check</button></div></main>;
   if (!user) return null;
 
   const initials = user.name
@@ -171,22 +210,23 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const pageTitle = ROUTE_TITLES[pathname] ?? 'Dashboard';
 
   const sidebarContent = (
-    <div className="flex h-full flex-col justify-between border-r border-zinc-200 bg-white px-3 py-4 dark:border-zinc-800/80 dark:bg-[#111114]">
+    <div className="ab-sidebar ws-sidebar">
       <div>
-        <div className="mb-5 flex items-center justify-between px-2">
+        <div className="ws-brand-row">
           <Link href="/overview" className="flex items-center gap-2.5">
-            <ActionBridgeLogo className="h-7 w-7 shadow-xs" />
+            <ActionBridgeLogo className="h-9 w-9 shrink-0" />
             <div>
-              <div className="text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+              <div className="text-[15px] font-semibold tracking-tight text-[var(--ab-text)]">
                 ActionBridge
               </div>
-              <div className="font-mono text-[10px] uppercase tracking-wider text-zinc-400">
-                MCP Gateway
+              <div className="ws-brand-subtitle">
+                Personal workspace
               </div>
             </div>
           </Link>
           <button
             type="button"
+            ref={mobileCloseButtonRef}
             onClick={() => setMobileOpen(false)}
             className="rounded-md p-1 text-zinc-500 hover:bg-zinc-100 lg:hidden dark:hover:bg-zinc-800"
             aria-label="Close navigation"
@@ -197,22 +237,22 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
         <button
           type="button"
-          onClick={() => setPaletteOpen(true)}
-          className="mb-5 flex w-full items-center justify-between rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-500 transition-colors hover:border-zinc-300 hover:text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900/80 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-200"
+          onClick={() => { setMobileOpen(false); setPaletteOpen(true); }}
+          className="ws-search"
         >
           <span className="flex items-center gap-2">
             <Search className="h-3.5 w-3.5" />
-            <span>Quick jump...</span>
+            <span>Search workspace</span>
           </span>
           <kbd className="rounded border border-zinc-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 dark:border-zinc-700 dark:bg-zinc-800">
             Ctrl K
           </kbd>
         </button>
 
-        <nav className="space-y-5" aria-label="Primary Navigation">
+        <nav className="ab-primary-nav ws-nav" aria-label="Primary Navigation">
           {navGroups.map((group) => (
             <div key={group.label}>
-              <div className="mb-1.5 px-3 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+              <div className="ws-nav-label">
                 {group.label}
               </div>
               <div className="space-y-0.5">
@@ -223,10 +263,11 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                     <Link
                       key={item.href}
                       href={item.href}
+                      aria-current={active ? 'page' : undefined}
                       onClick={() => setMobileOpen(false)}
-                      className={`group flex items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium transition-all ${
+                      className={`ab-nav-item group flex items-center justify-between rounded-lg px-3 py-2.5 text-[13px] font-medium transition-all ${
                         active
-                          ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-500/20 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-400/20'
+                          ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-500/20 shadow-[inset_3px_0_0_var(--ab-accent)] dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-400/20'
                           : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100'
                       }`}
                     >
@@ -254,32 +295,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         </nav>
       </div>
 
-      <div className="space-y-3 border-t border-zinc-200 pt-4 dark:border-zinc-800/80">
-        {health && (
-          <div className="rounded-xl border border-zinc-200 bg-zinc-50/80 px-3 py-2.5 text-xs dark:border-zinc-800 dark:bg-zinc-950/70">
-            <div className="flex items-center justify-between">
-              <span className="font-medium text-zinc-700 dark:text-zinc-300">Gateway Health</span>
-              <span
-                className={`inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold ${
-                  health.database?.ok
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-rose-600 dark:text-rose-400'
-                }`}
-              >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    health.database?.ok ? 'bg-emerald-500' : 'bg-rose-500'
-                  }`}
-                />
-                {health.database?.ok ? 'ONLINE' : 'DEGRADED'}
-              </span>
-            </div>
-            <div className="mt-1 font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-              {health.providersCount} providers · {health.toolsCount} tools
-            </div>
-          </div>
-        )}
-
+      <div className="ws-account-footer">
         <div className="flex items-center justify-between gap-2 px-1">
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-600/10 text-xs font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-600/20 dark:bg-indigo-500/20 dark:text-indigo-300">
@@ -320,33 +336,63 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <div className="flex min-h-screen bg-zinc-50 dark:bg-[#09090b]">
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 lg:block">{sidebarContent}</aside>
+    <div className="ab-workspace flex min-h-screen">
+      <a
+        href="#main-content"
+        className="sr-only fixed left-4 top-3 z-[70] rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white focus:not-sr-only"
+      >
+        Skip to main content
+      </a>
+      <aside className="ws-desktop-sidebar sticky top-0 hidden h-screen shrink-0 lg:block">{sidebarContent}</aside>
 
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div className="w-64">{sidebarContent}</div>
-          <div
+        <div
+          id="mobile-navigation"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+          className="fixed inset-0 z-50 flex lg:hidden"
+          onKeyDown={(event) => {
+            if (event.key !== 'Tab') return;
+            const focusables = Array.from(
+              event.currentTarget.querySelectorAll<HTMLElement>('a[href], button:not([disabled])')
+            );
+            const first = focusables[0];
+            const last = focusables[focusables.length - 1];
+            if (event.shiftKey && document.activeElement === first) {
+              event.preventDefault();
+              last?.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+              event.preventDefault();
+              first?.focus();
+            }
+          }}
+        >
+          <div className="ab-mobile-drawer relative z-10 w-[min(18rem,85vw)] shadow-2xl">{sidebarContent}</div>
+          <button
+            type="button"
+            aria-label="Close navigation overlay"
             className="flex-1 bg-zinc-950/60 backdrop-blur-xs"
             onClick={() => setMobileOpen(false)}
           />
         </div>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-zinc-200/80 bg-white/85 px-4 py-3 backdrop-blur-md lg:px-8 dark:border-zinc-800/80 dark:bg-[#09090b]/85">
+      <div className="ws-content flex min-w-0 flex-1 flex-col">
+        <header className="ab-workspace-header ws-header sticky top-0 z-30 flex min-w-0 items-center justify-between gap-2 px-4 lg:px-8">
           <div className="flex items-center gap-3">
             <button
               type="button"
+              ref={mobileMenuButtonRef}
               onClick={() => setMobileOpen(true)}
               aria-label="Open navigation"
+              aria-expanded={mobileOpen}
+              aria-controls="mobile-navigation"
               className="rounded-lg p-1.5 text-zinc-600 hover:bg-zinc-100 lg:hidden dark:text-zinc-300 dark:hover:bg-zinc-800"
             >
               <Menu className="h-5 w-5" />
             </button>
             <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-              <span className="hidden font-mono sm:inline">actionbridge</span>
-              <span className="hidden sm:inline">/</span>
               <span className="font-medium text-zinc-900 dark:text-zinc-100">{pageTitle}</span>
             </div>
           </div>
@@ -355,23 +401,30 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => setPaletteOpen(true)}
-              className="hidden items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-500 hover:border-zinc-300 hover:text-zinc-700 sm:inline-flex dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:border-zinc-700"
+              aria-label="Search workspace" className="ws-mobile-search inline-flex items-center gap-2 lg:hidden"
             >
               <Search className="h-3.5 w-3.5" />
-              <span>Command</span>
-              <kbd className="font-mono text-[10px]">Ctrl+K</kbd>
+              <span className="hidden sm:inline">Search</span>
             </button>
-            {health && (
-              <span className="hidden items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-mono text-[11px] font-medium text-emerald-700 md:inline-flex dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                MCP Ready
-              </span>
-            )}
+            <span
+              role="status"
+              className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] font-medium md:inline-flex ${
+                health?.status === 'ok'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300'
+                  : health?.status === 'degraded'
+                    ? 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300'
+                    : 'border-zinc-200 bg-zinc-100 text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400'
+              }`}
+            >
+              <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+              {health?.status === 'ok' ? 'Platform operational' : health?.status === 'degraded' ? 'Platform degraded' : 'Status unavailable'}
+            </span>
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
-          {children}
+        <main id="main-content" tabIndex={-1} className="ab-workspace-main ws-main mx-auto w-full min-w-0 max-w-[1480px] flex-1">
+          {logoutError && <div role="alert" className="ab-panel mb-4 p-3 text-sm text-rose-600 dark:text-rose-300">Sign-out request failed. Your session may still be active. <button type="button" onClick={handleLogout} className="underline">Retry sign out</button></div>}
+          <div className="ab-route-enter" key={pathname}>{children}</div>
         </main>
       </div>
 

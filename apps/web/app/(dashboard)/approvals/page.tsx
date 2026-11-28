@@ -61,14 +61,20 @@ export default function ApprovalsPage() {
   const [decidingId, setDecidingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [reviewed, setReviewed] = useState<Record<string, boolean>>({});
+  const [query, setQuery] = useState('');
+  const visible = approvals.filter((item) => [item.toolName, item.provider, item.summary, item.id].some((value) => value.toLowerCase().includes(query.trim().toLowerCase())));
 
   const loadApprovals = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
+    setError(null);
     try {
       const res = await apiFetch<{ approvals: ApprovalItem[] }>(
         `/api/approvals?status=${encodeURIComponent(statusFilter)}`
       );
       setApprovals(res.approvals);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Unable to load approvals.');
     } finally {
       if (isRefresh) setRefreshing(false);
     }
@@ -83,7 +89,7 @@ export default function ApprovalsPage() {
       .finally(() => setLoading(false));
   }, [loadApprovals]);
 
-  const hasPending = useMemo(() => approvals.some((a) => a.status === 'pending'), [approvals]);
+  const hasPending = useMemo(() => approvals.some((a) => a.status === 'pending' || a.status === 'approved'), [approvals]);
 
   useEffect(() => {
     if (!hasPending) return;
@@ -100,7 +106,7 @@ export default function ApprovalsPage() {
         method: 'POST',
         body: JSON.stringify({}),
       });
-      toast.success(decision === 'approve' ? 'Action approved once.' : 'Action request denied.');
+      toast.success(decision === 'approve' ? 'Action approved once. The client must still execute it.' : 'Approval denied or revoked.');
       await loadApprovals();
     } catch (err) {
       const msg = err instanceof ApiClientError ? err.message : 'Unable to update approval.';
@@ -111,21 +117,22 @@ export default function ApprovalsPage() {
     }
   };
 
-  const copyArguments = (item: ApprovalItem) => {
-    void navigator.clipboard?.writeText(JSON.stringify(item.argumentsPreview, null, 2));
-    setCopiedId(item.id);
-    toast.success('Arguments JSON copied.');
-    setTimeout(() => setCopiedId(null), 1500);
+  const copyArguments = async (item: ApprovalItem) => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(item.argumentsPreview, null, 2));
+      setCopiedId(item.id);
+      toast.success('Arguments preview copied.');
+      setTimeout(() => setCopiedId(null), 1500);
+    } catch { toast.error('Clipboard unavailable. Select and copy the preview manually.'); }
   };
 
   return (
-    <div className="space-y-6">
+    <div className="ws-page space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Action Approvals</h1>
           <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-            Sensitive write and destructive actions are cryptographically bound to exact SHA-256
-            argument hashes and blocked until explicitly approved once.
+            Review sensitive requests. Approval alone does not execute an action.
           </p>
         </div>
 
@@ -135,6 +142,7 @@ export default function ApprovalsPage() {
               <button
                 key={s}
                 type="button"
+                aria-pressed={statusFilter === s}
                 onClick={() => setStatusFilter(s)}
                 className={`rounded-lg px-2.5 py-1.5 capitalize transition ${
                   statusFilter === s
@@ -168,25 +176,29 @@ export default function ApprovalsPage() {
         </div>
       )}
 
+      <section className="ab-panel flex flex-wrap items-center justify-between gap-3 p-4">
+        <div><p className="ab-eyebrow">Review queue</p><p className="mt-1 text-sm font-semibold">{approvals.length} loaded · {visible.length} matching</p><p className="text-xs text-zinc-500">Up to 100 records in the selected status.</p></div>
+        <label className="w-full text-xs font-medium sm:w-72">Search loaded approvals<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tool, provider or request ID" className="mt-1 w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700" /></label>
+      </section>
       {loading ? (
         <PageSkeleton rows={3} />
-      ) : approvals.length === 0 ? (
+      ) : visible.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-zinc-300 bg-white/80 p-12 text-center dark:border-zinc-800 dark:bg-zinc-900/40">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
             <ShieldCheck className="h-6 w-6" />
           </div>
-          <div className="mt-3 text-sm font-semibold">No {statusFilter} approvals</div>
+          <div className="mt-3 text-sm font-semibold">{query.trim() ? 'No matching approvals' : 'No ' + statusFilter + ' approvals'}</div>
           <p className="mx-auto mt-1 max-w-md text-xs text-zinc-500 dark:text-zinc-400">
-            When an MCP client or Tool Explorer requests a write operation, its exact arguments
-            appear here for your explicit human sign-off.
+            Requests requiring approval appear here with a redacted argument preview. Review the original request if any details are hidden.
           </p>
         </div>
       ) : (
         <div className="space-y-4">
-          {approvals.map((item) => {
+          {visible.map((item) => {
             const countdown =
-              item.status === 'pending' ? formatTimeRemaining(item.expiresAt, nowMs) : null;
-            const isDeciding = decidingId === item.id;
+              item.status === 'pending' || item.status === 'approved' ? formatTimeRemaining(item.expiresAt, nowMs) : null;
+            const isDeciding = decidingId !== null;
+            const expired = new Date(item.expiresAt).getTime() <= nowMs;
             return (
               <div
                 key={item.id}
@@ -237,31 +249,31 @@ export default function ApprovalsPage() {
                     </div>
                   </div>
 
-                  {item.status === 'pending' && (
-                    <div className="flex shrink-0 gap-2">
+                  {(item.status === 'pending' || item.status === 'approved') && (
+                    <div className="flex shrink-0 flex-wrap gap-2">
                       <button
                         type="button"
-                        disabled={isDeciding}
+                        disabled={isDeciding || expired}
                         onClick={() => decide(item.id, 'deny')}
                         className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3.5 py-2 text-xs font-medium text-rose-600 transition hover:bg-rose-50 disabled:opacity-50 dark:border-rose-500/30 dark:bg-zinc-950 dark:text-rose-400 dark:hover:bg-rose-500/10"
                       >
-                        <X className="h-3.5 w-3.5" /> Deny
+                        <X className="h-3.5 w-3.5" /> {item.status === 'approved' ? 'Revoke unused approval' : 'Deny'}
                       </button>
-                      <button
+                      {item.status === 'pending' && <button
                         type="button"
-                        disabled={isDeciding}
+                        disabled={isDeciding || expired || !reviewed[item.id]}
                         onClick={() => decide(item.id, 'approve')}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-500 disabled:opacity-50"
                       >
                         <Check className="h-3.5 w-3.5" /> Approve Once
-                      </button>
+                      </button>}
                     </div>
                   )}
                 </div>
 
                 <div className="mt-4 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950">
                   <div className="flex items-center justify-between border-b border-zinc-800/80 px-3.5 py-2 text-[11px] text-zinc-400">
-                    <span className="font-mono">Bound Arguments Preview</span>
+                    <span className="font-mono">Redacted arguments preview</span>
                     <button
                       type="button"
                       onClick={() => copyArguments(item)}
@@ -282,6 +294,7 @@ export default function ApprovalsPage() {
                     {JSON.stringify(item.argumentsPreview, null, 2)}
                   </pre>
                 </div>
+                {item.status === 'pending' && !expired && <label className="mt-3 flex items-start gap-2 text-xs text-zinc-600 dark:text-zinc-300"><input type="checkbox" checked={reviewed[item.id] ?? false} onChange={(event) => setReviewed((prev) => ({ ...prev, [item.id]: event.target.checked }))} /> I reviewed the request, including any redacted details in the original client, and authorize this exact action once.</label>}
               </div>
             );
           })}

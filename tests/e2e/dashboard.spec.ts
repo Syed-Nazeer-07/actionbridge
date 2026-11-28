@@ -8,9 +8,9 @@ test.describe('ActionBridge Dashboard E2E', () => {
 
     // 1. Landing -> Register
     await page.goto('/');
-    await expect(page.getByText('Universal MCP Integration')).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Your tools.*Connected/ })).toBeVisible();
     await page.getByRole('link', { name: 'Create account' }).first().click();
-    await expect(page).toHaveURL(/\/register/);
+    await expect(page).toHaveURL(/\/auth\?mode=signup/);
 
     await page.locator('#reg-name').fill('E2E Operator');
     await page.locator('#reg-email').fill(uniqueEmail);
@@ -23,6 +23,20 @@ test.describe('ActionBridge Dashboard E2E', () => {
     await expect(page.getByText('0 / 5')).toBeVisible();
     await expect(page.getByText('Getting Started Checklist')).toBeVisible();
 
+    // Phase 1: operational metrics are actual API values and can be refreshed.
+    await expect(page.getByText('Active workflows')).toBeVisible();
+    await expect(page.getByText('Platform operational').first()).toBeVisible();
+    await page.getByRole('button', { name: 'Refresh overview' }).click();
+    await expect(page.getByText(/Last updated at/)).toBeVisible();
+
+    // Command palette should open through the keyboard and close on Escape.
+    await page.keyboard.press('Control+k');
+    await expect(page.getByRole('dialog', { name: 'Command palette' })).toBeVisible();
+    await page.getByRole('textbox', { name: 'Search commands' }).fill('Integrations');
+    await expect(page.getByRole('button', { name: /Go to Integrations/ })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'Command palette' })).toBeHidden();
+
     // 3. Integrations screen (honest disconnected state + OAuth missing env indicator)
     await page.getByRole('link', { name: 'Integrations' }).first().click();
     await expect(page).toHaveURL(/\/integrations/);
@@ -34,9 +48,13 @@ test.describe('ActionBridge Dashboard E2E', () => {
     await page.getByRole('link', { name: 'MCP Server' }).click();
     await expect(page).toHaveURL(/\/mcp/);
     await page.getByPlaceholder('Token label (e.g. Claude Desktop)').fill('Playwright MCP Client');
+    await expect(page.getByLabel('Token permissions')).toHaveValue('mcp:read');
+    await page.getByLabel('Token lifetime').selectOption('7');
     await page.getByRole('button', { name: 'Create Token' }).click();
     await expect(page.getByText('New MCP Access Token (shown once)')).toBeVisible();
     await expect(page.getByText(/ab_mcp_/).first()).toBeVisible();
+    await page.getByRole('button', { name: 'Dismiss secret' }).click();
+    await expect(page.getByText('New MCP Access Token (shown once)')).toBeHidden();
 
     // Toggle github_create_issue policy on
     const createIssueCheckbox = page.getByLabel('Enable github_create_issue');
@@ -65,11 +83,37 @@ test.describe('ActionBridge Dashboard E2E', () => {
     await expect(page).toHaveURL(/\/workflows/);
     await page.getByRole('button', { name: 'New Workflow' }).click();
     await page.locator('form input[type="text"]').first().fill('E2E Deterministic Transform');
+    await page.getByRole('button', { name: 'Add transform' }).click();
+    await page.getByRole('textbox', { name: 'Step 2 name' }).fill('Second transform');
+    await page.getByRole('textbox', { name: 'Mapping message', exact: true }).nth(1).fill('Visual mapping verified');
+    await page.getByRole('button', { name: 'Move step 2 up' }).click();
+    await expect(page.getByRole('textbox', { name: 'Step 1 name' })).toHaveValue('Second transform');
+    await page.getByRole('button', { name: 'Canvas', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Workflow canvas' })).toBeVisible();
+    await page.getByRole('button', { name: 'Select node 2' }).click();
+    await expect(page.getByRole('textbox', { name: 'Step 2 name' })).toHaveValue('Format Payload');
+    await page.getByRole('button', { name: 'Advanced JSON' }).click();
+    await expect(page.getByLabel('Steps definition')).toHaveValue(/Second transform/);
+    await page.getByRole('button', { name: 'Visual', exact: true }).click();
+    await page.getByRole('button', { name: 'Preview workflow' }).click();
+    await expect(page.getByText('Preview results · no provider calls')).toBeVisible();
     await page.getByRole('button', { name: 'Save Workflow' }).click();
     await expect(page.getByText('E2E Deterministic Transform')).toBeVisible();
+    await page.getByRole('button', { name: 'Edit E2E Deterministic Transform' }).click();
+    await expect(page.getByRole('textbox', { name: 'Mapping message', exact: true }).first()).toHaveValue('Visual mapping verified');
+    await page.getByLabel('Workflow Name').fill('E2E Updated Workflow');
+    await page.getByLabel('Maximum attempts').fill('2');
+    await page.getByRole('button', { name: 'Save Workflow' }).click();
+    await expect(page.getByText('E2E Updated Workflow')).toBeVisible();
+    await expect(page.getByText('Retries: 2x exponential')).toBeVisible();
 
-    await page.getByRole('button', { name: 'Run Now' }).first().click();
-    await expect(page.getByText(/finished with status: succeeded/)).toBeVisible();
+    await page.getByRole('button', { name: 'Run with payload' }).first().click();
+    const runPayloadPanel = page.getByRole('region', { name: 'Manual run payload' });
+    await expect(runPayloadPanel).toBeVisible();
+    await runPayloadPanel.getByRole('textbox', { name: 'Trigger payload', exact: true }).fill('{"note":"Canvas E2E"}');
+    await page.getByRole('button', { name: 'Execute with payload' }).click();
+    await expect(page.getByText(/Workflow run .* · succeeded/)).toBeVisible();
+    await expect(page.getByText('Execution history')).toBeVisible();
 
     // 8. Activity screen (verify logged CONNECTION_NOT_READY from Tool Explorer)
     await page.getByRole('link', { name: 'Activity' }).click();
@@ -84,6 +128,232 @@ test.describe('ActionBridge Dashboard E2E', () => {
 
     await page.getByRole('button', { name: /Switch to .* Theme/ }).click();
     await page.getByRole('button', { name: 'Sign out' }).click();
-    await expect(page).toHaveURL(/\/login/);
+    await expect(page).toHaveURL(/\/auth\?mode=signin/);
   });
+});
+
+
+test('mobile dashboard navigation traps focus and closes via Escape or link selection', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/register');
+  await page.locator('#reg-name').fill('Mobile Operator');
+  await page.locator('#reg-email').fill(`mobile-e2e-${Date.now()}@actionbridge.dev`);
+  await page.locator('#reg-password').fill('E2EStrongPassword123!');
+  await page.getByRole('button', { name: 'Create account' }).click();
+
+  await expect(page).toHaveURL(/\/overview/);
+  const openNavigation = page.getByRole('button', { name: 'Open navigation' });
+  await openNavigation.click();
+
+  const dialog = page.getByRole('dialog', { name: 'Navigation menu' });
+  await expect(dialog).toBeVisible();
+  await expect(openNavigation).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(openNavigation).toHaveAttribute('aria-expanded', 'false');
+
+  await openNavigation.click();
+  await dialog.getByRole('link', { name: 'Workflows' }).click();
+  await expect(page).toHaveURL(/\/workflows/);
+  await expect(dialog).toBeHidden();
+});
+
+test('public pages fit mobile viewports and theme navigation remains usable', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: /Your tools.*Connected/ })).toBeVisible();
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+  expect(await fits()).toBe(true);
+  await page.getByRole('button', { name: 'Toggle theme' }).click();
+  await expect(page.getByRole('figure', { name: 'AI and workflows connect to apps through ActionBridge' })).toBeVisible();
+  await page.locator('main').getByRole('link', { name: 'Create account', exact: true }).first().click();
+  await expect(page.getByRole('heading', { name: 'Create your ActionBridge account' })).toBeVisible();
+  expect(await fits()).toBe(true);
+  await page.getByRole('button', { name: 'Switch to sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'Sign in to ActionBridge' })).toBeVisible();
+  expect(await fits()).toBe(true);
+});
+
+
+
+test('landing includes visual product sections, security anchor, and no separate demo', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: /Your tools.*Connected/ })).toBeVisible();
+  const bridge = page.getByRole('figure', { name: 'AI and workflows connect to apps through ActionBridge' });
+  await expect(bridge).toBeVisible();
+  await expect(bridge).toHaveAttribute('data-motion','paused');
+  await expect(page.getByRole('link', { name: 'Demo', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'See how it works' })).toHaveAttribute('href','#platform');
+  await page.getByRole('link', { name: 'See how it works' }).click();
+  await expect(page).toHaveURL(/#platform/);
+  await page.getByRole('navigation', { name: 'Product preview chapters' }).getByRole('link', { name: 'Workflows' }).click();
+  const workflow = page.getByRole('figure', { name: 'Illustrative workflow sequence' });
+  await workflow.getByRole('button', { name: 'YouTube to Notion' }).click();
+  await expect(workflow.getByText('Create page', { exact: true })).toBeVisible();
+  await expect(workflow.getByRole('button', { name: 'YouTube to Notion' })).toHaveAttribute('aria-pressed','true');
+  await workflow.getByRole('button', { name: 'GitHub to Slack' }).click();
+  await expect(workflow.getByText('Notify channel', { exact: true })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Product navigation' }).getByRole('link', { name: 'Security' }).click();
+  await expect(page).toHaveURL(/#security/);
+  await expect(page.getByRole('figure', { name: 'Illustrative access policy' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Decide what runs.' })).toBeVisible();
+  await expect(page.locator('.ab-simple-features')).toHaveCount(0);
+  await page.getByRole('navigation', { name: 'Product preview chapters' }).getByRole('link', { name: 'Activity' }).click();
+  await expect(page.getByRole('figure', { name: 'Illustrative activity history' })).toBeVisible();
+  expect(await page.locator('main').innerText().then(s=>s.trim().split(/\s+/).length)).toBeLessThan(450);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1)).toBe(true);
+  expect(await page.evaluate(()=>document.documentElement.scrollHeight > innerHeight*4)).toBe(true);
+  await expect(page.locator('html')).toHaveCSS('--ab-accent','#17658e');
+  await page.getByRole('button', { name:'Toggle theme' }).click();
+  await expect(page.locator('html')).toHaveCSS('--ab-accent','#8be3ef');
+  await page.goto('/demo');
+  await expect(page).toHaveURL(/\/#platform$/);
+});
+
+test('connection motion loops and can be paused', async ({ page }) => {
+  await page.setViewportSize({ width:1280,height:900 });
+  await page.emulateMedia({ reducedMotion:'no-preference' });
+  await page.goto('/');
+  const bridge = page.getByRole('figure', { name:'AI and workflows connect to apps through ActionBridge' });
+  await expect(bridge).toHaveAttribute('data-motion','running');
+  await expect(bridge.locator('.ab-bridge-signal').first()).toHaveCSS('animation-iteration-count','infinite');
+  await bridge.getByRole('button', {name:'Pause connection animation'}).click();
+  await expect(bridge).toHaveAttribute('data-motion','paused');
+  await bridge.getByRole('button', {name:'Resume connection animation'}).click();
+  await expect(bridge).toHaveAttribute('data-motion','running');
+  await page.setViewportSize({width:360,height:800});
+  await page.getByRole('figure',{name:'Illustrative activity history'}).scrollIntoViewIfNeeded();
+  await expect(bridge).toHaveAttribute('data-motion','paused');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1)).toBe(true);
+});
+
+test('landing scroll updates the workspace preview and captures public design screenshots', async ({page},testInfo)=>{
+  await page.setViewportSize({width:1440,height:900});
+  await page.emulateMedia({reducedMotion:'reduce',colorScheme:'light'});
+  await page.goto('/');
+  await page.locator('#security').evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));
+  await expect(page.getByRole('navigation',{name:'Product preview chapters'}).getByRole('link',{name:'Approvals'})).toHaveAttribute('aria-current','location');
+  await expect(page.getByRole('figure',{name:'Illustrative access policy'})).toBeVisible();
+  await page.locator('#activity').evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));
+  await expect(page.getByRole('figure',{name:'Illustrative activity history'})).toBeVisible();
+  await page.locator('#workflows').evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));
+  await expect(page.getByRole('figure',{name:'Illustrative workflow sequence'})).toBeVisible();
+  await page.evaluate(()=>window.scrollTo(0,0));
+  await page.screenshot({path:testInfo.outputPath('landing-desktop.png'),fullPage:true,animations:'disabled'});
+  await page.setViewportSize({width:1280,height:650});
+  await expect(page.getByRole('navigation',{name:'Product preview chapters'})).toBeHidden();
+  await expect(page.getByRole('figure',{name:'Illustrative access policy'})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+  await page.setViewportSize({width:390,height:844});
+  await expect(page.getByRole('navigation',{name:'Product preview chapters'})).toBeHidden();
+  await expect(page.getByRole('figure',{name:'Illustrative workflow sequence'})).toBeVisible();
+  await expect(page.getByRole('figure',{name:'Illustrative access policy'})).toBeVisible();
+  await expect(page.getByRole('figure',{name:'Illustrative activity history'})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+  await page.screenshot({path:testInfo.outputPath('landing-mobile.png'),fullPage:true,animations:'disabled'});
+});
+
+test('expanded landing explores providers, MCP access and setup without external requests', async ({page})=>{
+  await page.setViewportSize({width:1440,height:900});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.goto('/');
+  const catalog=page.getByRole('group',{name:'Explore integrations'});
+  await catalog.getByRole('button',{name:/Google Calendar/}).click();
+  await expect(page.locator('#connections').getByText('Check availability',{exact:true})).toBeVisible();
+  await catalog.getByRole('button',{name:/YouTube/}).click();
+  await expect(page.locator('#connections').getByText('Get statistics',{exact:true})).toBeVisible();
+  const gateway=page.getByRole('figure',{name:'AI access through ActionBridge'});
+  await expect(gateway).toBeVisible();
+  await expect(page.locator('#client-access').getByRole('button')).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'Ready to connect?'})).toHaveCount(0);
+  await expect(page.locator('#client-access').getByRole('link',{name:'Explore permissions'})).toHaveAttribute('href','#security');
+  await page.getByRole('link',{name:'Questions',exact:true}).click();
+  await expect(page).toHaveURL(/#questions/);
+  await page.getByText('Do I need an AI model to run a workflow?',{exact:true}).click();
+  await expect(page.getByText(/No. Workflow triggers, transforms/)).toBeVisible();
+  await page.setViewportSize({width:360,height:800});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+  await expect(page.getByRole('heading',{name:'Good to know.'})).toBeVisible();
+});
+
+
+test('unified authentication switches in place, preserves email and clears passwords and errors', async ({page})=>{
+  await page.setViewportSize({width:1440,height:900});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.goto('/login?next=%2Fworkflows');
+  await expect(page).toHaveURL(/\/auth\?mode=signin&next=%2Fworkflows/);
+  await page.getByLabel('Email address').fill('switch@example.com');
+  await page.locator('#login-password').fill('InvalidPassword123!');
+  await page.getByRole('button',{name:'Show password'}).click();
+  await expect(page.locator('#login-password')).toHaveAttribute('type','text');
+  await page.getByRole('button',{name:'Switch to sign up'}).click();
+  await expect(page).toHaveURL(/\/auth\?mode=signup&next=%2Fworkflows/);
+  await expect(page.getByLabel('Full name')).toBeVisible();
+  await expect(page.getByLabel('Email address')).toHaveValue('switch@example.com');
+  await expect(page.locator('#reg-password')).toHaveValue('');
+  await expect(page.locator('#reg-password')).toHaveAttribute('type','password');
+  await expect(page.locator('#reg-password')).toHaveAttribute('autocomplete','new-password');
+  await page.getByRole('button',{name:'Switch to sign in'}).click();
+  await expect(page.getByLabel('Full name')).toHaveCount(0);
+  await expect(page.locator('#login-password')).toHaveAttribute('autocomplete','current-password');
+  await page.locator('#login-password').fill('InvalidPassword123!');
+  await page.getByRole('form',{name:'Sign in'}).getByRole('button',{name:'Sign in',exact:true}).click();
+  await expect(page.locator('.ab-account-error')).toContainText('Invalid email or password');
+  await page.getByRole('button',{name:'Switch to sign up'}).click();
+  await expect(page.locator('.ab-account-error')).toHaveCount(0);
+  await expect(page.locator('#reg-password')).toHaveValue('');
+  await page.setViewportSize({width:360,height:800});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+  await expect(page.getByRole('heading',{name:'Create your ActionBridge account'})).toBeVisible();
+  await page.goto('/register');
+  await expect(page).toHaveURL(/\/auth\?mode=signup/);
+});
+
+test('account registration and subsequent login retain safe dashboard destination', async ({page})=>{
+  const email='auth-switch-'+Date.now()+'@actionbridge.dev';
+  await page.goto('/auth?mode=signup&next=%2Fworkflows');
+  await page.getByLabel('Full name').fill('Account Test');
+  await page.getByLabel('Email address').fill(email);
+  await page.locator('#reg-password').fill('AccountTestPassword123!');
+  await page.getByRole('button',{name:'Create account',exact:true}).click();
+  await expect(page).toHaveURL(/\/workflows$/);
+  await page.getByRole('link',{name:'Settings',exact:true}).click();
+  await page.getByRole('button',{name:'Sign out'}).click();
+  await expect(page).toHaveURL(/\/auth\?mode=signin/);
+  await page.goto('/auth?mode=signin&next=%2F%2Fevil.example');
+  await page.getByLabel('Email address').fill(email);
+  await page.locator('#login-password').fill('AccountTestPassword123!');
+  await page.getByRole('form',{name:'Sign in'}).getByRole('button',{name:'Sign in',exact:true}).click();
+  await expect(page).toHaveURL(/\/overview$/);
+});
+
+test('Google account entry is visible and honestly disabled without OAuth configuration',async({page})=>{await page.goto('/auth');const google=page.getByRole('button',{name:'Continue with Google'});await expect(google).toBeVisible();await expect(google).toBeDisabled();await expect(page.getByText('Google sign-in is not configured yet.')).toBeVisible();await page.getByRole('button',{name:'Switch to sign up'}).click();await expect(google).toBeVisible();});
+
+
+test('workspace overview has actionable setup, real metrics and a single desktop command entry', async ({page})=>{
+  await page.setViewportSize({width:1440,height:900});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.goto('/auth?mode=signup');
+  await page.getByLabel('Full name').fill('Workspace Review');
+  await page.getByLabel('Email address').fill('workspace-review-'+Date.now()+'@actionbridge.dev');
+  await page.locator('#reg-password').fill('WorkspaceReview123!');
+  await page.getByRole('button',{name:'Create account',exact:true}).click();
+  await expect(page).toHaveURL(/\/overview$/);
+  const setup=page.getByRole('region',{name:'Getting Started Checklist'});
+  await expect(setup.getByRole('progressbar')).toHaveAttribute('aria-valuenow','0');
+  await expect(setup.getByRole('link',{name:/Connect an app/})).toHaveAttribute('href','/integrations');
+  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 5')).toBeVisible();
+  await expect(page.getByRole('region',{name:'Recent executions'}).getByText('No executions yet')).toBeVisible();
+  await expect(page.getByRole('button',{name:/Search workspace/})).toHaveCount(1);
+  await page.getByRole('button',{name:'Toggle theme'}).click();
+  await expect(page.locator('html')).toHaveClass(/dark/);
+  await page.setViewportSize({width:390,height:844});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+  await page.getByRole('button',{name:'Open navigation'}).click();
+  await expect(page.getByRole('dialog',{name:'Navigation menu'})).toBeVisible();
+  await page.getByRole('dialog',{name:'Navigation menu'}).getByRole('link',{name:'Workflows',exact:true}).click();
+  await expect(page).toHaveURL(/\/workflows$/);
+  await expect(page.getByRole('heading',{name:'Workflows',exact:true})).toBeVisible();
 });

@@ -34,3 +34,22 @@ ActionBridge supports zero-downtime keyring rotation:
 - `GET /health` — Live PostgreSQL & Redis connectivity + latencies + MCP SDK version + registered provider/tool count.
 - `GET /ready` — Readiness probe (returns `503` if PostgreSQL is unreachable).
 - `GET /metrics` — Prometheus text counters (`actionbridge_http_requests_total`, `actionbridge_tool_executions_total`, `actionbridge_workflow_runs_total`).
+
+## Durable workflow dispatch
+
+In Redis mode the API and scheduler persist run rows, and the worker polls queued/retrying records every five seconds and submits stable BullMQ job IDs. Redis outages leave recoverable records in PostgreSQL; API requests never fall back to synchronous provider execution. A worker is required. Runs already marked running are deliberately not replayed automatically: inspect provider-side effects and reconcile interrupted executions before manually starting new runs. Queue completion without a terminal database record is treated as ambiguous. Real service fault injection remains a release gate.
+
+CI now starts real PostgreSQL 16 and Redis 7 service containers. The durable-services integration test verifies persistence before worker startup, failed dispatch recovery, real queue execution and one recorded execution. For local execution use dedicated disposable databases with `ACTIONBRIDGE_TEST_POSTGRES_URL` and `ACTIONBRIDGE_TEST_REDIS_URL`; do not point tests at production.
+
+Interrupted runs with stale heartbeats and missing/terminal queue jobs surface as `needs_review` in execution history. Inspect external provider activity before recording a review; recording it neither reverses nor retries a provider action. The 15-minute threshold is conservative and not proof that external effects are absent. An in-flight request cannot be forcibly undone.
+
+## Free hosted portfolio deployment
+
+Vercel hosts the Next.js frontend; a single free Render web service runs the API and worker using `node scripts/start-hosted.mjs`. This intentionally accepts cold starts and sleep-related scheduler delays. It is not an always-on or production SLA deployment. The Supabase application schema must be provisioned privately, with no Data API access for anonymous or authenticated Supabase roles. The launcher requires a TLS-verified PostgreSQL connection that honors the private schema search path, Redis, an encryption keyring and the frontend origin. It refuses to start on missing secrets or a wrong schema. Configure secrets directly in Render; never commit a connection string or encryption key. The API starts before the worker, avoiding competing initial migration processes. Provider OAuth credentials and signed webhook bindings are optional and must be configured separately before live integrations work.
+
+Hosted Supabase uses session pooling (port 5432) with verified TLS and explicit `SET search_path` for each new connection. Startup logs include a sanitized error code only, never the connection URI. `28P01` means password authentication failed; `AB_SCHEMA` means the private schema or migration marker is unavailable.
+
+For hosted Supabase, the launcher downloads the public Supabase Root 2021 CA over verified HTTPS from the Supabase certificate distribution endpoint, validates the CA identity and validity, and supplies `sslrootcert` with `verify-full` to both API and worker. TLS verification remains enabled; a CA download failure prevents startup. Certificate rotation requires reviewing the upstream CA identity.
+
+## Google account sign-in
+Create a Google Cloud OAuth Web application client with only openid, email and profile scopes. In Render, configure GOOGLE_SIGNIN_CLIENT_ID, GOOGLE_SIGNIN_CLIENT_SECRET, and GOOGLE_SIGNIN_REDIRECT_URI (the exact stable frontend origin followed by /api/auth/google/callback). Register that exact URI in Google Cloud. Do not place the secret in Vercel public variables or GitHub. The feature is disabled until configured. Preview origins redirect to the configured frontend before beginning OAuth. Google accounts use immutable verified subjects, with no automatic linking to existing password accounts. Google-only account deletion requires a recent (under five-minute) authenticated session and explicit confirmation. Google provider integration credentials remain separate. Only the OIDC identity is retained, never Google access or refresh tokens.

@@ -1,0 +1,85 @@
+name: Web quality checks
+
+on:
+  pull_request:
+    paths:
+      - 'apps/web/**'
+      - 'apps/api/**'
+      - 'apps/worker/**'
+      - 'packages/**'
+      - 'tests/**'
+      - 'package*.json'
+      - '.env.example'
+      - 'docker-compose.yml'
+      - 'scripts/**'
+      - 'playwright.config.ts'
+      - 'vitest.config.ts'
+      - '.github/workflows/ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: actionbridge-web-quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: actionbridge
+          POSTGRES_PASSWORD: actionbridge_test
+          POSTGRES_DB: actionbridge_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U actionbridge -d actionbridge_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      # Workspace packages publish declaration files during build; on a clean
+      # checkout, dependent workspaces cannot typecheck before that step.
+      - name: Validate hosted launcher syntax
+        run: node --check scripts/start-hosted.mjs
+      - name: Build all workspaces
+        run: npm run build
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Integration tests
+        env:
+          ACTIONBRIDGE_TEST_POSTGRES_URL: postgres://actionbridge:actionbridge_test@127.0.0.1:5432/actionbridge_test
+          ACTIONBRIDGE_TEST_REDIS_URL: redis://127.0.0.1:6379/15
+        run: npm test
+      - name: Install browser
+        run: npx playwright install --with-deps chromium
+      - name: Browser E2E tests
+        run: npm run test:e2e
+
+      - name: Upload public landing screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: landing-design-review
+          path: test-results/**/landing-*.png
+          if-no-files-found: ignore
+          retention-days: 7

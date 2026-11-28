@@ -82,8 +82,13 @@ export default function McpServerPage() {
   const [riskFilter, setRiskFilter] = useState<'all' | 'read' | 'write'>('all');
   const [setupTab, setSetupTab] = useState<'inspector' | 'json' | 'oauth'>('inspector');
   const [newTokenName, setNewTokenName] = useState('');
-  const [newTokenScope, setNewTokenScope] = useState<'mcp:tools' | 'mcp:read'>('mcp:tools');
+  const [newTokenScope, setNewTokenScope] = useState<'mcp:tools' | 'mcp:read'>('mcp:read');
   const [revealedToken, setRevealedToken] = useState<string | null>(null);
+  const [tokenDays, setTokenDays] = useState(30);
+  const [tokenProviders, setTokenProviders] = useState<string[]>([...ALL_PROVIDERS]);
+  const [creatingToken, setCreatingToken] = useState(false);
+  const [savingPolicy, setSavingPolicy] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -100,18 +105,22 @@ export default function McpServerPage() {
   };
 
   useEffect(() => {
-    loadAll().finally(() => setLoading(false));
+    loadAll().catch((err) => setError(err instanceof Error ? err.message : 'Unable to load MCP settings.')).finally(() => setLoading(false));
   }, []);
 
   const copyText = async (key: string, text: string) => {
-    await navigator.clipboard.writeText(text);
-    setCopiedKey(key);
-    toast.success('Copied to clipboard.');
-    setTimeout(() => setCopiedKey(null), 1600);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      toast.success('Copied to clipboard.');
+      setTimeout(() => setCopiedKey(null), 1600);
+    } catch { toast.error('Clipboard unavailable. Select and copy the text manually.'); }
   };
 
   const toggleEndpointSetting = async (patch: Partial<EndpointInfo>) => {
-    if (!endpoint) return;
+    if (!endpoint || savingPolicy) return;
+    if (patch.requireApprovalForWrites === false && !window.confirm('Allow writes without the endpoint-wide approval requirement? Individual tool approval policies still apply.')) return;
+    setSavingPolicy(true);
     const prevEndpoint = endpoint;
     setError(null);
     setEndpoint({ ...endpoint, ...patch });
@@ -127,20 +136,22 @@ export default function McpServerPage() {
       const msg = err instanceof ApiClientError ? err.message : 'Failed to update endpoint.';
       setError(msg);
       toast.error(msg);
-    }
+    } finally { setSavingPolicy(false); }
   };
 
   const toggleProviderAccess = async (provider: string) => {
     if (!endpoint) return;
-    const current = new Set(endpoint.allowedProviders);
+    const current = new Set(endpoint.allowedProviders.length ? endpoint.allowedProviders : ALL_PROVIDERS);
     if (current.has(provider)) current.delete(provider);
     else current.add(provider);
+    if (current.size === 0) { toast.error('Disable the endpoint to block all providers. An empty list means unrestricted access.'); return; }
     await toggleEndpointSetting({ allowedProviders: Array.from(current) });
   };
 
   const createToken = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTokenName.trim()) return;
+    if (!newTokenName.trim() || !endpoint || creatingToken || !tokenProviders.length || revealedToken) return;
+    setCreatingToken(true);
     setError(null);
     try {
       const res = await apiFetch<{ plainToken: string }>('/api/mcp/tokens', {
@@ -149,8 +160,8 @@ export default function McpServerPage() {
           endpointId: endpoint?.id,
           name: newTokenName.trim(),
           scopes: [newTokenScope],
-          allowedProviders: [],
-          expiresInDays: 90,
+          allowedProviders: tokenProviders,
+          expiresInDays: tokenDays,
         }),
       });
       setRevealedToken(res.plainToken);
@@ -161,10 +172,11 @@ export default function McpServerPage() {
       const msg = err instanceof ApiClientError ? err.message : 'Failed to create token.';
       setError(msg);
       toast.error(msg);
-    }
+    } finally { setCreatingToken(false); }
   };
 
   const revokeToken = async (id: string) => {
+    if (!window.confirm('Revoke this client token? New requests using it will be rejected.')) return;
     setError(null);
     try {
       await apiFetch(`/api/mcp/tokens/${id}`, { method: 'DELETE' });
@@ -181,6 +193,9 @@ export default function McpServerPage() {
     toolName: string,
     patch: { enabled?: boolean; requireApproval?: boolean }
   ) => {
+    if (savingPolicy) return;
+    if (patch.requireApproval === false && !window.confirm('Remove this tool-specific approval requirement? Endpoint-wide rules still apply.')) return;
+    setSavingPolicy(true);
     setError(null);
     const snapshot = tools;
     setTools((prev) => prev.map((t) => (t.name === toolName ? { ...t, ...patch } : t)));
@@ -197,11 +212,12 @@ export default function McpServerPage() {
       const msg = err instanceof ApiClientError ? err.message : 'Failed to update tool policy.';
       setError(msg);
       toast.error(msg);
-    }
+    } finally { setSavingPolicy(false); }
   };
 
   const runDiagnostics = async () => {
-    if (!endpoint) return;
+    if (!endpoint || checking) return;
+    setChecking(true);
     setError(null);
     try {
       const res = await apiFetch<{ diagnostics: DiagnosticsReport }>(
@@ -213,7 +229,7 @@ export default function McpServerPage() {
       const msg = err instanceof ApiClientError ? err.message : 'Diagnostics check failed.';
       setError(msg);
       toast.error(msg);
-    }
+    } finally { setChecking(false); }
   };
 
   const filteredTools = tools.filter((t) => {
@@ -259,22 +275,22 @@ export default function McpServerPage() {
     : '';
 
   return (
-    <div className="space-y-6">
+    <div className="ws-page space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">MCP Server</h1>
           <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-            Manage your authenticated Streamable HTTP endpoint, client access tokens, and per-tool
-            permissions.
+            Manage your endpoint, client tokens and tool permissions.
           </p>
         </div>
         <button
           type="button"
+          disabled={checking || !endpoint}
           onClick={runDiagnostics}
           className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-xs transition-colors hover:bg-indigo-500"
         >
           <Activity className="h-4 w-4" />
-          Run Diagnostics
+          {checking ? 'Checking…' : 'Run Diagnostics'}
         </button>
       </div>
 
@@ -310,6 +326,7 @@ export default function McpServerPage() {
               )}
               {copiedKey === 'newToken' ? 'Copied' : 'Copy Token'}
             </button>
+            <button type="button" onClick={() => setRevealedToken(null)} className="rounded-lg border border-emerald-600 px-3 py-1.5 text-xs font-semibold">Dismiss secret</button>
           </div>
         </div>
       )}
@@ -380,6 +397,7 @@ export default function McpServerPage() {
                 <span className="text-xs font-medium">Endpoint Enabled</span>
                 <ToggleSwitch
                   ariaLabel="Endpoint Enabled"
+                  disabled={savingPolicy}
                   checked={endpoint.enabled}
                   onChange={(checked) => void toggleEndpointSetting({ enabled: checked })}
                 />
@@ -391,6 +409,7 @@ export default function McpServerPage() {
                 </span>
                 <ToggleSwitch
                   ariaLabel="Require Approval for All Write / Destructive Tools"
+                  disabled={savingPolicy}
                   checked={endpoint.requireApprovalForWrites}
                   tone="amber"
                   onChange={(checked) =>
@@ -406,11 +425,13 @@ export default function McpServerPage() {
               </div>
               <div className="flex flex-wrap gap-2">
                 {ALL_PROVIDERS.map((p) => {
-                  const active = endpoint.allowedProviders.includes(p);
+                  const active = endpoint.allowedProviders.length === 0 || endpoint.allowedProviders.includes(p);
                   return (
                     <button
                       key={p}
                       type="button"
+                      disabled={savingPolicy}
+                      aria-pressed={active}
                       onClick={() => toggleProviderAccess(p)}
                       className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
                         active
@@ -521,6 +542,7 @@ export default function McpServerPage() {
               className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs dark:border-zinc-700 dark:bg-zinc-950"
             />
             <select
+              aria-label="Token permissions"
               value={newTokenScope}
               onChange={(e) => setNewTokenScope(e.target.value as 'mcp:tools' | 'mcp:read')}
               className="rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs dark:border-zinc-700 dark:bg-zinc-950"
@@ -528,12 +550,15 @@ export default function McpServerPage() {
               <option value="mcp:tools">Full Enabled Tools (mcp:tools)</option>
               <option value="mcp:read">Read-Only (mcp:read)</option>
             </select>
+            <label className="text-xs">Expires in <select aria-label="Token lifetime" value={tokenDays} onChange={(e) => setTokenDays(Number(e.target.value))} className="rounded-lg border border-zinc-300 bg-transparent px-2 py-1.5 dark:border-zinc-700">{[1,7,30,90,365].map((days) => <option key={days} value={days}>{days} days</option>)}</select></label>
+            <fieldset className="w-full rounded-lg border border-zinc-200 p-2 dark:border-zinc-800"><legend className="px-1 text-xs font-medium">Token provider access</legend><div className="flex flex-wrap gap-3">{ALL_PROVIDERS.map((p) => <label key={p} className="flex items-center gap-1 text-xs"><input type="checkbox" checked={tokenProviders.includes(p)} onChange={(e) => setTokenProviders((prev) => e.target.checked ? [...prev,p] : prev.filter((v) => v !== p))} />{p}</label>)}</div><p className="mt-1 text-xs text-zinc-500">Select at least one provider. Endpoint permissions also apply.</p></fieldset>
             <button
               type="submit"
-              className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+              disabled={creatingToken || !endpoint || !tokenProviders.length || !!revealedToken}
+              className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
             >
               <Plus className="h-3.5 w-3.5" />
-              Create Token
+              {creatingToken ? 'Creating…' : 'Create Token'}
             </button>
           </form>
         </div>
@@ -562,12 +587,14 @@ export default function McpServerPage() {
                   <tr key={tok.id}>
                     <td className="py-2.5 pr-4 font-medium">{tok.name}</td>
                     <td className="py-2.5 pr-4 font-mono text-zinc-500">{tok.tokenPrefix}...</td>
-                    <td className="py-2.5 pr-4 font-mono">{tok.scopes.join(', ')}</td>
+                    <td className="py-2.5 pr-4"><div className="font-mono">{tok.scopes.join(', ')}</div><div className="mt-1 text-zinc-500">{tok.allowedProviders.length ? tok.allowedProviders.join(', ') : 'All providers (legacy unrestricted)'}</div><div className="mt-1 text-zinc-500">Expires: {tok.expiresAt ? new Date(tok.expiresAt).toLocaleDateString() : 'No expiry'}</div></td>
                     <td className="py-2.5 pr-4">
                       {tok.revokedAt ? (
                         <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-rose-600 dark:text-rose-400">
                           Revoked
                         </span>
+                      ) : tok.expiresAt && new Date(tok.expiresAt).getTime() <= Date.now() ? (
+                        <span className="rounded-full bg-zinc-500/15 px-2 py-0.5 text-zinc-600 dark:text-zinc-400">Expired</span>
                       ) : (
                         <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-emerald-700 dark:text-emerald-300">
                           Active
@@ -691,6 +718,7 @@ export default function McpServerPage() {
                   <td className="py-2.5 pr-4">
                     <ToggleSwitch
                       ariaLabel={`Enable ${t.name}`}
+                      disabled={savingPolicy}
                       checked={t.enabled}
                       onChange={(checked) => void updateToolPolicy(t.name, { enabled: checked })}
                     />
@@ -698,6 +726,7 @@ export default function McpServerPage() {
                   <td className="py-2.5">
                     <ToggleSwitch
                       ariaLabel={`Require approval for ${t.name}`}
+                      disabled={savingPolicy}
                       checked={t.requireApproval}
                       tone="amber"
                       onChange={(checked) =>

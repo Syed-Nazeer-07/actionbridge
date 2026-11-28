@@ -37,7 +37,8 @@ const loginSchema = z.object({
 });
 
 const deleteAccountSchema = z.object({
-  password: z.string().min(1).max(200),
+  password: z.string().min(1).max(200).optional(),
+  confirmGoogleDeletion: z.literal(true).optional(),
 });
 
 export async function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext) {
@@ -198,8 +199,9 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext) 
       .where(eq(mcpEndpoints.userId, auth.user.id))
       .limit(1);
 
+    const [method] = await ctx.db.select({ googleSubject: users.googleSubject }).from(users).where(eq(users.id,auth.user.id)).limit(1);
     return reply.send({
-      user: auth.user,
+      user: {...auth.user, signInMethod: method?.googleSubject ? 'google' : 'password'},
       csrfToken: auth.session.csrfToken,
       defaultEndpoint: endpoint ?? null,
     });
@@ -274,11 +276,15 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext) 
       .where(eq(users.id, auth.user.id))
       .limit(1);
 
-    if (!user || !(await verifyPassword(parsed.data.password, user.passwordHash))) {
+    const [currentSession] = await ctx.db.select({createdAt:sessions.createdAt}).from(sessions).where(eq(sessions.id,auth.session.id)).limit(1);
+    const valid = user?.googleSubject && user.passwordHash === 'google-only'
+      ? parsed.data.confirmGoogleDeletion === true && !!currentSession && Date.now()-currentSession.createdAt.getTime() < 5*60*1000
+      : !!user && !!parsed.data.password && await verifyPassword(parsed.data.password,user.passwordHash);
+    if (!user || !valid) {
       throw new AppError({
         code: 'UNAUTHORIZED',
         statusCode: 401,
-        safeMessage: 'Incorrect password confirmation.',
+        safeMessage: user?.googleSubject ? 'Sign out and sign in with Google again before deleting your account.' : 'Incorrect password confirmation.',
       });
     }
 

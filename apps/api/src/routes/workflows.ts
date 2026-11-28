@@ -2,9 +2,11 @@ import { and, desc, eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { workflows, workflowRuns, workflowStepRuns } from '@actionbridge/db';
-import { AppError, PROVIDER_IDS } from '@actionbridge/shared';
+import { AppError, PROVIDER_IDS, redactString, redactSecrets } from '@actionbridge/shared';
 import {
   computeNextRunAt,
+  evaluateConditions,
+  resolveTemplateValue,
   isValidCronExpression,
   WORKFLOW_TEMPLATES,
 } from '@actionbridge/workflows';
@@ -24,6 +26,7 @@ const workflowStepSchema = z.discriminatedUnion('type', [
     type: z.literal('action'),
     provider: z.enum(PROVIDER_IDS),
     toolName: z.string().min(1),
+    allowAutomatedWrite: z.boolean().optional(),
     inputMapping: z.record(z.string(), z.unknown()).default({}),
   }),
   z.object({
@@ -59,10 +62,100 @@ const createWorkflowSchema = z.object({
     .default({ maxAttempts: 3, backoffMs: 1000, backoffType: 'exponential' }),
 });
 
-const updateWorkflowSchema = createWorkflowSchema.partial();
+// Zod defaults in a create schema can materialize absent PATCH keys.
+ // Keep every absent field absent, so pausing a workflow cannot reset its configuration.
+const updateWorkflowSchema = z.object({
+  name: z.string().trim().min(1).max(160).optional(),
+  description: z.string().max(1000).optional(),
+  enabled: z.boolean().optional(),
+  paused: z.boolean().optional(),
+  triggerType: z.enum(['manual', 'schedule', 'webhook_github', 'webhook_slack']).optional(),
+  triggerConfig: z.record(z.string(), z.unknown()).optional(),
+  steps: z.array(workflowStepSchema).min(1).max(20).optional(),
+  retryPolicy: z.object({
+    maxAttempts: z.number().int().min(1).max(10),
+    backoffMs: z.number().int().min(10).max(60_000),
+    backoffType: z.enum(['exponential', 'fixed']),
+  }).optional(),
+});
+
+function validateSteps(steps: z.infer<typeof workflowStepSchema>[], ctx: ApiContext, preview = false): void {
+  const seen = new Set<string>();
+  for (const step of steps) {
+    if (!/^[A-Za-z0-9_-]+$/.test(step.id) || ['__proto__', 'constructor', 'prototype'].includes(step.id) || seen.has(step.id)) {
+      throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Workflow step IDs must be unique, safe identifiers.' });
+    }
+    seen.add(step.id);
+    if (step.type !== 'action') continue;
+    const tool = ctx.registry.getTool(step.toolName);
+    if (!tool || tool.provider !== step.provider) {
+      throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: `Unknown or mismatched provider tool in step "${step.id}".` });
+    }
+    if (tool.actionType === 'destructive' || (!preview && tool.actionType === 'write' && step.allowAutomatedWrite !== true)) {
+      throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Destructive tools are not available in workflows; write steps require explicit allowAutomatedWrite: true.' });
+    }
+    if (Object.hasOwn(step.inputMapping, '_approvalId') || Object.hasOwn(step.inputMapping, '_idempotencyKey')) {
+      throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Workflow action mappings cannot set internal execution metadata.' });
+    }
+  }
+}
 
 export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiContext) {
   const allowedOrigins = getAllowedOrigins(ctx.env);
+
+  // Side-effect-free preview: stop at the first reachable provider action.
+  // Never invoke a provider, fabricate its output, or persist an execution.
+  app.post('/api/workflows/preview', { bodyLimit: 32768 }, async (request, reply) => {
+    const auth = await requireSession(request, ctx.db);
+    verifyCsrfRequest(request, auth.session, allowedOrigins);
+    const parsed = z.object({
+      steps: z.array(workflowStepSchema).min(1).max(20),
+      payload: z.record(z.string(), z.unknown()).default({}),
+    }).safeParse(request.body);
+    if (!parsed.success) throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Invalid preview steps or sample payload.' });
+    validateSteps(parsed.data.steps, ctx, true);
+    const outputs: Record<string, unknown> = Object.create(null);
+    const results: Array<{ id: string; name: string; status: string; detail?: unknown }> = [];
+    let stopped = false;
+    let skipNext = false;
+    const checkSize = (value: unknown) => {
+      if (JSON.stringify(value).length > 65536) throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Preview output exceeds the 64 KiB character budget.' });
+    };
+    for (const step of parsed.data.steps) {
+      if (stopped || skipNext) {
+        results.push({ id: step.id, name: step.name, status: stopped ? 'not_evaluated' : 'skipped' });
+        skipNext = false;
+        continue;
+      }
+      const context = { trigger: parsed.data.payload, steps: outputs };
+      checkSize(context);
+      if (step.type === 'condition') {
+        const passed = evaluateConditions(step.rules, step.matchMode, context);
+        outputs[step.id] = { passed };
+        results.push({ id: step.id, name: step.name, status: passed ? 'condition_true' : 'condition_false', detail: { passed } });
+        if (!passed) {
+          if (step.onFalse === 'halt') stopped = true;
+          else skipNext = true;
+        }
+        continue;
+      }
+      const template = step.type === 'action' ? step.inputMapping : step.outputTemplate;
+      if ((JSON.stringify(template).match(/\{\{/g) ?? []).length > 100) throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Preview supports at most 100 variable references per step.' });
+      const mapped = resolveTemplateValue(template, context);
+      checkSize(mapped);
+      if (step.type === 'action') {
+        const tool = ctx.registry.getTool(step.toolName)!;
+        const input = tool.inputSchema.safeParse(mapped);
+        results.push({ id: step.id, name: step.name, status: input.success ? 'action_not_executed' : 'invalid_action_input', detail: input.success ? redactSecrets(mapped) : { issues: input.error.issues.map((issue: z.ZodIssue) => ({ path: issue.path.join('.'), code: issue.code })) } });
+        stopped = true;
+      } else {
+        outputs[step.id] = { data: mapped };
+        checkSize(outputs);
+        results.push({ id: step.id, name: step.name, status: 'transformed', detail: redactSecrets(mapped) });
+      }
+    }
+    return reply.send({ mode: 'preview', providerCalls: 0, steps: results });
+  });
 
   app.get('/api/workflows/templates', async (request, reply) => {
     await requireSession(request, ctx.db);
@@ -94,15 +187,7 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
       });
     }
 
-    for (const step of parsed.data.steps) {
-      if (step.type === 'action' && !ctx.registry.getTool(step.toolName)) {
-        throw new AppError({
-          code: 'VALIDATION_ERROR',
-          statusCode: 400,
-          safeMessage: `Unknown tool "${step.toolName}" in step "${step.id}".`,
-        });
-      }
-    }
+    validateSteps(parsed.data.steps, ctx);
 
     let nextRunAt: Date | null = null;
     if (parsed.data.triggerType === 'schedule') {
@@ -164,6 +249,8 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
       });
     }
 
+    if (parsed.data.steps !== undefined) validateSteps(parsed.data.steps, ctx);
+
     const nextTriggerType = parsed.data.triggerType ?? existing.triggerType;
     const nextTriggerConfig = parsed.data.triggerConfig ?? existing.triggerConfig;
     let nextRunAt = existing.nextRunAt;
@@ -176,7 +263,7 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
           safeMessage: 'Invalid 5-field cron expression.',
         });
       }
-      nextRunAt = computeNextRunAt(cron);
+      if (parsed.data.triggerType !== undefined || parsed.data.triggerConfig !== undefined || parsed.data.paused === false || parsed.data.enabled === true || !existing.nextRunAt) nextRunAt = computeNextRunAt(cron);
     } else {
       nextRunAt = null;
     }
@@ -251,11 +338,14 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
       });
     }
 
-    const body = (request.body ?? {}) as { payload?: Record<string, unknown> };
+    const body = z.object({ payload: z.record(z.string(), z.unknown()).optional() }).safeParse(request.body ?? {});
+    if (!body.success) {
+      throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Workflow trigger payload must be a JSON object.' });
+    }
     const { run } = await ctx.workflowEngine.enqueueRun({
       workflow,
       triggerSource: 'manual',
-      triggerPayload: body.payload ?? {},
+      triggerPayload: body.data.payload ?? {},
     });
 
     await ctx.dispatchWorkflowRun({
@@ -283,6 +373,25 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
       run: latestRun ?? run,
       steps: stepRuns,
     });
+  });
+
+  app.post('/api/workflows/:id/runs/:runId/reconcile', async (request, reply) => {
+    const auth = await requireSession(request, ctx.db);
+    verifyCsrfRequest(request, auth.session, allowedOrigins);
+    const params = z.object({ id: z.uuid(), runId: z.uuid() }).safeParse(request.params);
+    const body = z.object({ note: z.string().trim().min(10).max(2000), confirmReviewed: z.literal(true) }).safeParse(request.body);
+    if (!params.success || !body.success) {
+      throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Confirm that external effects were reviewed and provide a reconciliation note (10–2000 characters).' });
+    }
+    const { id, runId } = params.data;
+    const filter = and(eq(workflowRuns.id, runId), eq(workflowRuns.workflowId, id), eq(workflowRuns.userId, auth.user.id));
+    const [existing] = await ctx.db.select({ status: workflowRuns.status }).from(workflowRuns).where(filter).limit(1);
+    if (!existing) throw new AppError({ code: 'NOT_FOUND', statusCode: 404, safeMessage: 'Workflow run not found.' });
+    const [updated] = await ctx.db.update(workflowRuns).set({
+      status: 'reconciled', reconciledAt: new Date(), reconciliationNote: redactString(body.data.note),
+    }).where(and(filter, eq(workflowRuns.status, 'needs_review'))).returning();
+    if (!updated) throw new AppError({ code: 'IDEMPOTENCY_CONFLICT', statusCode: 409, safeMessage: 'Only runs requiring review can be reconciled.' });
+    return reply.send({ run: updated });
   });
 
   app.get('/api/workflows/:id/runs', async (request, reply) => {

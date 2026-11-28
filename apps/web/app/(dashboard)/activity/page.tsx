@@ -35,6 +35,7 @@ const STATUS_BADGE: Record<string, string> = {
 export default function ActivityPage() {
   const { toast } = useToast();
   const [logs, setLogs] = useState<ExecutionLogItem[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [provider, setProvider] = useState('all');
   const [status, setStatus] = useState('all');
   const [source, setSource] = useState('all');
@@ -47,6 +48,7 @@ export default function ActivityPage() {
   const loadLogs = useCallback(
     async (isRefresh = false) => {
       if (isRefresh) setRefreshing(true);
+      setLoadError(null);
       try {
         const params = new URLSearchParams({
           provider,
@@ -57,6 +59,8 @@ export default function ActivityPage() {
         });
         const res = await apiFetch<{ logs: ExecutionLogItem[] }>(`/api/activity?${params.toString()}`);
         setLogs(res.logs);
+      } catch (error) {
+        setLoadError(error instanceof Error ? error.message : 'Unable to load activity.');
       } finally {
         if (isRefresh) setRefreshing(false);
       }
@@ -78,21 +82,22 @@ export default function ActivityPage() {
     setQuery('');
   };
 
-  const copyCorrelation = (correlationId: string) => {
-    void navigator.clipboard?.writeText(correlationId);
-    setCopiedId(correlationId);
-    toast.success('Correlation ID copied.');
-    setTimeout(() => setCopiedId(null), 1500);
+  const copyCorrelation = async (correlationId: string) => {
+    try {
+      await navigator.clipboard.writeText(correlationId);
+      setCopiedId(correlationId);
+      toast.success('Correlation ID copied.');
+      setTimeout(() => setCopiedId(null), 1500);
+    } catch { toast.error('Clipboard unavailable. Select and copy the correlation ID manually.'); }
   };
 
   return (
-    <div className="space-y-6">
+    <div className="ws-page space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Activity Log</h1>
           <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-            Auditable execution history across MCP clients, Tool Explorer, and Workflows. All
-            tokens and secrets are automatically redacted.
+            Review execution history across your tools. Secrets are redacted.
           </p>
         </div>
 
@@ -174,6 +179,7 @@ export default function ActivityPage() {
         )}
       </div>
 
+      {loadError && <div role="alert" className="ab-panel p-4 text-sm text-rose-600 dark:text-rose-300">{loadError} <button type="button" onClick={() => void loadLogs(true)} className="ml-2 underline">Retry</button></div>}
       {loading ? (
         <PageSkeleton rows={4} />
       ) : logs.length === 0 ? (

@@ -246,7 +246,7 @@ describe('All 5 Provider Integrations, OAuth PKCE & Token Refresh', () => {
         );
       }
 
-      if (url === 'https://example.com/clip.mp4') {
+      if (url === 'https://93.184.216.34/clip.mp4') {
         return new Response(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]), {
           status: 200,
           headers: { 'Content-Type': 'video/mp4', 'Content-Length': '8' },
@@ -369,7 +369,7 @@ describe('All 5 Provider Integrations, OAuth PKCE & Token Refresh', () => {
 
     const bundle = await createTestServer({
       fetchImpl: mockFetch,
-      envOverrides: { ALLOWED_MEDIA_HOSTS: 'example.com' },
+      envOverrides: { ALLOWED_MEDIA_HOSTS: '93.184.216.34' },
     });
 
     try {
@@ -461,7 +461,7 @@ describe('All 5 Provider Integrations, OAuth PKCE & Token Refresh', () => {
       const ytUpload = await bundle.server.ctx.toolEngine.executeTool({
         userId: user.userId,
         toolName: 'youtube_upload_video',
-        rawArguments: { title: 'Private Upload', mediaUrl: 'https://example.com/clip.mp4' },
+        rawArguments: { title: 'Private Upload', mediaUrl: 'https://93.184.216.34/clip.mp4' },
         source: 'workflow',
         skipApprovalGate: true,
       });

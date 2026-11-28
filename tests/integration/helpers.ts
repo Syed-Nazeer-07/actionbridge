@@ -11,8 +11,10 @@ export interface TestServerBundle {
 export async function createTestServer(options?: {
   fetchImpl?: typeof fetch;
   envOverrides?: Record<string, string>;
+  databaseUrl?: string;
+  queueDriver?: 'redis' | 'memory';
 }): Promise<TestServerBundle> {
-  const dbHandle = await createDatabase('pglite://memory');
+  const dbHandle = await createDatabase(options?.databaseUrl ?? 'pglite://memory');
   await runMigrations(dbHandle);
 
   const env: NodeJS.ProcessEnv = {
@@ -40,7 +42,7 @@ export async function createTestServer(options?: {
     dbHandle,
     fetchImpl: options?.fetchImpl,
     env,
-    queueDriver: 'memory',
+    queueDriver: options?.queueDriver ?? 'memory',
     loggerLevel: 'silent',
   });
 

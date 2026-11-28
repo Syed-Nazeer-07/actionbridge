@@ -78,6 +78,8 @@ export class WorkflowScheduler {
 
         if (!deduplicated) {
           enqueued += 1;
+          // In Redis mode the durable dispatcher owns queue submission.
+          if (this.queueManager.durableDispatchEnabled) continue;
           await this.queueManager.enqueueRun(
             {
               runId: run.id,

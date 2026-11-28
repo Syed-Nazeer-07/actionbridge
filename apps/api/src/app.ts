@@ -2,7 +2,6 @@ import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
-import { Queue } from 'bullmq';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { Redis } from 'ioredis';
 import { createDatabase, runMigrations, type DatabaseHandle } from '@actionbridge/db';
@@ -16,6 +15,7 @@ import { MetricsCollector } from './metrics.js';
 import { registerActivityRoutes } from './routes/activity.js';
 import { registerApprovalRoutes } from './routes/approvals.js';
 import { registerAuthRoutes } from './routes/auth.js';
+import { registerGoogleSigninRoutes } from './routes/google-signin.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerIntegrationRoutes } from './routes/integrations.js';
 import { registerMcpRoutes } from './routes/mcp.js';
@@ -68,20 +68,17 @@ export async function createApiServer(
   const metrics = new MetricsCollector();
 
   let redisConn: Redis | null = null;
-  let workflowQueue: Queue | null = null;
 
   if (queueDriver === 'redis') {
     const redisUrl = env.REDIS_URL ?? 'redis://127.0.0.1:6379';
     redisConn = new Redis(redisUrl, {
-      maxRetriesPerRequest: null,
+      maxRetriesPerRequest: 1,
+      enableOfflineQueue: false,
       lazyConnect: true,
       connectTimeout: 2000,
     });
     try {
       await redisConn.connect();
-      workflowQueue = new Queue('actionbridge-workflow-runs', {
-        connection: redisConn as any,
-      });
     } catch {
       // Keep redisConn reference so /health honestly reports Redis disconnected
     }
@@ -103,26 +100,12 @@ export async function createApiServer(
     getApiBaseUrl: () =>
       (dynamicPortBaseUrl ?? env.API_BASE_URL ?? 'http://127.0.0.1:4000').replace(/\/$/, ''),
     getAppBaseUrl: () => (env.APP_BASE_URL ?? 'http://127.0.0.1:3000').replace(/\/$/, ''),
-    dispatchWorkflowRun: async ({ runId, workflowId, userId, maxAttempts, backoffMs }) => {
-      if (queueDriver === 'redis' && workflowQueue && redisConn?.status === 'ready') {
-        await workflowQueue.add(
-          'execute-workflow-run',
-          { runId, workflowId, userId },
-          {
-            jobId: runId,
-            attempts: maxAttempts ?? 3,
-            backoff: {
-              type: 'exponential',
-              delay: backoffMs ?? 1000,
-            },
-            removeOnComplete: 500,
-            removeOnFail: 1000,
-          }
-        );
-        return;
-      }
+    dispatchWorkflowRun: async ({ runId, maxAttempts, backoffMs }) => {
+      // The persisted workflow run is the durable dispatch record. Redis mode
+      // never runs provider actions in the API process. The worker polls the DB.
+      if (queueDriver === 'redis') return;
 
-      // Synchronous bounded retry execution when running in memory mode or without Redis worker
+      // Synchronous execution is deliberately confined to local/test memory mode.
       const attempts = maxAttempts ?? 3;
       const baseDelay = Math.min(backoffMs ?? 50, 250);
       for (let i = 1; i <= attempts; i++) {
@@ -157,6 +140,7 @@ export async function createApiServer(
     trustProxy: true,
     bodyLimit: 4 * 1024 * 1024,
     logger: {
+      serializers: { req(request: { method?:string; url?:string }) { return { method:request.method, url:request.url?.split('?')[0] }; } },
       level: options.loggerLevel ?? env.LOG_LEVEL ?? (env.NODE_ENV === 'test' ? 'silent' : 'info'),
       redact: {
         paths: [
@@ -248,6 +232,7 @@ export async function createApiServer(
 
   await registerHealthRoutes(app, ctx);
   await registerAuthRoutes(app, ctx);
+  await registerGoogleSigninRoutes(app, ctx);
   await registerIntegrationRoutes(app, ctx);
   await registerMcpRoutes(app, ctx);
   await registerToolRoutes(app, ctx);
@@ -261,7 +246,6 @@ export async function createApiServer(
     ctx,
     close: async () => {
       await app.close().catch(() => undefined);
-      if (workflowQueue) await workflowQueue.close().catch(() => undefined);
       if (redisConn) await redisConn.quit().catch(() => undefined);
       if (!options.dbHandle) {
         await dbHandle.close().catch(() => undefined);

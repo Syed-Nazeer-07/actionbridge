@@ -1,37 +1,9 @@
 export function ActionBridgeLogo({ className = 'h-7 w-7' }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 32 32"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      className={className}
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id="ab-grad" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#6366F1" />
-          <stop offset="100%" stopColor="#8B5CF6" />
-        </linearGradient>
-      </defs>
-      <rect width="32" height="32" rx="8" fill="url(#ab-grad)" />
-      <path
-        d="M7.5 21C7.5 14.925 11.306 10 16 10C20.694 10 24.5 14.925 24.5 21"
-        stroke="white"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-      />
-      <path
-        d="M11 21H21"
-        stroke="white"
-        strokeOpacity="0.65"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-      />
-      <circle cx="7.5" cy="21" r="2.3" fill="white" />
-      <circle cx="16" cy="10" r="2.3" fill="white" />
-      <circle cx="24.5" cy="21" r="2.3" fill="white" />
-    </svg>
-  );
+  return <svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" className={className} aria-hidden="true">
+    <rect width="40" height="40" rx="6" fill="#111722" />
+    <path d="M8 27V13h6l12 14h6V13" stroke="#edf4fa" strokeWidth="3.2" strokeLinejoin="round" strokeLinecap="square" />
+    <path d="M8 27h8M24 13h8" stroke="#8be3ef" strokeWidth="3.2" strokeLinecap="square" />
+  </svg>;
 }
 
 export function ProviderIcon({

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { PageSkeleton } from '@/components/Skeleton';
+import { WorkflowStepEditor } from '@/components/WorkflowStepEditor';
 import { useToast } from '@/components/ToastProvider';
 import { ApiClientError, apiFetch } from '@/lib/api';
 
@@ -47,6 +48,8 @@ interface WorkflowRunItem {
   attempt: number;
   errorMessage: string | null;
   createdAt: string;
+  reconciledAt?: string | null;
+  reconciliationNote?: string | null;
   steps: Array<{
     stepId: string;
     stepType: string;
@@ -90,7 +93,7 @@ const TRIGGER_LABELS: Record<string, string> = {
 
 const STEP_TYPE_STYLES: Record<string, string> = {
   transform: 'border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300',
-  tool: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+  action: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
   condition: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
   delay: 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300',
 };
@@ -102,6 +105,14 @@ export default function WorkflowsPage() {
   const [runsByWorkflow, setRunsByWorkflow] = useState<Record<string, WorkflowRunItem[]>>({});
   const [openRuns, setOpenRuns] = useState<Record<string, boolean>>({});
   const [showBuilder, setShowBuilder] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [samplePayload, setSamplePayload] = useState('{"note":"Sample event"}');
+  const [runPayloadId, setRunPayloadId] = useState<string | null>(null);
+  const [manualPayload, setManualPayload] = useState('{"note":"Manual run from ActionBridge UI"}');
+  const [preview, setPreview] = useState<Array<{ id: string; name: string; status: string; detail?: unknown }> | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [retryPolicy, setRetryPolicy] = useState({ maxAttempts: 3, backoffMs: 1000, backoffType: 'exponential' });
 
   // Builder state
   const [name, setName] = useState('');
@@ -130,6 +141,9 @@ export default function WorkflowsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [runningId, setRunningId] = useState<string | null>(null);
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
+  const [reviewConfirmed, setReviewConfirmed] = useState<Record<string, boolean>>({});
+  const [reconcilingId, setReconcilingId] = useState<string | null>(null);
 
   const loadAll = async () => {
     const [wfRes, tplRes] = await Promise.all([
@@ -148,14 +162,58 @@ export default function WorkflowsPage() {
       .finally(() => setLoading(false));
   }, []);
 
+  const resetConsent = (steps: unknown[]) => steps.map((step) => {
+    if (step && typeof step === 'object' && (step as Record<string, unknown>).type === 'action') return { ...step, allowAutomatedWrite: false };
+    return step;
+  });
+  useEffect(() => { setPreview(null); setPreviewError(null); }, [stepsJson, samplePayload]);
+
+  const openNewWorkflow = () => {
+    setEditingId(null);
+    setName('');
+    setDescription('');
+    setTriggerType('manual');
+    setTriggerConfigJson('{}');
+    setStepsJson(JSON.stringify([{ id: 'format', name: 'Format Payload', type: 'transform', outputTemplate: { message: 'Triggered at {{trigger.note}}' } }], null, 2));
+    setRetryPolicy({ maxAttempts: 3, backoffMs: 1000, backoffType: 'exponential' });
+    setShowBuilder(true);
+  };
+  const editWorkflow = (wf: WorkflowItem) => {
+    setEditingId(wf.id);
+    setName(wf.name);
+    setDescription(wf.description);
+    setTriggerType(wf.triggerType as WorkflowTemplate['triggerType']);
+    setTriggerConfigJson(JSON.stringify(wf.triggerConfig, null, 2));
+    setStepsJson(JSON.stringify(resetConsent(wf.steps), null, 2));
+    setRetryPolicy(wf.retryPolicy);
+    setShowBuilder(true);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
   const loadTemplateIntoBuilder = (tpl: WorkflowTemplate) => {
+    setEditingId(null);
+    setRetryPolicy(tpl.retryPolicy);
     setName(tpl.name);
     setDescription(tpl.description);
     setTriggerType(tpl.triggerType);
     setTriggerConfigJson(JSON.stringify(tpl.triggerConfig, null, 2));
-    setStepsJson(JSON.stringify(tpl.steps, null, 2));
+    setStepsJson(JSON.stringify(resetConsent(tpl.steps), null, 2));
     setShowBuilder(true);
     toast.info(`Loaded "${tpl.name}" template.`);
+  };
+
+  const previewWorkflow = async () => {
+    setPreviewBusy(true);
+    setPreviewError(null);
+    setPreview(null);
+    try {
+      const response = await apiFetch<{ steps: Array<{ id: string; name: string; status: string; detail?: unknown }> }>('/api/workflows/preview', {
+        method: 'POST', body: JSON.stringify({ steps: JSON.parse(stepsJson), payload: JSON.parse(samplePayload) }),
+      });
+      setPreview(response.steps);
+    } catch (error) {
+      setPreviewError(error instanceof Error ? error.message : 'Unable to preview workflow.');
+    } finally { setPreviewBusy(false); }
   };
 
   const createWorkflow = async (e: React.FormEvent) => {
@@ -166,20 +224,22 @@ export default function WorkflowsPage() {
     try {
       const triggerConfig = JSON.parse(triggerConfigJson || '{}');
       const steps = JSON.parse(stepsJson || '[]');
-      await apiFetch('/api/workflows', {
-        method: 'POST',
+      await apiFetch(editingId ? `/api/workflows/${editingId}` : '/api/workflows', {
+        method: editingId ? 'PATCH' : 'POST',
         body: JSON.stringify({
           name,
           description,
           triggerType,
           triggerConfig,
           steps,
+          retryPolicy,
         }),
       });
       setShowBuilder(false);
       setName('');
       setDescription('');
-      setMessage('Workflow created.');
+      setMessage(editingId ? 'Workflow updated.' : 'Workflow created.');
+      setEditingId(null);
       toast.success('Workflow saved.');
       await loadAll();
     } catch (err) {
@@ -212,6 +272,19 @@ export default function WorkflowsPage() {
     }
   };
 
+  const reconcileRun = async (workflowId: string, runId: string) => {
+    setReconcilingId(runId);
+    try {
+      await apiFetch(`/api/workflows/${workflowId}/runs/${runId}/reconcile`, {
+        method: 'POST', body: JSON.stringify({ note: reviewNotes[runId], confirmReviewed: reviewConfirmed[runId] === true }),
+      });
+      toast.success('Review recorded. No actions were replayed.');
+      await loadRuns(workflowId);
+    } catch (err) {
+      toast.error(err instanceof ApiClientError ? err.message : 'Unable to record reconciliation.');
+    } finally { setReconcilingId(null); }
+  };
+
   const loadRuns = async (workflowId: string, forceOpen = true) => {
     const res = await apiFetch<{ runs: WorkflowRunItem[] }>(`/api/workflows/${workflowId}/runs`);
     setRunsByWorkflow((prev) => ({ ...prev, [workflowId]: res.runs }));
@@ -229,7 +302,10 @@ export default function WorkflowsPage() {
     await loadRuns(workflowId, true);
   };
 
-  const runNow = async (wf: WorkflowItem) => {
+  const runNow = async (wf: WorkflowItem, payload: Record<string, unknown> = { note: 'Manual run from ActionBridge UI' }) => {
+    if (runningId) return;
+    if (wf.steps.some((step) => step && typeof step === 'object' && (step as Record<string, unknown>).allowAutomatedWrite === true) && !window.confirm('Run this workflow with authorized provider writes? This may change external resources.')) return;
+    setRunPayloadId(null);
     setError(null);
     setMessage(null);
     setRunningId(wf.id);
@@ -238,11 +314,13 @@ export default function WorkflowsPage() {
         `/api/workflows/${wf.id}/run`,
         {
           method: 'POST',
-          body: JSON.stringify({ payload: { note: 'Manual run from ActionBridge UI' } }),
+          body: JSON.stringify({ payload }),
         }
       );
-      setMessage(`Workflow run ${res.run.id.slice(0, 8)} finished with status: ${res.run.status}`);
-      toast.success(`Run completed (${res.run.status}).`);
+      setMessage(`Workflow run ${res.run.id.slice(0, 8)} · ${res.run.status}`);
+      if (res.run.status === 'succeeded') toast.success('Run completed.');
+      else if (res.run.status === 'failed') toast.error('Run failed. Review the execution history.');
+      else toast.info('Run accepted. Refresh execution history to follow its progress.');
       await loadRuns(wf.id, true);
       await loadAll();
     } catch (err) {
@@ -254,7 +332,13 @@ export default function WorkflowsPage() {
     }
   };
 
+  const runCustom = (wf: WorkflowItem) => {
+    try { const payload: unknown = JSON.parse(manualPayload); if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Expected object'); void runNow(wf, payload as Record<string, unknown>); }
+    catch { toast.error('Provide a valid JSON object as the run payload.'); }
+  };
+
   const deleteWorkflow = async (id: string, wfName: string) => {
+    if (!window.confirm(`Delete "${wfName}" and its execution history? This cannot be undone.`)) return;
     setError(null);
     try {
       await apiFetch(`/api/workflows/${id}`, { method: 'DELETE' });
@@ -268,18 +352,17 @@ export default function WorkflowsPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="ws-page space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Workflows</h1>
           <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-            Deterministic multi-step automations powered by manual triggers, cron schedules, and
-            verified webhooks—no LLM required.
+            Build and manage event-driven or scheduled automations.
           </p>
         </div>
         <button
           type="button"
-          onClick={() => setShowBuilder((v) => !v)}
+          onClick={openNewWorkflow}
           className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-500"
         >
           <Plus className="h-4 w-4" />
@@ -347,21 +430,22 @@ export default function WorkflowsPage() {
         >
           <div className="flex items-center justify-between border-b border-zinc-100 pb-3 dark:border-zinc-800">
             <div>
-              <h2 className="text-base font-semibold">Create Deterministic Workflow</h2>
+              <h2 className="text-base font-semibold">{editingId ? 'Edit workflow' : 'Create workflow'}</h2>
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
                 Supports <code className="font-mono">{'{{trigger.*}}'}</code> and{' '}
                 <code className="font-mono">{'{{steps.<id>.*}}'}</code> template bindings across
-                transform, tool, condition, and delay steps.
+                transform, action, and condition steps.
               </p>
             </div>
           </div>
 
           <div className="grid gap-4 md:grid-cols-2">
             <div>
-              <label className="block text-xs font-medium">Workflow Name</label>
+              <label htmlFor="workflow-name" className="block text-xs font-medium">Workflow Name</label>
               <input
                 type="text"
                 required
+                id="workflow-name"
                 placeholder="e.g. Daily GitHub Issues Digest"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -399,7 +483,7 @@ export default function WorkflowsPage() {
             />
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="space-y-4">
             <div>
               <label className="block text-xs font-medium">Trigger Config (JSON)</label>
               <textarea
@@ -409,17 +493,23 @@ export default function WorkflowsPage() {
                 className="mt-1.5 w-full rounded-xl border border-zinc-300 bg-zinc-950 p-3 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-500 dark:border-zinc-700"
               />
             </div>
-            <div>
-              <label className="block text-xs font-medium">Steps Definition (JSON Array)</label>
-              <textarea
-                rows={7}
-                value={stepsJson}
-                onChange={(e) => setStepsJson(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-zinc-300 bg-zinc-950 p-3 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-500 dark:border-zinc-700"
-              />
-            </div>
+            <WorkflowStepEditor value={stepsJson} onChange={setStepsJson} trigger={TRIGGER_LABELS[triggerType] ?? triggerType} />
           </div>
 
+          <section className="ab-panel space-y-3 p-4" aria-label="Workflow preview">
+            <div><h3 className="text-sm font-semibold">Test without executing</h3><p className="text-xs text-zinc-500">Evaluate transforms and conditions with sample data. Preview stops at the first reachable provider action. No provider calls or saved runs.</p></div>
+            <label className="block text-xs font-medium">Sample trigger payload<textarea rows={3} value={samplePayload} onChange={(event) => setSamplePayload(event.target.value)} className="mt-1 w-full rounded-lg border border-zinc-300 bg-zinc-950 p-3 font-mono text-xs text-zinc-100 dark:border-zinc-700" /></label>
+            <button type="button" disabled={previewBusy} onClick={() => void previewWorkflow()} className="rounded-lg bg-zinc-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900">{previewBusy ? 'Previewing…' : 'Preview workflow'}</button>
+            {previewError && <p role="alert" className="text-sm text-rose-600 dark:text-rose-300">{previewError}</p>}
+            {preview && <div className="space-y-2" aria-live="polite"><p className="text-xs font-medium">Preview results · no provider calls</p>{preview.map((step) => <div key={step.id} className="rounded-lg border border-zinc-200 p-3 dark:border-zinc-800"><div className="flex flex-wrap justify-between gap-2 text-xs"><span className="font-semibold">{step.name}</span><span className="font-mono">{step.status.replaceAll('_', ' ')}</span></div>{step.detail !== undefined && <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(step.detail, null, 2)}</pre>}</div>)}</div>}
+          </section>
+
+          <fieldset className="grid gap-3 rounded-xl border border-zinc-200 p-4 sm:grid-cols-3 dark:border-zinc-800">
+            <legend className="px-2 text-xs font-semibold">Retry policy</legend>
+            <label className="text-xs font-medium">Maximum attempts<input type="number" min={1} max={10} required className="mt-1 w-full rounded-lg border border-zinc-300 p-2 dark:border-zinc-700 dark:bg-zinc-950" value={retryPolicy.maxAttempts} onChange={(e) => setRetryPolicy({ ...retryPolicy, maxAttempts: Number(e.target.value) })} /></label>
+            <label className="text-xs font-medium">Backoff (milliseconds)<input type="number" min={10} max={60000} required className="mt-1 w-full rounded-lg border border-zinc-300 p-2 dark:border-zinc-700 dark:bg-zinc-950" value={retryPolicy.backoffMs} onChange={(e) => setRetryPolicy({ ...retryPolicy, backoffMs: Number(e.target.value) })} /></label>
+            <label className="text-xs font-medium">Backoff type<select className="mt-1 w-full rounded-lg border border-zinc-300 p-2 dark:border-zinc-700 dark:bg-zinc-950" value={retryPolicy.backoffType} onChange={(e) => setRetryPolicy({ ...retryPolicy, backoffType: e.target.value })}><option value="exponential">Exponential</option><option value="fixed">Fixed</option></select></label>
+          </fieldset>
           <div className="flex justify-end gap-2 pt-1">
             <button
               type="button"
@@ -477,7 +567,7 @@ export default function WorkflowsPage() {
                             : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                         }`}
                       >
-                        {wf.paused ? 'Paused' : 'Active'}
+                        {!wf.enabled ? 'Disabled' : wf.paused ? 'Paused' : 'Active'}
                       </span>
                     </div>
                     {wf.description && (
@@ -498,15 +588,17 @@ export default function WorkflowsPage() {
                   </div>
 
                   <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={() => editWorkflow(wf)} className="rounded-xl border border-zinc-200 px-3 py-1.5 text-xs font-medium hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800" aria-label={'Edit ' + wf.name}>Edit</button>
                     <button
                       type="button"
-                      disabled={runningId === wf.id}
-                      onClick={() => runNow(wf)}
+                      disabled={runningId !== null || wf.paused || !wf.enabled}
+                      onClick={() => void runNow(wf)}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-500 disabled:opacity-50"
                     >
                       <Play className="h-3.5 w-3.5" />
                       {runningId === wf.id ? 'Running...' : 'Run Now'}
                     </button>
+                    <button type="button" disabled={runningId !== null || wf.paused || !wf.enabled} onClick={() => { setManualPayload('{"note":"Manual run from ActionBridge UI"}'); setRunPayloadId(runPayloadId === wf.id ? null : wf.id); }} className="ab-secondary-button text-xs disabled:opacity-40">Run with payload</button>
                     <button
                       type="button"
                       onClick={() => togglePaused(wf)}
@@ -537,6 +629,7 @@ export default function WorkflowsPage() {
                   </div>
                 </div>
 
+                {runPayloadId === wf.id && <section aria-label="Manual run payload" className="ab-panel mt-4 space-y-3 p-4"><label className="block text-xs font-medium">Trigger payload<textarea aria-label="Trigger payload" rows={4} value={manualPayload} onChange={(e) => setManualPayload(e.target.value)} className="mt-2 w-full rounded-lg bg-zinc-950 p-3 font-mono text-xs text-white" /></label><p className="text-xs text-[var(--ab-muted-text)]">This is a real execution, not a preview. The supplied JSON becomes trigger data.</p><div className="flex gap-2"><button type="button" className="ab-primary-button" onClick={() => runCustom(wf)} disabled={runningId !== null}>Execute with payload</button><button type="button" className="ab-secondary-button" onClick={() => setRunPayloadId(null)}>Cancel run</button></div></section>}
                 {/* Visual Step Pipeline Diagram */}
                 <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-zinc-100 bg-zinc-50/80 px-3.5 py-2.5 dark:border-zinc-800/80 dark:bg-zinc-950/60">
                   <div className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
@@ -566,6 +659,10 @@ export default function WorkflowsPage() {
 
                 {isRunsOpen && runs && (
                   <div className="mt-4 space-y-2.5 border-t border-zinc-100 pt-4 dark:border-zinc-800">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-semibold">Execution history</h3>
+                      <button type="button" className="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs dark:border-zinc-700" onClick={() => void loadRuns(wf.id).catch(() => toast.error('Unable to refresh runs.'))}>Refresh runs</button>
+                    </div>
                     {runs.length === 0 ? (
                       <div className="text-xs text-zinc-500">No runs recorded yet.</div>
                     ) : (
@@ -580,7 +677,7 @@ export default function WorkflowsPage() {
                               <div className="flex items-center gap-2">
                                 <span
                                   className={`h-2 w-2 rounded-full ${
-                                    isSuccess ? 'bg-emerald-500' : 'bg-rose-500'
+                                    isSuccess ? 'bg-emerald-500' : run.status === 'failed' ? 'bg-rose-500' : 'bg-amber-500'
                                   }`}
                                 />
                                 <span className="font-mono font-semibold">
@@ -598,6 +695,23 @@ export default function WorkflowsPage() {
                             {run.errorMessage && (
                               <div className="mt-2 rounded-lg border border-rose-500/20 bg-rose-500/10 px-2.5 py-1.5 text-rose-700 dark:text-rose-300">
                                 {run.errorMessage}
+                              </div>
+                            )}
+
+                            {run.status === 'needs_review' && (
+                              <div className="mt-3 space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-950 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
+                                <p className="font-semibold">External effects need review</p>
+                                <p>Inspect the connected provider and activity log. An interrupted action may already have executed. Recording this review does not replay or undo anything.</p>
+                                <label className="block" htmlFor={`review-${run.id}`}>What did you find?</label>
+                                <textarea id={`review-${run.id}`} rows={3} maxLength={2000} value={reviewNotes[run.id] ?? ''} onChange={(event) => setReviewNotes((prev) => ({ ...prev, [run.id]: event.target.value }))} className="w-full rounded-lg border border-amber-400 bg-white p-2 text-zinc-900 dark:bg-zinc-900 dark:text-zinc-100" />
+                                <label className="flex items-start gap-2"><input type="checkbox" checked={reviewConfirmed[run.id] ?? false} onChange={(event) => setReviewConfirmed((prev) => ({ ...prev, [run.id]: event.target.checked }))} /> I reviewed the external effects and understand this does not rerun the workflow.</label>
+                                <button type="button" disabled={reconcilingId !== null || !reviewConfirmed[run.id] || (reviewNotes[run.id]?.trim().length ?? 0) < 10} onClick={() => void reconcileRun(wf.id, run.id)} className="rounded-lg bg-amber-800 px-3 py-2 font-semibold text-white disabled:opacity-50">Record reconciliation</button>
+                              </div>
+                            )}
+                            {run.reconciliationNote && (
+                              <div className="mt-2 rounded-lg border border-zinc-200 p-2 dark:border-zinc-700">
+                                <p className="font-semibold">Recorded review {run.reconciledAt ? new Date(run.reconciledAt).toLocaleString() : ''}</p>
+                                <p className="whitespace-pre-wrap break-words">{run.reconciliationNote}</p>
                               </div>
                             )}
 

@@ -13,6 +13,7 @@ interface UserInfo {
   email: string;
   name: string;
   createdAt: string;
+  signInMethod?: 'google' | 'password';
 }
 
 interface SessionInfo {
@@ -55,14 +56,13 @@ export default function SettingsPage() {
       .finally(() => setLoading(false));
   }, []);
 
-  const copyTenantId = (id: string) => {
-    void navigator.clipboard?.writeText(id);
-    setCopiedTenant(true);
-    toast.success('Tenant ID copied.');
-    setTimeout(() => setCopiedTenant(false), 1500);
+  const copyTenantId = async (id: string) => {
+    try { await navigator.clipboard.writeText(id); setCopiedTenant(true); toast.success('Tenant ID copied.'); setTimeout(() => setCopiedTenant(false), 1500); }
+    catch { toast.error('Clipboard unavailable. Select and copy the tenant ID manually.'); }
   };
 
   const revokeSession = async (id: string, isCurrent: boolean) => {
+    if (!window.confirm(isCurrent ? 'Sign out this browser session?' : 'Revoke this browser session?')) return;
     setError(null);
     setRevokingId(id);
     try {
@@ -85,12 +85,13 @@ export default function SettingsPage() {
 
   const deleteAccount = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!window.confirm('Permanently delete this account and its stored data? This cannot be undone.')) return;
     setError(null);
     setDeleting(true);
     try {
       await apiFetch('/api/auth/account', {
         method: 'DELETE',
-        body: JSON.stringify({ password: deletePassword }),
+        body: JSON.stringify(user?.signInMethod==='google' ? {confirmGoogleDeletion:true} : { password: deletePassword }),
       });
       router.replace('/register');
     } catch (err) {
@@ -104,11 +105,11 @@ export default function SettingsPage() {
   const initials = (user?.name || user?.email || 'U').slice(0, 2).toUpperCase();
 
   return (
-    <div className="space-y-6">
+    <div className="ws-page space-y-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
         <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-          Manage your profile, active browser sessions, encryption controls, and data lifecycle.
+          Manage your account, sessions and preferences.
         </p>
       </div>
 
@@ -158,7 +159,7 @@ export default function SettingsPage() {
                   <div className="flex items-center justify-between gap-4">
                     <dt className="text-zinc-500">Tenant ID</dt>
                     <dd className="flex items-center gap-1.5 font-mono text-zinc-600 dark:text-zinc-300">
-                      <span>{user.id}</span>
+                      <span className="break-all">{user.id}</span>
                       <button
                         type="button"
                         onClick={() => copyTenantId(user.id)}
@@ -280,14 +281,14 @@ export default function SettingsPage() {
             </p>
 
             <form onSubmit={deleteAccount} className="mt-4 flex flex-wrap items-center gap-3">
-              <input
+              {user?.signInMethod==='google' ? <p className="text-xs text-[var(--ab-muted-text)]">For Google accounts, sign in again within 5 minutes before confirming deletion.</p> : <input
                 type="password"
                 required
                 value={deletePassword}
                 onChange={(e) => setDeletePassword(e.target.value)}
                 placeholder="Confirm your password..."
                 className="rounded-xl border border-rose-300 bg-white px-3.5 py-2 text-xs outline-none focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 dark:border-rose-500/40 dark:bg-zinc-950"
-              />
+              />}
               <button
                 type="submit"
                 disabled={deleting}

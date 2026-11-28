@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { assertSafeExternalUrl, ProviderError } from '@actionbridge/shared';
+import { downloadSafeMedia, ProviderError } from '@actionbridge/shared';
 import { requestProviderJson } from '../core/http-client.js';
 import { defineTool } from '../core/types.js';
 import type {
@@ -1259,44 +1259,12 @@ export class YouTubeAdapter implements ProviderAdapter {
           .filter(Boolean);
         const maxBytes = Number(ctx.env.MAX_MEDIA_UPLOAD_BYTES ?? 104_857_600);
 
-        const safeUrl = await assertSafeExternalUrl(input.mediaUrl, {
+        const { bytes: mediaBytes, contentType } = await downloadSafeMedia(input.mediaUrl, {
           allowedHosts: allowedHosts.length > 0 ? allowedHosts : undefined,
+          maxBytes,
+          // Production always uses the DNS-pinned HTTPS transport.
+          ...(ctx.env.NODE_ENV === 'test' && ctx.fetchImpl !== globalThis.fetch ? { testFetch: ctx.fetchImpl } : {}),
         });
-
-        const mediaResponse = await ctx.fetchImpl(safeUrl.toString(), {
-          method: 'GET',
-          signal: AbortSignal.timeout(30_000),
-        });
-        if (!mediaResponse.ok) {
-          throw new ProviderError({
-            provider: 'youtube',
-            code: 'VALIDATION_ERROR',
-            statusCode: 400,
-            safeMessage: `Failed to fetch media source (HTTP ${mediaResponse.status}).`,
-          });
-        }
-
-        const declaredLength = Number(mediaResponse.headers.get('content-length') ?? 0);
-        if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
-          throw new ProviderError({
-            provider: 'youtube',
-            code: 'VALIDATION_ERROR',
-            statusCode: 400,
-            safeMessage: `Media file exceeds maximum allowed upload size (${maxBytes} bytes).`,
-          });
-        }
-
-        const mediaBytes = new Uint8Array(await mediaResponse.arrayBuffer());
-        if (mediaBytes.byteLength === 0 || mediaBytes.byteLength > maxBytes) {
-          throw new ProviderError({
-            provider: 'youtube',
-            code: 'VALIDATION_ERROR',
-            statusCode: 400,
-            safeMessage: `Media payload size (${mediaBytes.byteLength} bytes) is invalid or exceeds limit.`,
-          });
-        }
-
-        const contentType = mediaResponse.headers.get('content-type') || 'video/mp4';
 
         // Step 1: Initiate YouTube Resumable Upload session
         const initRes = await requestProviderJson<unknown>({
