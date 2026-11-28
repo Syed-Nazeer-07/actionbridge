@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowRight, Check, ChevronDown, Code2, KeyRound, Plug, ShieldCheck, Terminal, Workflow } from 'lucide-react';
+import { ArrowRight, ChevronDown, Code2, KeyRound, Plug, ShieldCheck, Terminal, Workflow } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { ActionBridgeLogo, ProviderIcon } from './ProviderIcon';
@@ -11,11 +11,6 @@ const integrations = [
   {id:'notion',name:'Notion',category:'Knowledge',description:'Find pages, query data sources and create content.',tools:[['Search pages','Read'],['Get page','Read'],['Create page','Write']]},
   {id:'google-calendar',name:'Google Calendar',category:'Scheduling',description:'Check availability and manage calendar events.',tools:[['List events','Read'],['Check availability','Read'],['Create event','Write']]},
   {id:'youtube',name:'YouTube',category:'Media',description:'Find videos, inspect statistics and manage content.',tools:[['Search videos','Read'],['Get statistics','Read'],['Update video','Write']]},
-] as const;
-
-const requests = [
-  {label:'Read',title:'List repositories',tool:'github_list_repositories',scope:'mcp:read',outcome:'Read permitted',message:'With a connected account and sufficient provider permissions.'},
-  {label:'Write',title:'Create an issue',tool:'github_create_issue',scope:'mcp:write',outcome:'Approval required',message:'Example policy requiring approval for writes.'},
 ] as const;
 
 export function IntegrationCatalog() {
@@ -40,17 +35,18 @@ export function IntegrationCatalog() {
 }
 
 export function ClientGateway() {
-  const [selected,setSelected]=useState<0|1>(0);
-  const request=requests[selected];
-  return <section className="ab-gateway" id="client-access">
-    <div className="ab-container ab-gateway-inner">
-      <div className="ab-gateway-copy"><span className="ab-product-label">MCP client access</span><h2>Your AI.<br/>Your permissions.</h2><p>Connect compatible AI clients to an authenticated endpoint. Keep access scoped to the tools they need.</p><div className="ab-gateway-points"><span><Check size={16}/> Streamable HTTP</span><span><Check size={16}/> Scoped access tokens</span><span><Check size={16}/> OAuth 2.1</span></div><Link href="/register" className="ab-gateway-link">Set up your endpoint <ArrowRight size={16}/></Link></div>
-      <figure className="ab-gateway-visual" aria-label="Illustrative MCP request">
-        <div className="ab-gateway-bar"><span><Terminal size={17}/> MCP request</span><span>Example</span></div>
-        <div className="ab-gateway-route" aria-hidden="true"><div><Terminal size={24} strokeWidth={1.6}/><small>AI client</small></div><i/><div className="ab-gateway-core"><ActionBridgeLogo className="h-10 w-10"/><small>Gateway</small></div><i/><div><ProviderIcon provider="github" className="h-7 w-7"/><small>GitHub</small></div></div>
-        <div className="ab-gateway-toggle" role="group" aria-label="Example request type">{requests.map((req,i)=><button key={req.label} type="button" aria-pressed={selected===i} onClick={()=>setSelected(i===0?0:1)}>{req.label} request</button>)}</div>
-        <div className="ab-gateway-request" key={request.tool}><div><span>Tool</span><code>{request.tool}</code></div><div><span>Token scope</span><code>{request.scope}</code></div><div className="ab-gateway-result"><span>{selected===0?<Check size={16}/>:<ShieldCheck size={16}/>} {request.outcome}</span><small>{request.message}</small></div></div>
-        <figcaption>Illustrative policy · No requests are sent</figcaption>
+  return <section className="ab-access-simple" id="client-access">
+    <div className="ab-container ab-access-inner">
+      <div className="ab-access-copy"><h2>AI access, on your terms.</h2><p>Connect your AI clients. Choose what they can access.</p><a href="#security" className="ab-access-link">Explore permissions <ArrowRight size={16}/></a></div>
+      <figure className="ab-access-visual" aria-label="AI access through ActionBridge">
+        <div className="ab-access-route" aria-hidden="true">
+          <div><Terminal size={25} strokeWidth={1.6}/><span>AI client</span></div>
+          <span className="ab-access-wire"><i/></span>
+          <div className="ab-access-core"><ActionBridgeLogo className="h-12 w-12"/><span>ActionBridge</span></div>
+          <span className="ab-access-wire"><i/></span>
+          <div><ShieldCheck size={29} strokeWidth={1.6}/><span>Permissions</span></div>
+        </div>
+        <figcaption>Scoped access. Approval when needed.</figcaption>
       </figure>
     </div>
   </section>;

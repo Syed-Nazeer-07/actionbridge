@@ -264,11 +264,11 @@ test('expanded landing explores providers, MCP access and setup without external
   await expect(page.locator('#connections').getByText('Check availability',{exact:true})).toBeVisible();
   await catalog.getByRole('button',{name:/YouTube/}).click();
   await expect(page.locator('#connections').getByText('Get statistics',{exact:true})).toBeVisible();
-  const gateway=page.getByRole('figure',{name:'Illustrative MCP request'});
-  await gateway.getByRole('button',{name:'Write request'}).click();
-  await expect(gateway.getByText('Approval required',{exact:true})).toBeVisible();
-  await gateway.getByRole('button',{name:'Read request'}).click();
-  await expect(gateway.getByText('Read permitted',{exact:true})).toBeVisible();
+  const gateway=page.getByRole('figure',{name:'AI access through ActionBridge'});
+  await expect(gateway).toBeVisible();
+  await expect(page.locator('#client-access').getByRole('button')).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'Ready to connect?'})).toHaveCount(0);
+  await expect(page.locator('#client-access').getByRole('link',{name:'Explore permissions'})).toHaveAttribute('href','#security');
   await page.getByRole('link',{name:'Questions',exact:true}).click();
   await expect(page).toHaveURL(/#questions/);
   await page.getByText('Do I need an AI model to run a workflow?',{exact:true}).click();
