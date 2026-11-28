@@ -27,7 +27,7 @@ export function IntegrationCatalog() {
           <div className="ab-catalog-top"><div className="ab-catalog-logo"><ProviderIcon provider={item.id} className="h-10 w-10"/></div><div><h3>{item.name}</h3><p>{item.description}</p></div></div>
           <div className="ab-catalog-tool-head"><span>Example tools</span><span>Access type</span></div>
           {item.tools.map(([name,type])=><div className="ab-catalog-tool" key={name}><span><Code2 size={16} strokeWidth={1.7}/>{name}</span><span className="ab-catalog-type">{type}</span></div>)}
-          <div className="ab-catalog-bottom"><span>Available tools depend on granted permissions.</span><Link href="/register">Connect an app <ArrowRight size={15}/></Link></div>
+          <div className="ab-catalog-bottom"><span>Available tools depend on granted permissions.</span><Link href="/auth?mode=signup">Connect an app <ArrowRight size={15}/></Link></div>
         </div>
       </div>
     </div>

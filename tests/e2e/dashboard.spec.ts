@@ -10,7 +10,7 @@ test.describe('ActionBridge Dashboard E2E', () => {
     await page.goto('/');
     await expect(page.getByRole('heading', { name: /Your tools.*Connected/ })).toBeVisible();
     await page.getByRole('link', { name: 'Create account' }).first().click();
-    await expect(page).toHaveURL(/\/register/);
+    await expect(page).toHaveURL(/\/auth\?mode=signup/);
 
     await page.locator('#reg-name').fill('E2E Operator');
     await page.locator('#reg-email').fill(uniqueEmail);
@@ -128,7 +128,7 @@ test.describe('ActionBridge Dashboard E2E', () => {
 
     await page.getByRole('button', { name: /Switch to .* Theme/ }).click();
     await page.getByRole('button', { name: 'Sign out' }).click();
-    await expect(page).toHaveURL(/\/login/);
+    await expect(page).toHaveURL(/\/auth\?mode=signin/);
   });
 });
 
@@ -169,7 +169,7 @@ test('public pages fit mobile viewports and theme navigation remains usable', as
   await page.locator('main').getByRole('link', { name: 'Create account', exact: true }).first().click();
   await expect(page.getByRole('heading', { name: 'Create your ActionBridge account' })).toBeVisible();
   expect(await fits()).toBe(true);
-  await page.getByRole('link', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('button', { name: 'Switch to sign in' }).click();
   await expect(page.getByRole('heading', { name: 'Sign in to ActionBridge' })).toBeVisible();
   expect(await fits()).toBe(true);
 });
@@ -276,4 +276,55 @@ test('expanded landing explores providers, MCP access and setup without external
   await page.setViewportSize({width:360,height:800});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
   await expect(page.getByRole('heading',{name:'Good to know.'})).toBeVisible();
+});
+
+
+test('unified authentication switches in place, preserves email and clears passwords and errors', async ({page})=>{
+  await page.setViewportSize({width:1440,height:900});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.goto('/login?next=%2Fworkflows');
+  await expect(page).toHaveURL(/\/auth\?mode=signin&next=%2Fworkflows/);
+  await page.getByLabel('Email address').fill('switch@example.com');
+  await page.locator('#login-password').fill('InvalidPassword123!');
+  await page.getByRole('button',{name:'Show password'}).click();
+  await expect(page.locator('#login-password')).toHaveAttribute('type','text');
+  await page.getByRole('button',{name:'Switch to sign up'}).click();
+  await expect(page).toHaveURL(/\/auth\?mode=signup&next=%2Fworkflows/);
+  await expect(page.getByLabel('Full name')).toBeVisible();
+  await expect(page.getByLabel('Email address')).toHaveValue('switch@example.com');
+  await expect(page.locator('#reg-password')).toHaveValue('');
+  await expect(page.locator('#reg-password')).toHaveAttribute('type','password');
+  await expect(page.locator('#reg-password')).toHaveAttribute('autocomplete','new-password');
+  await page.getByRole('button',{name:'Switch to sign in'}).click();
+  await expect(page.getByLabel('Full name')).toHaveCount(0);
+  await expect(page.locator('#login-password')).toHaveAttribute('autocomplete','current-password');
+  await page.locator('#login-password').fill('InvalidPassword123!');
+  await page.getByRole('form',{name:'Sign in'}).getByRole('button',{name:'Sign in',exact:true}).click();
+  await expect(page.getByRole('alert')).toContainText('Invalid email or password');
+  await page.getByRole('button',{name:'Switch to sign up'}).click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.locator('#reg-password')).toHaveValue('');
+  await page.setViewportSize({width:360,height:800});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+  await expect(page.getByRole('heading',{name:'Create your ActionBridge account'})).toBeVisible();
+  await page.goto('/register');
+  await expect(page).toHaveURL(/\/auth\?mode=signup/);
+});
+
+test('account registration and subsequent login retain safe dashboard destination', async ({page})=>{
+  const email='auth-switch-'+Date.now()+'@actionbridge.dev';
+  await page.goto('/auth?mode=signup&next=%2Fworkflows');
+  await page.getByLabel('Full name').fill('Account Test');
+  await page.getByLabel('Email address').fill(email);
+  await page.locator('#reg-password').fill('AccountTestPassword123!');
+  await page.getByRole('button',{name:'Create account',exact:true}).click();
+  await expect(page).toHaveURL(/\/workflows$/);
+  await page.getByRole('link',{name:'Settings',exact:true}).click();
+  await page.getByRole('button',{name:'Sign out'}).click();
+  await expect(page).toHaveURL(/\/auth\?mode=signin/);
+  await page.goto('/auth?mode=signin&next=%2F%2Fevil.example');
+  await page.getByLabel('Email address').fill(email);
+  await page.locator('#login-password').fill('AccountTestPassword123!');
+  await page.getByRole('form',{name:'Sign in'}).getByRole('button',{name:'Sign in',exact:true}).click();
+  await expect(page).toHaveURL(/\/overview$/);
 });

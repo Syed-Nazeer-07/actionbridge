@@ -114,7 +114,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       } catch (error) {
         if (active) {
           setUser(null);
-          if (error instanceof ApiClientError && error.status === 401) router.replace(`/login?next=${encodeURIComponent(pathname || '/overview')}`);
+          if (error instanceof ApiClientError && error.status === 401) router.replace(`/auth?mode=signin&next=${encodeURIComponent(pathname || '/overview')}`);
           else setAuthError('Unable to verify your session. Check your connection and try again.');
         }
       } finally {
@@ -154,7 +154,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       setLogoutError(true);
       return;
     }
-    router.replace('/login');
+    router.replace('/auth?mode=signin');
   };
 
   const navGroups = [

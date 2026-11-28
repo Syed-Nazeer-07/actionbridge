@@ -1027,3 +1027,72 @@ body { background:var(--ab-canvas); color:var(--ab-text); }
  @keyframes ab-access-pass { to { transform:translateX(260%); } }
 } }
 @media(max-width:639px) { .ab-access-route>div { min-height:76px; gap:7px; } .ab-access-route>.ab-access-core { min-height:90px; } .ab-access-core svg { width:35px;height:35px; } }
+
+
+/* Unified authentication — one calm, consistent surface with the public identity. */
+.ab-account-page { display:flex; flex-direction:column; background:var(--ab-canvas); color:var(--ab-text); }
+.ab-account-header { display:flex; align-items:center; justify-content:space-between; gap:14px; padding-block:20px; }
+.ab-account-header>div { display:flex; align-items:center; gap:18px; }
+.ab-account-home { display:flex; align-items:center; gap:6px; font-size:13px; color:var(--ab-muted-text); }
+.ab-account-home:hover,.ab-account-footer a:hover { color:var(--ab-accent); }
+.ab-account-main { flex:1; display:grid; align-items:center; padding-block:clamp(24px,4vw,48px); }
+.ab-account-card { width:min(100%,1040px); margin:auto; background:var(--ab-surface); border:1px solid var(--ab-border); border-radius:18px; overflow:hidden; display:grid; min-width:0; }
+.ab-account-content { width:100%; max-width:540px; margin:auto; padding:clamp(24px,4vw,48px); min-width:0; }
+.ab-account-switch { position:relative; display:grid; grid-template-columns:1fr 1fr; padding:4px; gap:4px; border:1px solid var(--ab-border); background:var(--ab-surface-muted); border-radius:9px; }
+.ab-account-switch button { min-height:38px; font-size:13px; font-weight:600; border-radius:6px; color:var(--ab-muted-text); transition:background .2s,color .2s; }
+.ab-account-switch button[aria-pressed=true] { background:var(--ab-surface); color:var(--ab-text); box-shadow:0 1px 3px #00000013; }
+.ab-account-switch button:disabled { opacity:.6; cursor:wait; }
+.ab-account-heading { margin:29px 0 24px; animation:ab-account-in .22s ease-out both; }
+.ab-account-heading h1 { font-size:clamp(1.85rem,3.2vw,2.3rem); line-height:1.12; letter-spacing:-.05em; font-weight:640; }
+.ab-account-heading p { color:var(--ab-muted-text); font-size:14px; line-height:1.6; margin-top:9px; }
+.ab-account-form fieldset { display:grid; gap:18px; min-width:0; }
+.ab-account-field { min-width:0; }
+.ab-account-field label { display:block; font-size:13px; font-weight:600; margin-bottom:8px; }
+.ab-account-field input { display:block; width:100%; min-width:0; min-height:46px; background:var(--ab-surface); color:var(--ab-text); border:1px solid var(--ab-border); border-radius:8px; padding:10px 13px; font-size:14px; transition:border-color .18s,box-shadow .18s; }
+.ab-account-field input::placeholder { color:var(--ab-muted-text); opacity:.85; }
+.ab-account-field input:focus { border-color:var(--ab-accent); outline:2px solid color-mix(in srgb,var(--ab-accent) 28%,transparent); outline-offset:1px; }
+.ab-account-password { position:relative; }
+.ab-account-password input { padding-right:47px; }
+.ab-account-hint { margin-top:7px; color:var(--ab-muted-text); font-size:12px; }
+.ab-account-name { animation:ab-account-in .22s ease-out both; }
+.ab-account-submit { min-height:46px; width:100%; display:flex; align-items:center; justify-content:center; gap:10px; margin-top:4px; }
+.ab-account-submit:disabled { opacity:.65; cursor:wait; }
+.ab-account-error { margin-bottom:18px; padding:12px 14px; border-radius:8px; background:#fff1f2; color:#9f1239; border:1px solid #fecdd3; font-size:13px; line-height:1.5; overflow-wrap:anywhere; }
+.dark .ab-account-error { background:#39212b; color:#fecdd3; border-color:#713d50; }
+.ab-account-secure { display:flex; justify-content:center; align-items:center; gap:7px; margin-top:24px; color:var(--ab-muted-text); font-size:12px; }
+.ab-account-art { display:none; background:var(--ab-surface-muted); min-width:0; border-left:1px solid var(--ab-border); }
+.ab-account-art-heading h2 { font-size:clamp(2rem,3.5vw,3rem); font-weight:610; letter-spacing:-.055em; line-height:1.04; }
+.ab-account-art-heading p { margin-top:13px; color:var(--ab-muted-text); font-size:14px; line-height:1.6; }
+.ab-account-art .ab-bridge-preview { padding:15px; border-radius:12px; }
+.ab-account-art .ab-bridge-grid { min-height:205px; }
+.ab-account-art .ab-bridge-tile { min-height:65px; gap:7px; }
+.ab-account-art .ab-bridge-tile svg { width:21px;height:21px; }
+.ab-account-art .ab-bridge-column { gap:30px; }
+.ab-account-art .ab-bridge-mark { padding:7px; border-radius:10px; }
+.ab-account-art .ab-bridge-mark svg { width:48px;height:48px; }
+.ab-account-art .ab-bridge-lines { height:122px; }
+.ab-account-art .ab-bridge-hub { gap:9px; }
+.ab-account-art .ab-bridge-tile>span,.ab-account-art .ab-bridge-hub>span { font-size:10px; }
+.ab-account-art .ab-bridge-caption { font-size:10px; padding-top:12px; }
+.ab-account-integrations { display:flex; align-items:center; justify-content:center; gap:24px; }
+.ab-account-footer { display:flex; justify-content:space-between; gap:12px; padding-block:20px; font-size:12px; color:var(--ab-muted-text); }
+.ab-account-spinner { animation:ab-account-spin .8s linear infinite; }
+@keyframes ab-account-in { from { opacity:0;transform:translateY(5px); } to { opacity:1;transform:translateY(0); } }
+@keyframes ab-account-spin { to { transform:rotate(360deg); } }
+@media(min-width:900px) {
+ .ab-account-card { grid-template-columns:minmax(0,1fr) minmax(0,1fr); min-height:590px; }
+ .ab-account-art { display:flex; flex-direction:column; justify-content:center; gap:26px; padding:clamp(24px,3.2vw,40px); }
+}
+@media(max-width:639px) {
+ .ab-account-header { padding-block:15px; }
+ .ab-account-header>div { gap:12px; }
+ .ab-account-header .ab-brand { font-size:14px; }
+ .ab-account-main { padding-block:12px 28px; align-items:start; }
+ .ab-account-card { border-radius:12px; }
+ .ab-account-content { padding:25px 20px; }
+ .ab-account-heading { margin-block:24px 20px; }
+}
+@media(prefers-reduced-motion:reduce) {
+ .ab-account-heading,.ab-account-name,.ab-account-spinner { animation:none!important; }
+ .ab-account-switch button,.ab-account-field input { transition:none!important; }
+}
