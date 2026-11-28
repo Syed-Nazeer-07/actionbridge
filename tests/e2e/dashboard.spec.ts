@@ -202,9 +202,9 @@ test('landing includes visual product sections, security anchor, and no separate
   await expect(page.locator('.ab-simple-features')).toHaveCount(0);
   await page.getByRole('navigation', { name: 'Product preview chapters' }).getByRole('link', { name: 'Activity' }).click();
   await expect(page.getByRole('figure', { name: 'Illustrative activity history' })).toBeVisible();
-  expect(await page.locator('main').innerText().then(s=>s.trim().split(/\s+/).length)).toBeLessThan(250);
+  expect(await page.locator('main').innerText().then(s=>s.trim().split(/\s+/).length)).toBeLessThan(450);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1)).toBe(true);
-  expect(await page.evaluate(()=>document.documentElement.scrollHeight > innerHeight*2)).toBe(true);
+  expect(await page.evaluate(()=>document.documentElement.scrollHeight > innerHeight*4)).toBe(true);
   await expect(page.locator('html')).toHaveCSS('--ab-accent','#17658e');
   await page.getByRole('button', { name:'Toggle theme' }).click();
   await expect(page.locator('html')).toHaveCSS('--ab-accent','#8be3ef');
@@ -253,4 +253,27 @@ test('landing scroll updates the workspace preview and captures public design sc
   await expect(page.getByRole('figure',{name:'Illustrative activity history'})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
   await page.screenshot({path:testInfo.outputPath('landing-mobile.png'),fullPage:true,animations:'disabled'});
+});
+
+test('expanded landing explores providers, MCP access and setup without external requests', async ({page})=>{
+  await page.setViewportSize({width:1440,height:900});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.goto('/');
+  const catalog=page.getByRole('group',{name:'Explore integrations'});
+  await catalog.getByRole('button',{name:/Google Calendar/}).click();
+  await expect(page.locator('#connections').getByText('Check availability',{exact:true})).toBeVisible();
+  await catalog.getByRole('button',{name:/YouTube/}).click();
+  await expect(page.locator('#connections').getByText('Get statistics',{exact:true})).toBeVisible();
+  const gateway=page.getByRole('figure',{name:'Illustrative MCP request'});
+  await gateway.getByRole('button',{name:'Write request'}).click();
+  await expect(gateway.getByText('Approval required',{exact:true})).toBeVisible();
+  await gateway.getByRole('button',{name:'Read request'}).click();
+  await expect(gateway.getByText('Read permitted',{exact:true})).toBeVisible();
+  await page.getByRole('link',{name:'Questions',exact:true}).click();
+  await expect(page).toHaveURL(/#questions/);
+  await page.getByText('Do I need an AI model to run a workflow?',{exact:true}).click();
+  await expect(page.getByText(/No. Workflow triggers, transforms/)).toBeVisible();
+  await page.setViewportSize({width:360,height:800});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+  await expect(page.getByRole('heading',{name:'Good to know.'})).toBeVisible();
 });

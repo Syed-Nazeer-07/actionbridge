@@ -7,6 +7,7 @@ import { useEffect } from 'react';
 import { ActionBridgeLogo, ProviderIcon } from '@/components/ProviderIcon';
 import { BridgePreview } from '@/components/BridgePreview';
 import { LandingFeatures } from '@/components/LandingFeatures';
+import { ClientGateway, GettingStarted, IntegrationCatalog } from '@/components/LandingProductSections';
 import { useTheme } from '@/components/ThemeProvider';
 import { apiFetch } from '@/lib/api';
 
@@ -46,9 +47,12 @@ export default function HomePage() {
           <div className="ab-container"><p className="ab-simple-label">Supported integrations</p><div className="ab-simple-provider-list">{providers.map(([id,name])=><div key={id}><ProviderIcon provider={id} className="h-7 w-7"/><span>{name}</span></div>)}</div></div>
         </section>
         <LandingFeatures />
+        <IntegrationCatalog />
+        <ClientGateway />
+        <GettingStarted />
         <section className="ab-container ab-show-finish"><ActionBridgeLogo className="h-12 w-12"/><h2>Ready to connect?</h2><Link href="/register" className="ab-primary-button">Create account <ArrowRight size={17}/></Link></section>
       </main>
-      <footer className="ab-simple-footer"><div className="ab-container"><Link href="/" className="flex items-center gap-2 font-medium"><ActionBridgeLogo className="h-7 w-7"/>ActionBridge</Link><nav aria-label="Footer navigation"><a href="#security">Security</a><Link href="/login">Sign in</Link></nav></div></footer>
+      <footer className="ab-expanded-footer"><div className="ab-container"><div className="ab-footer-grid"><div className="ab-footer-brand"><Link href="/" className="flex items-center gap-2 font-semibold"><ActionBridgeLogo className="h-8 w-8"/>ActionBridge</Link><p>One connection layer for your tools.</p></div><nav aria-label="Product links"><strong>Product</strong><a href="#platform">Workspace</a><a href="#connections">Integrations</a><a href="#client-access">MCP access</a></nav><nav aria-label="Support links"><strong>Resources</strong><a href="#security">Security</a><a href="#getting-started">Getting started</a><a href="#questions">Questions</a></nav><nav aria-label="Account links"><strong>Account</strong><Link href="/login">Sign in</Link><Link href="/register">Create account</Link></nav></div><div className="ab-footer-bottom"><span>ActionBridge</span><a href="#public-content">Back to top ↑</a></div></div></footer>
     </div>
   );
 }
