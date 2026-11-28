@@ -11,8 +11,8 @@ export function WorkflowCanvas({ steps, trigger, selectedIndex, onSelect, onMove
   onRemove: (index: number) => void; onAdd: (type: string, after: number) => void;
 }) {
   return (
-    <section aria-label="Workflow canvas" className="min-w-0 space-y-3 rounded-xl border border-[var(--ab-border)] bg-[var(--ab-surface-muted)] p-3 sm:p-4">
-      <div><h4 className="text-sm font-semibold">Execution canvas</h4><p className="mt-1 text-xs text-[var(--ab-muted-text)]">Select a node to edit it. Conditions can continue, skip the next step, or stop.</p></div>
+    <section aria-label="Workflow canvas" className="ws-builder-canvas min-w-0 space-y-3 rounded-xl border border-[var(--ab-border)] p-3 sm:p-4">
+      <div><h4 className="text-sm font-semibold">Execution canvas</h4><p className="mt-1 text-xs text-[var(--ab-muted-text)]">Select a step to edit its configuration.</p></div>
       <div className="mx-auto max-w-sm rounded-lg border border-[var(--ab-border)] bg-[var(--ab-surface)] p-3">
         <div className="flex items-center gap-2"><Play size={16} className="text-[var(--ab-accent)]"/><span className="text-xs font-semibold">Trigger</span></div><p className="mt-1 text-sm">{trigger}</p>
       </div>
@@ -22,7 +22,7 @@ export function WorkflowCanvas({ steps, trigger, selectedIndex, onSelect, onMove
         const current = selectedIndex === index;
         return <div key={String(step.id ?? index) + ':' + index} className="mx-auto max-w-sm space-y-2">
           <div className="flex items-center justify-center gap-2 text-xs text-[var(--ab-muted-text)]"><ArrowDown size={16} />{prior?.type === 'condition' ? 'True → continue' : 'Next'}</div>
-          <div className={'overflow-hidden rounded-xl border bg-[var(--ab-surface)] ' + (current ? 'border-indigo-500 ring-2 ring-indigo-500/15' : 'border-[var(--ab-border)]')}>
+          <div className={'ws-builder-node overflow-hidden rounded-xl border bg-[var(--ab-surface)] ' + (current ? 'border-indigo-500 ring-2 ring-indigo-500/15' : 'border-[var(--ab-border)]')}>
             <button type="button" aria-label={'Select node ' + (index + 1)} aria-pressed={current} onClick={() => onSelect(index)} className="flex w-full items-start gap-3 p-3 text-left">
               <span className="rounded-lg bg-[var(--ab-surface-muted)] p-2"><Icon size={18} className="text-[var(--ab-accent)]"/></span>
               <span className="min-w-0 flex-1"><span className="block text-[11px] font-medium text-[var(--ab-muted-text)]">{index + 1} · {typeLabel(step)}</span><span className="mt-1 block break-words text-sm font-semibold">{String(step.name ?? 'Untitled step')}</span>{step.type === 'action' && <span className="mt-1 block break-all font-mono text-xs text-[var(--ab-muted-text)]">{String(step.toolName || 'Choose provider tool')}</span>}</span>
@@ -33,7 +33,7 @@ export function WorkflowCanvas({ steps, trigger, selectedIndex, onSelect, onMove
               <button type="button" aria-label={'Remove node ' + (index + 1)} onClick={() => onRemove(index)} className="ab-icon-button text-rose-600"><Trash2 size={15}/></button>
             </div>
           </div>
-          {step.type === 'condition' && <div className="ml-5 border-l-2 border-amber-500 pl-3 py-1.5 text-xs text-[var(--ab-muted-text)]"><span className="font-semibold text-amber-700 dark:text-amber-300">False → </span>{step.onFalse === 'skip_next' ? (index + 2 < steps.length ? 'Skip node ' + (index + 2) + ', resume at node ' + (index + 3) : 'Skip remaining node and finish') : 'Stop workflow'}</div>}
+          {step.type === 'condition' && <div className="ml-5 border-l-2 border-amber-500 pl-3 py-1.5 text-xs text-[var(--ab-muted-text)]"><span className="font-semibold text-amber-700 dark:text-amber-300">False → </span>{step.onFalse === 'skip_next' ? (index + 2 < steps.length ? 'Skip node ' + (index + 2) + ', resume at node ' + (index + 3) : (index + 1 < steps.length ? 'Skip next node and finish' : 'Finish workflow')) : 'Stop workflow'}</div>}
           {current && steps.length < 20 && <div className="flex flex-wrap items-center gap-1.5 text-xs"><Plus size={14}/><span>Insert after:</span>{['transform','condition','action'].map(type => <button key={type} type="button" onClick={() => onAdd(type,index)} className="rounded-md border border-[var(--ab-border)] bg-[var(--ab-surface)] px-2 py-1 capitalize">{type}</button>)}</div>}
         </div>;
       })}

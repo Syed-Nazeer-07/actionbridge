@@ -27,20 +27,20 @@ export function MetricTile({
   children,
 }: MetricTileProps) {
   return (
-    <section className="ab-panel ab-metric flex min-h-36 flex-col justify-between p-5">
+    <section className="ws-metric">
       <div className="flex items-start justify-between gap-3">
-        <h2 className="text-xs font-medium leading-5 text-zinc-500 dark:text-zinc-400">
+        <h2 className="ws-metric-label">
           {label}
         </h2>
-        <span aria-hidden="true" className={`rounded-lg p-2 ${TONES[tone]}`}>
+        <span aria-hidden="true" className={`ws-metric-icon ${TONES[tone]}`}>
           <Icon className="h-4 w-4" />
         </span>
       </div>
-      <div className="mt-4">
-        <div className="text-[1.8rem] font-semibold leading-tight tracking-[-.045em] tabular-nums text-[var(--ab-text)]">
+      <div className="ws-metric-body">
+        <div className="ws-metric-value">
           {value}
         </div>
-        <div className="mt-1.5 text-xs leading-5 text-zinc-500 dark:text-zinc-400">
+        <div className="ws-metric-detail">
           {detail}
         </div>
         {children}

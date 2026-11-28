@@ -352,13 +352,12 @@ export default function WorkflowsPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="ws-page space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Workflows</h1>
           <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-            Deterministic multi-step automations powered by manual triggers, cron schedules, and
-            verified webhooks—no LLM required.
+            Build and manage event-driven or scheduled automations.
           </p>
         </div>
         <button

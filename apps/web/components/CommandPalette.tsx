@@ -82,8 +82,7 @@ export function CommandPalette({ open, onClose, endpointUrl }: CommandPalettePro
             group: 'Quick Actions',
             icon: Copy,
             run: () => {
-              void navigator.clipboard.writeText(endpointUrl);
-              toast.success('Copied MCP endpoint URL to clipboard.');
+              void navigator.clipboard.writeText(endpointUrl).then(() => toast.success('Copied MCP endpoint URL to clipboard.')).catch(() => toast.error('Could not copy endpoint URL.'));
             },
           },
         ]
@@ -103,7 +102,7 @@ export function CommandPalette({ open, onClose, endpointUrl }: CommandPalettePro
         role="dialog"
         aria-modal="true"
         aria-label="Command palette"
-        className="w-full max-w-lg overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-900"
+        className="ws-command-palette w-full max-w-lg overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-900"
         onKeyDown={(event) => {
           if (event.key !== 'Tab') return;
           const focusables = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('input,button:not([disabled])'));

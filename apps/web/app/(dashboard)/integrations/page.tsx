@@ -217,12 +217,11 @@ function IntegrationsContent() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="ws-page space-y-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Integrations</h1>
         <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-          Connect third-party applications with OAuth 2.0 + PKCE or official provider tokens. All
-          credentials are encrypted at rest with AES-256-GCM.
+          Connect your apps and manage account access. Credentials are encrypted at rest.
         </p>
       </div>
 

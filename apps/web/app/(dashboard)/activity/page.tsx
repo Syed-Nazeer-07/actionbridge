@@ -92,13 +92,12 @@ export default function ActivityPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="ws-page space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Activity Log</h1>
           <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-            Auditable execution history across MCP clients, Tool Explorer, and Workflows. All
-            tokens and secrets are automatically redacted.
+            Review execution history across your tools. Secrets are redacted.
           </p>
         </div>
 

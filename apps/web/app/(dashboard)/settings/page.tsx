@@ -105,11 +105,11 @@ export default function SettingsPage() {
   const initials = (user?.name || user?.email || 'U').slice(0, 2).toUpperCase();
 
   return (
-    <div className="space-y-6">
+    <div className="ws-page space-y-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
         <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-          Manage your profile, active browser sessions, encryption controls, and data lifecycle.
+          Manage your account, sessions and preferences.
         </p>
       </div>
 

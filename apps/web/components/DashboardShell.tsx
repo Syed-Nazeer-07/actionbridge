@@ -159,16 +159,17 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
   const navGroups = [
     {
-      label: 'Platform',
+      label: 'Workspace',
       items: [
         { href: '/overview', label: 'Overview', icon: LayoutDashboard },
         { href: '/integrations', label: 'Integrations', icon: Blocks },
         { href: '/mcp', label: 'MCP Server', icon: Server },
         { href: '/explorer', label: 'Tool Explorer', icon: Compass },
+        { href: '/workflows', label: 'Workflows', icon: Workflow },
       ],
     },
     {
-      label: 'Governance',
+      label: 'Monitoring',
       items: [
         {
           href: '/approvals',
@@ -178,10 +179,6 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         },
         { href: '/activity', label: 'Activity', icon: Activity },
       ],
-    },
-    {
-      label: 'Automation',
-      items: [{ href: '/workflows', label: 'Workflows', icon: Workflow }],
     },
     {
       label: 'Account',
@@ -213,16 +210,16 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const pageTitle = ROUTE_TITLES[pathname] ?? 'Dashboard';
 
   const sidebarContent = (
-    <div className="ab-sidebar flex h-full min-h-0 flex-col justify-between overflow-y-auto px-4 py-5">
+    <div className="ab-sidebar ws-sidebar">
       <div>
-        <div className="mb-7 flex items-center justify-between px-2">
+        <div className="ws-brand-row">
           <Link href="/overview" className="flex items-center gap-2.5">
             <ActionBridgeLogo className="h-9 w-9 shrink-0" />
             <div>
               <div className="text-[15px] font-semibold tracking-tight text-[var(--ab-text)]">
                 ActionBridge
               </div>
-              <div className="font-mono text-[10px] uppercase tracking-wider text-zinc-400">
+              <div className="ws-brand-subtitle">
                 Personal workspace
               </div>
             </div>
@@ -240,22 +237,22 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
         <button
           type="button"
-          onClick={() => setPaletteOpen(true)}
-          className="mb-5 flex w-full items-center justify-between rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-500 transition-colors hover:border-zinc-300 hover:text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900/80 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-200"
+          onClick={() => { setMobileOpen(false); setPaletteOpen(true); }}
+          className="ws-search"
         >
           <span className="flex items-center gap-2">
             <Search className="h-3.5 w-3.5" />
-            <span>Quick jump...</span>
+            <span>Search workspace</span>
           </span>
           <kbd className="rounded border border-zinc-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 dark:border-zinc-700 dark:bg-zinc-800">
             Ctrl K
           </kbd>
         </button>
 
-        <nav className="ab-primary-nav space-y-5" aria-label="Primary Navigation">
+        <nav className="ab-primary-nav ws-nav" aria-label="Primary Navigation">
           {navGroups.map((group) => (
             <div key={group.label}>
-              <div className="mb-1.5 px-3 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+              <div className="ws-nav-label">
                 {group.label}
               </div>
               <div className="space-y-0.5">
@@ -298,26 +295,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         </nav>
       </div>
 
-      <div className="space-y-3 border-t border-zinc-200 pt-4 dark:border-zinc-800/80">
-        <div className="rounded-xl border border-zinc-200 bg-zinc-50/80 px-3 py-2.5 text-xs dark:border-zinc-800 dark:bg-zinc-950/70">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-medium text-zinc-700 dark:text-zinc-300">Platform health</span>
-            <span
-              role="status"
-              className={health?.status === 'ok'
-                ? 'text-emerald-700 dark:text-emerald-400'
-                : health?.status === 'degraded'
-                  ? 'text-amber-700 dark:text-amber-400'
-                  : 'text-zinc-500 dark:text-zinc-400'}
-            >
-              {health?.status === 'ok' ? 'Operational' : health?.status === 'degraded' ? 'Degraded' : 'Unavailable'}
-            </span>
-          </div>
-          <div className="mt-1 font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-            {health ? `${health.providersCount} providers · ${health.toolsCount} tools` : 'Health check unavailable'}
-          </div>
-        </div>
-
+      <div className="ws-account-footer">
         <div className="flex items-center justify-between gap-2 px-1">
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-600/10 text-xs font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-600/20 dark:bg-indigo-500/20 dark:text-indigo-300">
@@ -365,7 +343,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       >
         Skip to main content
       </a>
-      <aside className="sticky top-0 hidden h-screen w-[256px] shrink-0 lg:block">{sidebarContent}</aside>
+      <aside className="ws-desktop-sidebar sticky top-0 hidden h-screen shrink-0 lg:block">{sidebarContent}</aside>
 
       {mobileOpen && (
         <div
@@ -400,8 +378,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="ab-workspace-header sticky top-0 z-30 flex min-w-0 items-center justify-between gap-2 px-4 py-3.5 lg:px-8">
+      <div className="ws-content flex min-w-0 flex-1 flex-col">
+        <header className="ab-workspace-header ws-header sticky top-0 z-30 flex min-w-0 items-center justify-between gap-2 px-4 lg:px-8">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -415,8 +393,6 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               <Menu className="h-5 w-5" />
             </button>
             <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-              <span className="hidden font-mono sm:inline">WORKSPACE</span>
-              <span className="hidden sm:inline">/</span>
               <span className="font-medium text-zinc-900 dark:text-zinc-100">{pageTitle}</span>
             </div>
           </div>
@@ -425,11 +401,10 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => setPaletteOpen(true)}
-              className="hidden items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-500 hover:border-zinc-300 hover:text-zinc-700 sm:inline-flex dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:border-zinc-700"
+              aria-label="Search workspace" className="ws-mobile-search inline-flex items-center gap-2 lg:hidden"
             >
               <Search className="h-3.5 w-3.5" />
-              <span>Command</span>
-              <kbd className="font-mono text-[10px]">Ctrl+K</kbd>
+              <span className="hidden sm:inline">Search</span>
             </button>
             <span
               role="status"
@@ -447,7 +422,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main id="main-content" tabIndex={-1} className="ab-workspace-main mx-auto w-full min-w-0 max-w-[1440px] flex-1 px-4 py-7 sm:px-6 lg:px-10 lg:py-9">
+        <main id="main-content" tabIndex={-1} className="ab-workspace-main ws-main mx-auto w-full min-w-0 max-w-[1480px] flex-1">
           {logoutError && <div role="alert" className="ab-panel mb-4 p-3 text-sm text-rose-600 dark:text-rose-300">Sign-out request failed. Your session may still be active. <button type="button" onClick={handleLogout} className="underline">Retry sign out</button></div>}
           <div className="ab-route-enter" key={pathname}>{children}</div>
         </main>

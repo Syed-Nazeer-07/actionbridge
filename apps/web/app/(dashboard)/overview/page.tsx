@@ -15,7 +15,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { MetricTile } from '@/components/MetricTile';
 import { ProviderBadge } from '@/components/ProviderIcon';
 import { PageSkeleton } from '@/components/Skeleton';
@@ -90,8 +90,11 @@ export default function OverviewPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [copied, setCopied] = useState(false);
   const [loading, setLoading] = useState(true);
+  const loadingRef = useRef(false);
 
   const loadOverview = useCallback(async () => {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
     setRefreshing(true);
     try {
       const [intRes, epRes, actRes, appRes, tokRes, wfRes, healthStatus] = await Promise.all([
@@ -120,6 +123,7 @@ export default function OverviewPage() {
     } finally {
       setLoading(false);
       setRefreshing(false);
+      loadingRef.current = false;
     }
   }, []);
 
@@ -170,280 +174,41 @@ export default function OverviewPage() {
     );
   }
 
-  return (
-    <div className="space-y-6">
-      <div className="ab-overview-hero flex flex-wrap items-end justify-between gap-5">
-        <div>
-          <div className="ab-eyebrow mb-2 flex items-center gap-2"><span className="ab-live-dot" /> Workspace / Control center</div>
-          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Overview</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-500 dark:text-zinc-400">
-            Your connected services, automation activity, and approvals in one place.
-          </p>
-          {lastUpdated && (
-            <p className="mt-2 text-xs text-zinc-400 dark:text-zinc-500">
-              Last updated at {lastUpdated.toLocaleTimeString()} · Refresh for the latest snapshot
-            </p>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void loadOverview()}
-            disabled={refreshing}
-            aria-label="Refresh overview"
-            className="inline-flex items-center gap-2 rounded-lg border border-zinc-300 bg-white px-3.5 py-2 text-sm font-medium text-zinc-700 transition hover:border-zinc-400 hover:bg-zinc-50 disabled:cursor-wait disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-          >
-            <RefreshCcw className={refreshing ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} />
-            Refresh
-          </button>
-          <Link
-            href="/integrations"
-            className="rounded-lg border border-zinc-300 bg-white px-3.5 py-2 text-sm font-medium shadow-2xs transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800"
-          >
-            Connect apps
-          </Link>
-          <Link
-            href="/mcp"
-            className="rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white shadow-xs transition-colors hover:bg-indigo-500"
-          >
-            Configure MCP
-          </Link>
-        </div>
-      </div>
+  const setupSteps = [
+    { title: 'Connect an app', detail: 'Link a provider account.', href: '/integrations', done: connectedCount > 0, icon: Blocks },
+    { title: 'Create an access token', detail: 'Give an MCP client scoped access.', href: '/mcp', done: activeTokens > 0, icon: Server },
+    { title: 'Try a tool', detail: 'Inspect and run a provider tool.', href: '/explorer', done: logs.some(log => log.status === 'success'), icon: Activity },
+  ];
+  const setupCount = setupSteps.filter(step => step.done).length;
+  const showSetup = connectedCount === 0 || activeTokens === 0;
+  const nextStep = setupSteps.find(step => !step.done);
 
-      {error && (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-          <span>Could not refresh the snapshot: {error}. Showing previously loaded data.</span>
-          <button type="button" onClick={() => void loadOverview()} className="font-semibold underline underline-offset-2">Retry</button>
-        </div>
-      )}
-
-      {pendingApprovals > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-200">
-          <div className="flex items-center gap-2.5">
-            <ShieldAlert className="h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
-            <span>
-              <strong>{pendingApprovals}</strong> sensitive action(s) are waiting for your explicit
-              approval.
-            </span>
-          </div>
-          <Link
-            href="/approvals"
-            className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-500"
-          >
-            Review approvals <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
-        </div>
-      )}
-
-      <div className="ab-metric-grid grid sm:grid-cols-2 xl:grid-cols-4">
-        <MetricTile
-          label="Connected providers"
-          value={`${connectedCount} / ${integrations.length}`}
-          detail={`${totalToolsReady} provider tools authorized by available scopes`}
-          icon={Blocks}
-        >
-          <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800" aria-hidden="true">
-            <div className="h-full rounded-full bg-indigo-600 dark:bg-indigo-400" style={{ width: `${progressPct}%` }} />
-          </div>
-        </MetricTile>
-        <MetricTile
-          label="MCP gateway"
-          value={endpoint?.enabled ? 'Enabled' : 'Disabled'}
-          detail={`${activeTokens} unexpired client token(s) · API ${platformStatus}`}
-          icon={Server}
-          tone={platformStatus === 'ok' && endpoint?.enabled ? 'positive' : 'caution'}
-        />
-        <MetricTile
-          label="Active workflows"
-          value={`${activeWorkflows} / ${workflows.length}`}
-          detail="Enabled and not paused"
-          icon={Workflow}
-        />
-        <MetricTile
-          label="Attention needed"
-          value={pendingApprovals + failedLogs.length}
-          detail={`${pendingApprovals} pending approval(s) · ${failedLogs.length} failed/denied in latest 12 executions`}
-          icon={ShieldAlert}
-          tone={pendingApprovals + failedLogs.length > 0 ? 'caution' : 'positive'}
-        />
-      </div>
-
-      {endpoint && (
-        <div className="ab-panel p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 text-xs font-medium text-zinc-500 dark:text-zinc-400">
-                <span>Streamable HTTP MCP Endpoint</span>
-                <span className="rounded bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[10px] text-indigo-600 dark:text-indigo-300">
-                  OAuth 2.1 / Bearer
-                </span>
-              </div>
-              <div className="mt-1 truncate font-mono text-sm text-zinc-900 dark:text-zinc-100">
-                {endpoint.url}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={copyUrl}
-              aria-label="Copy endpoint URL"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-medium transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800"
-            >
-              {copied ? (
-                <Check className="h-3.5 w-3.5 text-emerald-500" />
-              ) : (
-                <Copy className="h-3.5 w-3.5" />
-              )}
-              {copied ? 'Copied' : 'Copy Endpoint URL'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {connectedCount === 0 && (
-        <div className="ab-onboarding rounded-xl border p-6">
-          <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-            Getting Started Checklist
-          </h2>
-          <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
-            <Link
-              href="/integrations"
-              className="rounded-xl border border-zinc-200 bg-white p-3.5 transition-colors hover:border-indigo-400 dark:border-zinc-800 dark:bg-zinc-900"
-            >
-              <div className="font-mono text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
-                STEP 1
-              </div>
-              <div className="mt-1 text-sm font-medium">Connect a Provider</div>
-              <div className="mt-0.5 text-xs text-zinc-500">
-                GitHub PAT/OAuth, YouTube, Notion, Slack, or Calendar
-              </div>
-            </Link>
-            <Link
-              href="/mcp"
-              className="rounded-xl border border-zinc-200 bg-white p-3.5 transition-colors hover:border-indigo-400 dark:border-zinc-800 dark:bg-zinc-900"
-            >
-              <div className="font-mono text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
-                STEP 2 {activeTokens > 0 ? '· DONE' : ''}
-              </div>
-              <div className="mt-1 text-sm font-medium">Mint MCP Token</div>
-              <div className="mt-0.5 text-xs text-zinc-500">
-                Create an audience-bound client token in MCP Server
-              </div>
-            </Link>
-            <Link
-              href="/explorer"
-              className="rounded-xl border border-zinc-200 bg-white p-3.5 transition-colors hover:border-indigo-400 dark:border-zinc-800 dark:bg-zinc-900"
-            >
-              <div className="font-mono text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
-                STEP 3 {logs.length > 0 ? '· DONE' : ''}
-              </div>
-              <div className="mt-1 text-sm font-medium">Test in Tool Explorer</div>
-              <div className="mt-0.5 text-xs text-zinc-500">
-                Validate arguments &amp; run live provider queries
-              </div>
-            </Link>
-          </div>
-        </div>
-      )}
-
-      <div className="grid gap-6 lg:grid-cols-2">
-        <div className="ab-panel p-5">
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-sm font-semibold">Provider Connections</h2>
-            <Link
-              href="/integrations"
-              className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
-            >
-              Manage all
-            </Link>
-          </div>
-          <div className="space-y-2.5">
-            {integrations.map((item) => {
-              const isConnected = item.connection.status === 'connected';
-              return (
-                <div
-                  key={item.provider}
-                  className="flex items-center justify-between rounded-xl border border-zinc-100 bg-zinc-50/50 px-3.5 py-2.5 dark:border-zinc-800/80 dark:bg-zinc-950/50"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <ProviderBadge provider={item.provider} size="sm" />
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium">{item.displayName}</div>
-                      <div className="truncate text-xs text-zinc-500 dark:text-zinc-400">
-                        {isConnected
-                          ? item.connection.externalAccountName || 'Connected'
-                          : item.connection.lastErrorMessage || 'Not connected'}
-                      </div>
-                    </div>
-                  </div>
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                      isConnected
-                        ? 'bg-emerald-500/15 text-emerald-700 ring-1 ring-inset ring-emerald-500/20 dark:text-emerald-300'
-                        : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400'
-                    }`}
-                  >
-                    {item.connection.status}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="ab-panel p-5">
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-sm font-semibold">Recent executions</h2>
-            <Link
-              href="/activity"
-              className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
-            >
-              Full log
-            </Link>
-          </div>
-
-          {logs.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-10 text-center">
-              <Activity className="h-7 w-7 text-zinc-300 dark:text-zinc-700" />
-              <p className="mt-2 text-sm font-medium text-zinc-700 dark:text-zinc-300">
-                No executions yet
-              </p>
-              <p className="mt-0.5 text-xs text-zinc-500">
-                Calls from MCP clients, Tool Explorer, and Workflows appear here.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {logs.slice(0, 7).map((log) => (
-                <div
-                  key={log.id}
-                  className="flex items-center justify-between rounded-xl border border-zinc-100 bg-zinc-50/50 px-3 py-2 text-xs dark:border-zinc-800/80 dark:bg-zinc-950/50"
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    {log.status === 'success' ? (
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
-                    ) : log.status === 'approval_required' ? (
-                      <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
-                    ) : (
-                      <XCircle className="h-4 w-4 shrink-0 text-rose-500" />
-                    )}
-                    <div className="min-w-0">
-                      <div className="truncate font-mono font-medium">{log.toolName}</div>
-                      <div className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
-                        {log.source} · {log.durationMs}ms
-                        {log.safeErrorMessage ? ` · ${log.safeErrorMessage}` : ''}
-                      </div>
-                    </div>
-                  </div>
-                  <span className="ml-2 shrink-0 font-mono text-[11px] text-zinc-400">
-                    {new Date(log.createdAt).toLocaleTimeString()}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
+  return <div className="ws-overview">
+    <div className="ws-overview-heading">
+      <div><h1>Overview</h1><p>Manage your connections and automation.</p></div>
+      <div className="ws-heading-actions"><button type="button" onClick={()=>void loadOverview()} disabled={refreshing} aria-label="Refresh overview" className="ab-secondary-button"><RefreshCcw size={15} className={refreshing?'animate-spin':''}/> Refresh</button><Link href="/workflows" className="ab-primary-button"><Workflow size={16}/> Workflows <ArrowRight size={15}/></Link></div>
     </div>
-  );
+    {error && <div role="alert" className="ws-notice"><span>Could not refresh: {error}. Showing the last successful snapshot.</span><button onClick={()=>void loadOverview()} type="button">Retry</button></div>}
+    {pendingApprovals>0 && <div className="ws-notice"><ShieldAlert size={18}/><span><strong>{pendingApprovals}</strong> pending approval{pendingApprovals===1?'':'s'}</span><Link href="/approvals">Review requests <ArrowRight size={15}/></Link></div>}
+    {showSetup && <section className="ws-setup" aria-label="Getting Started Checklist">
+      <div className="ws-setup-intro"><div><span className="ws-section-kicker">Workspace setup</span><h2>Getting Started Checklist</h2><p>Connect your first tools in a few simple steps.</p></div><div className="ws-setup-progress"><span>{setupCount} of 3 ready</span><div role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={3} aria-valuenow={setupCount}><i style={{width:(setupCount/3*100)+'%'}}/></div></div></div>
+      <div className="ws-setup-steps">{setupSteps.map((step,i)=><Link key={step.href} href={step.href} className="ws-setup-step" data-done={step.done} data-next={step===nextStep}><span className="ws-setup-index">{step.done?<Check size={17}/>:<step.icon size={18} strokeWidth={1.7}/>}</span><div><small>Step {i+1}{step.done?' · Ready':''}</small><strong>{step.title}</strong><p>{step.detail}</p></div><ArrowRight size={16} className="ws-step-arrow"/></Link>)}</div>
+      <p className="ws-setup-note">Setup reflects current connections, tokens and recent successful executions.</p>
+    </section>}
+    <section aria-label="Workspace metrics" className="ws-stats">
+      <MetricTile label="Connected providers" value={`${connectedCount} / ${integrations.length}`} detail={`${totalToolsReady} authorized tools`} icon={Blocks}><div className="ws-mini-progress" aria-hidden="true"><i style={{width:progressPct+'%'}}/></div></MetricTile>
+      <MetricTile label="MCP gateway" value={endpoint?.enabled?'Enabled':endpoint?'Disabled':'Not configured'} detail={`${activeTokens} active token${activeTokens===1?'':'s'} · API ${platformStatus}`} icon={Server} tone={platformStatus==='ok'&&endpoint?.enabled?'positive':'caution'}/>
+      <MetricTile label="Active workflows" value={`${activeWorkflows} / ${workflows.length}`} detail="Enabled and not paused" icon={Workflow}/>
+      <MetricTile label="Attention needed" value={pendingApprovals+failedLogs.length} detail={`${pendingApprovals} approvals · ${failedLogs.length} recent failures/denials`} icon={ShieldAlert} tone={pendingApprovals+failedLogs.length>0?'caution':'positive'}/>
+    </section>
+    <div className="ws-overview-grid">
+      <section className="ws-section" aria-label="Provider connections"><div className="ws-section-head"><div><h2>Connections</h2><p>{connectedCount} of {integrations.length} apps connected</p></div><Link href="/integrations">Manage <ArrowRight size={14}/></Link></div>
+      <div className="ws-connection-list">{integrations.map(item=>{const connected=item.connection.status==='connected';return <Link href="/integrations" key={item.provider} className="ws-connection-row"><ProviderBadge provider={item.provider} size="sm"/><div className="ws-row-name"><strong>{item.displayName}</strong><small>{connected?item.connection.externalAccountName||'Connected':item.connection.lastErrorMessage||'Not connected'}</small></div><span className="ws-connection-state" data-connected={connected}><i/>{connected?'Connected':item.connection.status}</span><ArrowRight size={14} className="ws-row-arrow"/></Link>})}</div></section>
+      <section className="ws-section" aria-label="Recent executions"><div className="ws-section-head"><div><h2>Recent executions</h2><p>Latest activity across your tools</p></div><Link href="/activity">View log <ArrowRight size={14}/></Link></div>
+      {logs.length===0?<div className="ws-empty"><div className="ws-empty-visual" aria-hidden="true"><Activity size={27} strokeWidth={1.4}/><span/><span/></div><h3>No executions yet</h3><p>Run a tool or workflow to see the results here.</p><Link href="/explorer" className="ab-secondary-button">Explore tools <ArrowRight size={14}/></Link></div>:<div className="ws-execution-list">{logs.slice(0,7).map(log=><Link href="/activity" key={log.id} className="ws-execution-row"><div className="ws-execution-icon">{log.status==='success'?<CheckCircle2 size={18} className="text-emerald-600 dark:text-emerald-400"/>:log.status==='approval_required'?<AlertTriangle size={18} className="text-amber-600 dark:text-amber-400"/>:<XCircle size={18} className="text-rose-600 dark:text-rose-400"/>}</div><div className="ws-row-name"><strong>{log.toolName}</strong><small>{log.source} · {log.durationMs}ms{log.safeErrorMessage?' · '+log.safeErrorMessage:''}</small></div><time dateTime={log.createdAt}>{new Date(log.createdAt).toLocaleTimeString()}</time></Link>)}</div>}
+      </section>
+    </div>
+    {endpoint && <section className="ws-endpoint"><div className="ws-endpoint-icon"><Server size={20} strokeWidth={1.7}/></div><div className="ws-endpoint-copy"><h2>MCP endpoint</h2><code>{endpoint.url}</code></div><button type="button" className="ab-secondary-button" onClick={copyUrl} aria-label="Copy endpoint URL">{copied?<Check size={15}/>:<Copy size={15}/>} {copied?'Copied':'Copy URL'}</button><Link href="/mcp" className="ws-endpoint-link">Configure <ArrowRight size={15}/></Link></section>}
+    {lastUpdated&&<p className="ws-snapshot">Last updated at {lastUpdated.toLocaleTimeString()}</p>}
+  </div>;
 }

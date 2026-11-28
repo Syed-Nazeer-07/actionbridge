@@ -127,12 +127,12 @@ export default function ApprovalsPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="ws-page space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Action Approvals</h1>
           <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-            Review interactive action requests, approve once or revoke unused approvals. Approval does not execute an action.
+            Review sensitive requests. Approval alone does not execute an action.
           </p>
         </div>
 

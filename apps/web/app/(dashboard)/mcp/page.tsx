@@ -275,13 +275,12 @@ export default function McpServerPage() {
     : '';
 
   return (
-    <div className="space-y-6">
+    <div className="ws-page space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">MCP Server</h1>
           <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-            Manage your authenticated Streamable HTTP endpoint, client access tokens, and per-tool
-            permissions.
+            Manage your endpoint, client tokens and tool permissions.
           </p>
         </div>
         <button

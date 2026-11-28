@@ -330,3 +330,30 @@ test('account registration and subsequent login retain safe dashboard destinatio
 });
 
 test('Google account entry is visible and honestly disabled without OAuth configuration',async({page})=>{await page.goto('/auth');const google=page.getByRole('button',{name:'Continue with Google'});await expect(google).toBeVisible();await expect(google).toBeDisabled();await expect(page.getByText('Google sign-in is not configured yet.')).toBeVisible();await page.getByRole('button',{name:'Switch to sign up'}).click();await expect(google).toBeVisible();});
+
+
+test('workspace overview has actionable setup, real metrics and a single desktop command entry', async ({page})=>{
+  await page.setViewportSize({width:1440,height:900});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.goto('/auth?mode=signup');
+  await page.getByLabel('Full name').fill('Workspace Review');
+  await page.getByLabel('Email address').fill('workspace-review-'+Date.now()+'@actionbridge.dev');
+  await page.locator('#reg-password').fill('WorkspaceReview123!');
+  await page.getByRole('button',{name:'Create account',exact:true}).click();
+  await expect(page).toHaveURL(/\/overview$/);
+  const setup=page.getByRole('region',{name:'Getting Started Checklist'});
+  await expect(setup.getByRole('progressbar')).toHaveAttribute('aria-valuenow','0');
+  await expect(setup.getByRole('link',{name:/Connect an app/})).toHaveAttribute('href','/integrations');
+  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 5')).toBeVisible();
+  await expect(page.getByRole('region',{name:'Recent executions'}).getByText('No executions yet')).toBeVisible();
+  await expect(page.getByRole('button',{name:/Search workspace/})).toHaveCount(1);
+  await page.getByRole('button',{name:'Toggle theme'}).click();
+  await expect(page.locator('html')).toHaveClass(/dark/);
+  await page.setViewportSize({width:390,height:844});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+  await page.getByRole('button',{name:'Open navigation'}).click();
+  await expect(page.getByRole('dialog',{name:'Navigation menu'})).toBeVisible();
+  await page.getByRole('dialog',{name:'Navigation menu'}).getByRole('link',{name:'Workflows',exact:true}).click();
+  await expect(page).toHaveURL(/\/workflows$/);
+  await expect(page.getByRole('heading',{name:'Workflows',exact:true})).toBeVisible();
+});
