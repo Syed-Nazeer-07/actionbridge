@@ -8,11 +8,13 @@ import {
   Pause,
   Play,
   Plus,
+  Search,
+  RefreshCcw,
   Sparkles,
   Trash2,
   Workflow as WorkflowIcon,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PageSkeleton } from '@/components/Skeleton';
 import { WorkflowStepEditor } from '@/components/WorkflowStepEditor';
 import { useToast } from '@/components/ToastProvider';
@@ -101,6 +103,14 @@ const STEP_TYPE_STYLES: Record<string, string> = {
 export default function WorkflowsPage() {
   const { toast } = useToast();
   const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'paused' | 'disabled'>('all');
+  const [listRefreshing, setListRefreshing] = useState(false);
+  const [listLoadFailed, setListLoadFailed] = useState(false);
+  const [historyErrors, setHistoryErrors] = useState<Record<string, string>>({});
+  const [historyLoading, setHistoryLoading] = useState<Record<string, boolean>>({});
+  const historyRequests = useRef(new Set<string>());
+  const previewRequest = useRef(0);
   const [templates, setTemplates] = useState<WorkflowTemplate[]>([]);
   const [runsByWorkflow, setRunsByWorkflow] = useState<Record<string, WorkflowRunItem[]>>({});
   const [openRuns, setOpenRuns] = useState<Record<string, boolean>>({});
@@ -152,13 +162,15 @@ export default function WorkflowsPage() {
     ]);
     setWorkflows(wfRes.workflows);
     setTemplates(tplRes.templates);
+    setListLoadFailed(false);
   };
 
   useEffect(() => {
     loadAll()
-      .catch((err) =>
-        setError(err instanceof ApiClientError ? err.message : 'Unable to load workflows.')
-      )
+      .catch((err) => {
+        setListLoadFailed(true);
+        setError(err instanceof ApiClientError ? err.message : 'Unable to load workflows.');
+      })
       .finally(() => setLoading(false));
   }, []);
 
@@ -166,7 +178,11 @@ export default function WorkflowsPage() {
     if (step && typeof step === 'object' && (step as Record<string, unknown>).type === 'action') return { ...step, allowAutomatedWrite: false };
     return step;
   });
-  useEffect(() => { setPreview(null); setPreviewError(null); }, [stepsJson, samplePayload]);
+  useEffect(() => {
+    previewRequest.current += 1;
+    setPreview(null); setPreviewError(null); setPreviewBusy(false);
+    return () => { previewRequest.current += 1; };
+  }, [stepsJson, samplePayload, showBuilder]);
 
   const openNewWorkflow = () => {
     setEditingId(null);
@@ -203,6 +219,7 @@ export default function WorkflowsPage() {
   };
 
   const previewWorkflow = async () => {
+    const request = ++previewRequest.current;
     setPreviewBusy(true);
     setPreviewError(null);
     setPreview(null);
@@ -210,10 +227,10 @@ export default function WorkflowsPage() {
       const response = await apiFetch<{ steps: Array<{ id: string; name: string; status: string; detail?: unknown }> }>('/api/workflows/preview', {
         method: 'POST', body: JSON.stringify({ steps: JSON.parse(stepsJson), payload: JSON.parse(samplePayload) }),
       });
-      setPreview(response.steps);
+      if (request === previewRequest.current) setPreview(response.steps);
     } catch (error) {
-      setPreviewError(error instanceof Error ? error.message : 'Unable to preview workflow.');
-    } finally { setPreviewBusy(false); }
+      if (request === previewRequest.current) setPreviewError(error instanceof Error ? error.message : 'Unable to preview workflow.');
+    } finally { if (request === previewRequest.current) setPreviewBusy(false); }
   };
 
   const createWorkflow = async (e: React.FormEvent) => {
@@ -286,10 +303,19 @@ export default function WorkflowsPage() {
   };
 
   const loadRuns = async (workflowId: string, forceOpen = true) => {
-    const res = await apiFetch<{ runs: WorkflowRunItem[] }>(`/api/workflows/${workflowId}/runs`);
-    setRunsByWorkflow((prev) => ({ ...prev, [workflowId]: res.runs }));
-    if (forceOpen) {
-      setOpenRuns((prev) => ({ ...prev, [workflowId]: true }));
+    if (historyRequests.current.has(workflowId)) return;
+    historyRequests.current.add(workflowId);
+    if (forceOpen) setOpenRuns((prev) => ({ ...prev, [workflowId]: true }));
+    setHistoryLoading(prev => ({ ...prev, [workflowId]: true }));
+    setHistoryErrors(prev => ({ ...prev, [workflowId]: '' }));
+    try {
+      const res = await apiFetch<{ runs: WorkflowRunItem[] }>(`/api/workflows/${workflowId}/runs`);
+      setRunsByWorkflow(prev => ({ ...prev, [workflowId]: res.runs }));
+    } catch (err) {
+      setHistoryErrors(prev => ({ ...prev, [workflowId]: err instanceof Error ? err.message : 'Unable to load runs.' }));
+    } finally {
+      historyRequests.current.delete(workflowId);
+      setHistoryLoading(prev => ({ ...prev, [workflowId]: false }));
     }
   };
 
@@ -349,6 +375,22 @@ export default function WorkflowsPage() {
       setError(msg);
       toast.error(msg);
     }
+  };
+
+  const workflowStatus = (wf: WorkflowItem) => !wf.enabled ? 'disabled' : wf.paused ? 'paused' : 'active';
+  const counts = { all: workflows.length, active: workflows.filter(wf => workflowStatus(wf) === 'active').length, paused: workflows.filter(wf => workflowStatus(wf) === 'paused').length, disabled: workflows.filter(wf => workflowStatus(wf) === 'disabled').length };
+  const normalizedQuery = query.trim().toLowerCase();
+  const visibleWorkflows = workflows.filter(wf =>
+    (statusFilter === 'all' || workflowStatus(wf) === statusFilter) &&
+    (!normalizedQuery || [wf.name, wf.description, TRIGGER_LABELS[wf.triggerType] ?? wf.triggerType].some(value => value.toLowerCase().includes(normalizedQuery)))
+  );
+  const refreshList = async () => {
+    if (listRefreshing) return;
+    setListRefreshing(true);
+    setError(null);
+    try { await loadAll(); }
+    catch (err) { setListLoadFailed(true); setError(err instanceof Error ? err.message : 'Unable to refresh workflows.'); }
+    finally { setListRefreshing(false); }
   };
 
   return (
@@ -529,8 +571,15 @@ export default function WorkflowsPage() {
         </form>
       )}
 
+      {!loading && <section className="ws-workflow-toolbar" aria-label="Workflow library">
+        <div className="ws-workflow-toolbar-head"><div><h2>Workflow library</h2><p>{listLoadFailed ? 'List may be out of date' : visibleWorkflows.length + ' of ' + counts.all + ' workflows'}</p></div><button type="button" className="ab-secondary-button" disabled={listRefreshing} onClick={() => void refreshList()}><RefreshCcw size={15} className={listRefreshing ? 'animate-spin' : ''}/> Refresh workflows</button></div>
+        <div className="ws-workflow-filters"><label className="ws-workflow-search"><Search size={16}/><input aria-label="Search workflows" placeholder="Search name, description or trigger" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+        <div className="ws-workflow-tabs" role="group" aria-label="Filter workflow status">{(['all','active','paused','disabled'] as const).map(status=><button key={status} type="button" aria-pressed={statusFilter===status} onClick={()=>setStatusFilter(status)}>{status[0]?.toUpperCase()+status.slice(1)} <span>{counts[status]}</span></button>)}</div></div>
+      </section>}
       {loading ? (
         <PageSkeleton rows={3} />
+      ) : listLoadFailed && workflows.length === 0 ? (
+        <div className="ab-panel p-6 text-center" role="status">Workflow library unavailable. Use Refresh workflows to retry.</div>
       ) : workflows.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-zinc-300 bg-white/80 p-12 text-center dark:border-zinc-800 dark:bg-zinc-900/40">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
@@ -541,9 +590,11 @@ export default function WorkflowsPage() {
             Load one of the templates above or create a custom multi-step workflow.
           </p>
         </div>
+      ) : visibleWorkflows.length === 0 ? (
+        <div className="ab-panel space-y-3 p-8 text-center"><h3 className="text-sm font-semibold">No matching workflows</h3><p className="text-xs text-[var(--ab-muted-text)]">Try a different search or status.</p><button type="button" className="ab-secondary-button" onClick={()=>{setQuery('');setStatusFilter('all');}}>Clear filters</button></div>
       ) : (
         <div className="space-y-4">
-          {workflows.map((wf) => {
+          {visibleWorkflows.map((wf) => {
             const runs = runsByWorkflow[wf.id];
             const isRunsOpen = Boolean(openRuns[wf.id]);
             const parsedSteps = wf.steps.map(parseStepSummary);
@@ -562,7 +613,9 @@ export default function WorkflowsPage() {
                       </span>
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                          wf.paused
+                          !wf.enabled
+                            ? 'bg-zinc-500/15 text-zinc-700 dark:text-zinc-300'
+                            : wf.paused
                             ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                             : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                         }`}
@@ -657,16 +710,18 @@ export default function WorkflowsPage() {
                   ))}
                 </div>
 
-                {isRunsOpen && runs && (
+                {isRunsOpen && (
                   <div className="mt-4 space-y-2.5 border-t border-zinc-100 pt-4 dark:border-zinc-800">
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="text-sm font-semibold">Execution history</h3>
-                      <button type="button" className="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs dark:border-zinc-700" onClick={() => void loadRuns(wf.id).catch(() => toast.error('Unable to refresh runs.'))}>Refresh runs</button>
+                      <button type="button" className="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs dark:border-zinc-700" disabled={historyLoading[wf.id]} onClick={() => void loadRuns(wf.id, false)}>Refresh runs</button>
                     </div>
-                    {runs.length === 0 ? (
+                    {historyErrors[wf.id] && <p role="alert" className="text-xs text-rose-600 dark:text-rose-300">{historyErrors[wf.id]}{runs ? ' Showing the last loaded history.' : ' Use Refresh runs to retry.'}</p>}
+                    {historyLoading[wf.id] && <p role="status" className="text-xs text-[var(--ab-muted-text)]">Loading execution history…</p>}
+                    {runs && runs.length === 0 && !historyErrors[wf.id] && !historyLoading[wf.id] ? (
                       <div className="text-xs text-zinc-500">No runs recorded yet.</div>
                     ) : (
-                      runs.map((run) => {
+                      (runs ?? []).map((run) => {
                         const isSuccess = run.status === 'succeeded';
                         return (
                           <div
