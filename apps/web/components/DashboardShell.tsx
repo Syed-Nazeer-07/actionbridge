@@ -422,7 +422,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main id="main-content" tabIndex={-1} className="ab-workspace-main ws-main mx-auto w-full min-w-0 max-w-[1480px] flex-1">
+        <main id="main-content" tabIndex={-1} className="ab-workspace-main ws-main mx-auto w-full min-w-0 flex-1">
           {logoutError && <div role="alert" className="ab-panel mb-4 p-3 text-sm text-rose-600 dark:text-rose-300">Sign-out request failed. Your session may still be active. <button type="button" onClick={handleLogout} className="underline">Retry sign out</button></div>}
           <div className="ab-route-enter" key={pathname}>{children}</div>
         </main>

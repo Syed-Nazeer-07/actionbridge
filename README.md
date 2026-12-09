@@ -14,7 +14,7 @@ ActionBridge connects AI clients to external applications through an authenticat
 
 Instead of giving an AI client direct access to third-party credentials, ActionBridge issues scoped access tokens and enforces tool-level policies on the server.
 
-[Open the hosted workspace](https://actionbridge-git-feat-phase1-das-b6cbae-syed-nazeer-ss-projects.vercel.app) — hosted preview; Vercel access restrictions may apply.
+[Open the hosted workspace](https://actionbridge-sigma.vercel.app) — free hosted environment; cold starts and provider-specific configuration limitations apply.
 
 ## Capabilities
 
