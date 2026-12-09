@@ -347,6 +347,13 @@ test('workspace overview has actionable setup, real metrics and a single desktop
   await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 5')).toBeVisible();
   await expect(page.getByRole('region',{name:'Recent executions'}).getByText('No executions yet')).toBeVisible();
   await expect(page.getByRole('button',{name:/Search workspace/})).toHaveCount(1);
+  const shortcuts=page.getByRole('region',{name:'Quick actions'});
+  await expect(shortcuts.getByRole('link',{name:/Build a workflow/})).toHaveAttribute('href','/workflows');
+  await expect(shortcuts.getByRole('link',{name:/Manage AI access/})).toHaveAttribute('href','/mcp');
+  await page.setViewportSize({width:2560,height:1440});
+  await expect(page.locator('#main-content')).toBeVisible();
+  expect(await page.locator('#main-content').evaluate(el=>el.getBoundingClientRect().width)).toBeGreaterThan(1480);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
   await page.getByRole('button',{name:'Toggle theme'}).click();
   await expect(page.locator('html')).toHaveClass(/dark/);
   await page.setViewportSize({width:390,height:844});

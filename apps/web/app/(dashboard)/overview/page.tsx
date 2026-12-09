@@ -180,7 +180,7 @@ export default function OverviewPage() {
     { title: 'Try a tool', detail: 'Inspect and run a provider tool.', href: '/explorer', done: logs.some(log => log.status === 'success'), icon: Activity },
   ];
   const setupCount = setupSteps.filter(step => step.done).length;
-  const showSetup = connectedCount === 0 || activeTokens === 0;
+  const showSetup = setupCount < setupSteps.length;
   const nextStep = setupSteps.find(step => !step.done);
 
   return <div className="ws-overview">
@@ -200,6 +200,12 @@ export default function OverviewPage() {
       <MetricTile label="MCP gateway" value={endpoint?.enabled?'Enabled':endpoint?'Disabled':'Not configured'} detail={`${activeTokens} active token${activeTokens===1?'':'s'} · API ${platformStatus}`} icon={Server} tone={platformStatus==='ok'&&endpoint?.enabled?'positive':'caution'}/>
       <MetricTile label="Active workflows" value={`${activeWorkflows} / ${workflows.length}`} detail="Enabled and not paused" icon={Workflow}/>
       <MetricTile label="Attention needed" value={pendingApprovals+failedLogs.length} detail={`${pendingApprovals} approvals · ${failedLogs.length} recent failures/denials`} icon={ShieldAlert} tone={pendingApprovals+failedLogs.length>0?'caution':'positive'}/>
+    </section>
+    <section className="ws-quick-actions" aria-label="Quick actions">
+      <div className="ws-quick-intro"><h2>Quick actions</h2><p>Jump straight into your next task.</p></div>
+      <Link href="/workflows" className="ws-quick-action"><Workflow size={20} strokeWidth={1.7}/><span><strong>Build a workflow</strong><small>Automate a sequence of steps</small></span><ArrowRight size={15}/></Link>
+      <Link href="/explorer" className="ws-quick-action"><Activity size={20} strokeWidth={1.7}/><span><strong>Explore tools</strong><small>Inspect available operations</small></span><ArrowRight size={15}/></Link>
+      <Link href="/mcp" className="ws-quick-action"><Server size={20} strokeWidth={1.7}/><span><strong>Manage AI access</strong><small>Configure scoped MCP access</small></span><ArrowRight size={15}/></Link>
     </section>
     <div className="ws-overview-grid">
       <section className="ws-section" aria-label="Provider connections"><div className="ws-section-head"><div><h2>Connections</h2><p>{connectedCount} of {integrations.length} apps connected</p></div><Link href="/integrations">Manage <ArrowRight size={14}/></Link></div>
