@@ -160,3 +160,43 @@
 .ws-workflow-tabs button:hover { background:var(--ab-surface-muted); }
 .ws-workflow-tabs span { font-variant-numeric:tabular-nums;margin-left:3px; }
 @media(max-width:480px) { .ws-workflow-toolbar { padding:12px; } .ws-workflow-tabs button { padding:7px; } }
+
+/* Sequential workflow studio: independent canvas viewport and property inspector. */
+.ws-studio-layout { display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start;min-width:0; }
+.ws-studio-canvas { background:var(--ab-surface); }
+.ws-studio-toolbar { display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:14px;border-bottom:1px solid var(--ab-border); }
+.ws-studio-navigation { display:flex;gap:6px;min-width:0;width:100%; }
+.ws-studio-navigation button { flex:none; }
+.ws-studio-navigation button:disabled { opacity:.35;cursor:not-allowed; }
+.ws-studio-viewport { max-height: min(640px, 72vh);min-height:260px;overflow:auto;overscroll-behavior:contain;padding:18px 12px;scrollbar-gutter:stable; }
+.ws-studio-track { max-width:420px;min-width:0;margin:auto; }
+.ws-studio-trigger,.ws-studio-node { background:var(--ab-surface);border:1px solid var(--ab-border);border-radius:10px;box-shadow:0 2px 6px #00000008; }
+.ws-studio-trigger,.ws-studio-node-main { display:flex;align-items:center;gap:10px;padding:12px;width:100%;text-align:left; }
+.ws-studio-node-main:hover { background:var(--ab-surface-muted); }
+.ws-studio-node { overflow:hidden;transition:border-color .16s,box-shadow .16s; }
+.ws-studio-node[data-selected=true] { border-color:var(--ab-accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--ab-accent) 17%,transparent); }
+.ws-studio-node-icon { display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:8px;color:var(--ab-accent);background:var(--ab-surface-muted); }
+.ws-studio-node[data-type=condition] .ws-studio-node-icon { color:#946719; }
+.dark .ws-studio-node[data-type=condition] .ws-studio-node-icon { color:#f2ce8b; }
+.ws-studio-kicker { display:block;font-size:10px;letter-spacing:.025em;color:var(--ab-muted-text);margin-bottom:4px; }
+.ws-studio-summary { display:block;color:var(--ab-muted-text);font-size:11px;margin-top:5px;overflow-wrap:anywhere; }
+.ws-studio-selection { flex:none;width:8px;height:8px;border-radius:50%;background:var(--ab-accent); }
+.ws-studio-edge { position:relative;height:36px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;color:var(--ab-muted-text); }
+.ws-studio-edge>span { position:absolute;top:0;bottom:9px;width:1px;background:var(--ab-border); }
+.ws-studio-edge>small { position:absolute;top:8px;left:calc(50% + 9px);font-size:10px;white-space:nowrap; }
+.ws-studio-edge>svg { position:relative; }
+.ws-studio-node-actions { display:flex;align-items:center;gap:3px;padding:4px 8px;border-top:1px solid var(--ab-border); }
+.ws-studio-node-actions>span { flex:1;font-size:11px;color:var(--ab-muted-text); }
+.ws-studio-branch { margin:8px 0 0 15px;padding:8px;display:flex;gap:6px;border-left:2px solid #b08747;color:var(--ab-muted-text);font-size:11px;overflow-wrap:anywhere; }
+.ws-studio-branch svg { flex:none; }
+.ws-studio-insert { display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:8px;color:var(--ab-muted-text);font-size:11px; }
+.ws-studio-end { display:flex;align-items:center;justify-content:center;gap:6px;border:1px dashed var(--ab-border);border-radius:9px;background:var(--ab-surface);color:var(--ab-muted-text);padding:10px;font-size:11px; }
+.ws-studio-viewport[data-compact=true] .ws-studio-node-main { padding:8px; }
+.ws-studio-viewport[data-compact=true] .ws-studio-edge { height:24px; }
+.ws-studio-viewport[data-compact=true] .ws-studio-edge>small { top:2px; }
+.ws-studio-inspector { border:1px solid var(--ab-border);border-radius:10px;padding:14px;background:var(--ab-surface); }
+.ws-studio-inspector-head { display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--ab-border); }
+@media(min-width:1280px) { .ws-studio-layout { grid-template-columns:minmax(0,1fr) minmax(0,1fr); } }
+@media(min-width:1800px) { .ws-studio-layout { grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); } .ws-studio-viewport { max-height:min(820px,72vh); } }
+@media(max-width:480px) { .ws-studio-viewport { padding:12px 8px; } .ws-studio-toolbar,.ws-studio-inspector { padding:10px; } }
+@media(prefers-reduced-motion:reduce) { .ws-studio-node { transition:none; } }

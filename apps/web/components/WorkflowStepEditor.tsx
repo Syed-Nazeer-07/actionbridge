@@ -161,9 +161,10 @@ export function WorkflowStepEditor({ value, onChange, trigger = 'Manual trigger'
       ) : (
         <>
           {issues.length > 0 && <div role="alert" className="space-y-1 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200"><p className="font-semibold">Review step references</p>{issues.map((issue) => <p key={issue}>{issue}</p>)}</div>}
-          <div className={mode === 'canvas' ? 'grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]' : 'space-y-3'}>
+          <div className={mode === 'canvas' ? 'ws-studio-layout' : 'space-y-3'}>
           {mode === 'canvas' && <WorkflowCanvas steps={steps} trigger={trigger} selectedIndex={activeIndex} onSelect={setSelectedIndex} onMove={move} onRemove={remove} onAdd={addAfter} />}
-          <div className="min-w-0 space-y-3">
+          <div className={mode === 'canvas' ? 'ws-studio-inspector min-w-0 space-y-3' : 'min-w-0 space-y-3'}>
+          {mode === 'canvas' && <div className="ws-studio-inspector-head"><div><h4 className="text-sm font-semibold">Step inspector</h4><p className="mt-1 text-xs text-[var(--ab-muted-text)]">{steps.length ? 'Configure step ' + (activeIndex + 1) + ' of ' + steps.length : 'Add a step to begin.'}</p></div><span className="text-xs text-[var(--ab-muted-text)]">Edits sync with JSON</span></div>}
           {mode === 'visual' && <div className="rounded-lg bg-zinc-100 px-3 py-2 text-xs font-medium dark:bg-zinc-800">Trigger → {steps.length} step{steps.length === 1 ? '' : 's'}</div>}
           {steps.map((step, index) => {
             if (mode === 'canvas' && index !== activeIndex) return null;
@@ -196,8 +197,8 @@ export function WorkflowStepEditor({ value, onChange, trigger = 'Manual trigger'
                   {selected && (!selected.connected || !selected.scopesSatisfied) && <p className="text-xs text-amber-700 dark:text-amber-300">Connect the provider and grant required scopes before running this step.</p>}
                   {selected?.actionType === 'write' && <label className="flex items-start gap-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-950 dark:bg-amber-950/40 dark:text-amber-100"><input type="checkbox" checked={step.allowAutomatedWrite === true} onChange={(event) => update(index, { allowAutomatedWrite: event.target.checked })} /> Allow this write automatically on future runs. Review the destination and input mapping first.</label>}
                 </div>}
-                {action && <MappingFields label="Input mapping" mapping={step.inputMapping} tool={selected} previousSteps={steps.slice(0, index)} onChange={(inputMapping) => update(index, { inputMapping, allowAutomatedWrite: false })} />}
-                {step.type === 'transform' && <MappingFields label="Output mapping" mapping={step.outputTemplate} previousSteps={steps.slice(0, index)} onChange={(outputTemplate) => update(index, { outputTemplate })} />}
+                {action && <MappingFields key={String(step.id ?? index)} label="Input mapping" mapping={step.inputMapping} tool={selected} previousSteps={steps.slice(0, index)} onChange={(inputMapping) => update(index, { inputMapping, allowAutomatedWrite: false })} />}
+                {step.type === 'transform' && <MappingFields key={String(step.id ?? index)} label="Output mapping" mapping={step.outputTemplate} previousSteps={steps.slice(0, index)} onChange={(outputTemplate) => update(index, { outputTemplate })} />}
                 {step.type === 'condition' && <ConditionFields step={step} onChange={(patch) => update(index, patch)} />}
                 {step.type === 'condition' && <label className="mt-2 block text-xs font-medium">If the condition is false<select className={field + ' mt-1'} value={String(step.onFalse ?? 'halt')} onChange={(event) => update(index, { onFalse: event.target.value })}><option value="halt">Stop workflow</option><option value="skip_next">Skip next step</option></select></label>}
                 <p className="mt-2 break-all font-mono text-[11px] text-zinc-500">ID: {String(step.id ?? 'missing')}</p>
