@@ -59,7 +59,7 @@ export function hasRequiredScopes(
 
 export function zodToJsonSchemaSafe(schema: z.ZodType): Record<string, unknown> {
   try {
-    return z.toJSONSchema(schema, { unrepresentable: 'any' }) as Record<string, unknown>;
+    return z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }) as Record<string, unknown>;
   } catch {
     return { type: 'object', additionalProperties: true };
   }
