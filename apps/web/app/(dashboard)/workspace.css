@@ -200,3 +200,17 @@
 @media(min-width:1800px) { .ws-studio-layout { grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); } .ws-studio-viewport { max-height:min(820px,72vh); } }
 @media(max-width:480px) { .ws-studio-viewport { padding:12px 8px; } .ws-studio-toolbar,.ws-studio-inspector { padding:10px; } }
 @media(prefers-reduced-motion:reduce) { .ws-studio-node { transition:none; } }
+
+/* Provider management: responsive catalog and native modal. */
+.ws-integration-metrics { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px; }
+.ws-integration-metric { min-width:0;padding:12px 14px;border:1px solid var(--ab-border);background:var(--ab-canvas);border-radius:8px; }
+.ws-integrations-grid { display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start; }
+.ws-integration-card { min-width:0;padding:20px;border:1px solid var(--ab-border);background:var(--ab-surface);border-radius:12px;overflow-wrap:anywhere; }
+.ws-integration-card[data-expanded=true] { grid-column:1/-1; }
+.ws-integration-card button:disabled { opacity:.5;cursor:not-allowed; }
+.ws-integration-card>div:first-child>div:first-child { min-width:0; }
+.ws-token-dialog { position:fixed;inset:0;margin:auto;width:min(440px,calc(100% - 32px));max-height:calc(100dvh - 32px);padding:0;border:1px solid var(--ab-border);border-radius:14px;background:var(--ab-surface);color:var(--ab-text);box-shadow:0 12px 48px #0003;overflow:auto; }
+.ws-token-dialog::backdrop { background:#0009; }
+.ws-token-dialog-inner { padding:24px; }
+@media(min-width:1800px) { .ws-integrations-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .ws-integration-card { padding:24px; } }
+@media(max-width:480px) { .ws-integration-metrics { grid-template-columns:1fr;gap:7px; } .ws-integration-metric { display:flex;align-items:center;justify-content:space-between;gap:10px; } .ws-integration-card,.ws-token-dialog-inner { padding:14px; } }

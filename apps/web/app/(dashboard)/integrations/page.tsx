@@ -13,7 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { ProviderBadge } from '@/components/ProviderIcon';
 import { PageSkeleton } from '@/components/Skeleton';
 import { useToast } from '@/components/ToastProvider';
@@ -72,6 +72,8 @@ function IntegrationsContent() {
   const [integrations, setIntegrations] = useState<IntegrationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const operation = useRef(false);
   const [filter, setFilter] = useState<'all' | 'connected' | 'disconnected'>('all');
   const [query, setQuery] = useState('');
   const visible = integrations.filter((item) => (filter === 'all' || (filter === 'connected') === (item.connection.status === 'connected')) && [item.displayName, item.provider, item.description].some((value) => value.toLowerCase().includes(query.trim().toLowerCase())));
@@ -90,20 +92,44 @@ function IntegrationsContent() {
   } | null>(null);
   const [selectedTokenMethod, setSelectedTokenMethod] = useState<'pat' | 'bot_token' | 'api_key'>('pat');
   const [tokenInput, setTokenInput] = useState('');
+  const [tokenError, setTokenError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const tokenOpen = tokenModal !== null;
+  useEffect(() => {
+    if (!tokenOpen) return;
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    return () => { if (dialog?.open) dialog.close(); };
+  }, [tokenOpen]);
+  const closeTokenModal = () => {
+    if (operation.current) return;
+    dialogRef.current?.close();
+    setTokenInput('');
+    setTokenError(null);
+    setTokenModal(null);
+  };
+  const beginOperation = (provider: string) => {
+    if (operation.current) return false;
+    operation.current = true;
+    setBusyProvider(provider);
+    return true;
+  };
+  const endOperation = () => { operation.current = false; setBusyProvider(null); };
 
   const loadIntegrations = async () => {
     const res = await apiFetch<{ integrations: IntegrationItem[] }>('/api/integrations');
     setIntegrations(res.integrations);
+    setLoadFailed(false);
   };
 
   useEffect(() => {
-    loadIntegrations().catch((err) => setActionError(err instanceof Error ? err.message : 'Unable to load integrations.')).finally(() => setLoading(false));
+    loadIntegrations().catch((err) => { setLoadFailed(true); setActionError(err instanceof Error ? err.message : 'Unable to load integrations.'); }).finally(() => setLoading(false));
   }, []);
 
   const startOAuth = async (provider: string) => {
+    if (!integrations.find(item => item.provider === provider)?.oauthConfig.oauthConfigured || !beginOperation(provider)) return;
     setActionError(null);
     setActionMessage(null);
-    setBusyProvider(provider);
     try {
       const res = await apiFetch<{ authorizeUrl: string }>(`/api/oauth/${provider}/start`, {
         method: 'POST',
@@ -116,11 +142,13 @@ function IntegrationsContent() {
       const msg = err instanceof ApiClientError ? err.message : 'Unable to start OAuth flow.';
       setActionError(msg);
       toast.error(msg);
-      setBusyProvider(null);
+      endOperation();
     }
   };
 
   const openTokenModal = (item: IntegrationItem) => {
+    if (operation.current) return;
+    setTokenError(null);
     const tokenMethods = item.oauthConfig.supportedAuthMethods.filter(
       (m) => m.method === 'pat' || m.method === 'bot_token' || m.method === 'api_key'
     );
@@ -136,10 +164,10 @@ function IntegrationsContent() {
 
   const submitTokenConnect = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!tokenModal) return;
+    if (!tokenModal || !tokenInput.trim() || !beginOperation(tokenModal.provider)) return;
+    setTokenError(null);
     setActionError(null);
     setActionMessage(null);
-    setBusyProvider(tokenModal.provider);
     try {
       await apiFetch(`/api/integrations/${tokenModal.provider}/connect-token`, {
         method: 'POST',
@@ -149,6 +177,7 @@ function IntegrationsContent() {
         }),
       });
       const msg = `Connected ${tokenModal.displayName} after live credential verification.`;
+      dialogRef.current?.close();
       setTokenModal(null);
       setTokenInput('');
       setActionMessage(msg);
@@ -157,17 +186,18 @@ function IntegrationsContent() {
     } catch (err) {
       const msg =
         err instanceof ApiClientError ? err.message : 'Credential verification failed.';
+      setTokenError(msg);
       setActionError(msg);
       toast.error(msg);
     } finally {
-      setBusyProvider(null);
+      endOperation();
     }
   };
 
   const runHealthCheck = async (provider: string) => {
+    if (!beginOperation(provider)) return;
     setActionError(null);
     setActionMessage(null);
-    setBusyProvider(provider);
     try {
       const res = await apiFetch<{ health: { healthy: boolean; message: string; latencyMs: number } }>(
         `/api/integrations/${provider}/health`,
@@ -188,15 +218,14 @@ function IntegrationsContent() {
       setActionError(msg);
       toast.error(msg);
     } finally {
-      setBusyProvider(null);
+      endOperation();
     }
   };
 
   const disconnectProvider = async (provider: string) => {
-    if (!window.confirm('Disconnect ' + provider + '? Workflows and tools using this account may stop working.')) return;
+    if (operation.current || !window.confirm('Disconnect ' + provider + '? Workflows and tools using this account may stop working.') || !beginOperation(provider)) return;
     setActionError(null);
     setActionMessage(null);
-    setBusyProvider(provider);
     try {
       await apiFetch(`/api/integrations/${provider}`, { method: 'DELETE' });
       const msg = `Disconnected ${provider} and erased stored credentials.`;
@@ -208,8 +237,18 @@ function IntegrationsContent() {
       setActionError(msg);
       toast.error(msg);
     } finally {
-      setBusyProvider(null);
+      endOperation();
     }
+  };
+
+  const refreshProviders = async () => {
+    if (operation.current) return;
+    operation.current = true;
+    setRefreshing(true);
+    setActionError(null);
+    try { await loadIntegrations(); }
+    catch (err) { setLoadFailed(true); setActionError(err instanceof Error ? err.message : 'Unable to refresh integrations.'); }
+    finally { operation.current = false; setRefreshing(false); }
   };
 
   if (loading) {
@@ -242,32 +281,38 @@ function IntegrationsContent() {
         </div>
       )}
 
-      <section className="ab-panel space-y-4 p-4">
-        <div className="grid grid-cols-3 gap-3">
-          {[{ label: 'Providers loaded', value: integrations.length }, { label: 'Connected', value: integrations.filter((item) => item.connection.status === 'connected').length }, { label: 'Available tools', value: integrations.reduce((sum, item) => sum + item.toolsAvailableCount, 0) }].map((metric) => <div key={metric.label} className="min-w-0 border-l-2 border-indigo-400 pl-3"><p className="text-xs text-zinc-500">{metric.label}</p><p className="mt-1 text-2xl font-semibold tabular-nums">{metric.value}</p></div>)}
+      <section aria-label="Integration summary" className="ws-integrations-summary ab-panel space-y-4 p-4">
+        {loadFailed && <p role="status" className="text-xs text-[var(--ab-muted-text)]">{integrations.length ? "Showing last loaded provider data. Refresh to retry." : "Provider data unavailable. Refresh to retry."}</p>}
+        <div className="ws-integration-metrics">
+          {[{ label: 'Providers loaded', value: integrations.length }, { label: 'Connected', value: integrations.filter((item) => item.connection.status === 'connected').length }, { label: 'Available tools', value: integrations.reduce((sum, item) => sum + item.toolsAvailableCount, 0) }].map((metric) => <div key={metric.label} className="ws-integration-metric"><p className="text-xs text-zinc-500">{metric.label}</p><p className="mt-1 text-2xl font-semibold tabular-nums">{loadFailed && !integrations.length ? '—' : metric.value}</p></div>)}
         </div>
         <div className="flex flex-wrap gap-2">
           <input aria-label="Search integrations" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search providers…" className="min-w-0 flex-1 rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700" />
           <select aria-label="Connection filter" value={filter} onChange={(event) => setFilter(event.target.value as typeof filter)} className="rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700"><option value="all">All providers</option><option value="connected">Connected</option><option value="disconnected">Not connected</option></select>
-          <button type="button" disabled={refreshing} onClick={async () => { setRefreshing(true); setActionError(null); try { await loadIntegrations(); } catch (err) { setActionError(err instanceof Error ? err.message : 'Unable to refresh integrations.'); } finally { setRefreshing(false); } }} className="rounded-lg border border-zinc-300 px-3 py-2 text-sm disabled:opacity-50 dark:border-zinc-700">{refreshing ? 'Refreshing…' : 'Refresh providers'}</button>
+          <button type="button" disabled={refreshing || busyProvider !== null} onClick={() => void refreshProviders()} className="rounded-lg border border-zinc-300 px-3 py-2 text-sm disabled:opacity-50 dark:border-zinc-700">{refreshing ? 'Refreshing…' : 'Refresh providers'}</button>
         </div>
       </section>
-      {visible.length === 0 && <div className="ab-panel p-6 text-center text-sm text-zinc-500">{actionError ? 'Provider data unavailable. Refresh to retry.' : 'No providers match these filters.'}</div>}
-      <div className="grid gap-5">
+      {visible.length === 0 && <div className="ab-panel space-y-3 p-6 text-center text-sm text-zinc-500"><p>{loadFailed && !integrations.length ? 'Provider data unavailable. Refresh to retry.' : 'No providers match these filters.'}</p>{integrations.length > 0 && <button type="button" className="ab-secondary-button" onClick={() => { setQuery(''); setFilter('all'); }}>Clear filters</button>}</div>}
+      <div className="ws-integrations-grid">
         {visible.map((item) => {
           const isConnected = item.connection.status === 'connected';
           const tokenMethods = item.oauthConfig.supportedAuthMethods.filter(
             (m) => m.method === 'pat' || m.method === 'bot_token' || m.method === 'api_key'
           );
           const isBusy = busyProvider === item.provider;
+          const disabled = busyProvider !== null || refreshing;
+          const oauthReady = item.oauthConfig.oauthConfigured;
           const pct = item.toolsTotalCount
             ? Math.round((item.toolsAvailableCount / item.toolsTotalCount) * 100)
             : 0;
 
           return (
-            <div
+            <article
               key={item.provider}
-              className="rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs transition-colors dark:border-zinc-800 dark:bg-[#111114]"
+              aria-label={item.displayName}
+              aria-busy={isBusy}
+              data-expanded={Boolean(expandedTools[item.provider])}
+              className="ws-integration-card"
             >
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="flex items-start gap-3.5">
@@ -336,7 +381,7 @@ function IntegrationsContent() {
                     <>
                       <button
                         type="button"
-                        disabled={isBusy}
+                        disabled={disabled}
                         onClick={() => runHealthCheck(item.provider)}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 px-3 py-1.5 text-xs font-medium hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
                       >
@@ -345,7 +390,7 @@ function IntegrationsContent() {
                       </button>
                       <button
                         type="button"
-                        disabled={isBusy}
+                        disabled={disabled}
                         onClick={() => disconnectProvider(item.provider)}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-500/30 dark:text-rose-400 dark:hover:bg-rose-500/10"
                       >
@@ -358,22 +403,22 @@ function IntegrationsContent() {
                   {tokenMethods.length > 0 && (
                     <button
                       type="button"
-                      disabled={isBusy}
+                      disabled={disabled}
                       onClick={() => openTokenModal(item)}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800"
                     >
                       <KeyRound className="h-3.5 w-3.5" />
-                      Connect Token / Key
+                      {isConnected ? 'Replace Token / Key' : 'Connect Token / Key'}
                     </button>
                   )}
 
                   <button
                     type="button"
-                    disabled={isBusy}
+                    disabled={disabled || !oauthReady}
                     onClick={() => startOAuth(item.provider)}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-500 disabled:opacity-50"
                   >
-                    {isConnected ? (
+                    {!oauthReady ? 'OAuth unavailable' : isConnected ? (
                       <>
                         <RefreshCw className="h-3.5 w-3.5" /> Reconnect OAuth
                       </>
@@ -404,6 +449,7 @@ function IntegrationsContent() {
                     <label className="inline-flex cursor-pointer items-center gap-1.5 text-zinc-600 dark:text-zinc-400">
                       <input
                         type="checkbox"
+                        disabled={disabled || !oauthReady}
                         checked={Boolean(writeOptIn[item.provider])}
                         onChange={(e) =>
                           setWriteOptIn((prev) => ({
@@ -419,13 +465,15 @@ function IntegrationsContent() {
 
                   {!item.oauthConfig.oauthConfigured && (
                     <span className="rounded-md bg-amber-50 px-2 py-0.5 font-mono text-[11px] text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
-                      OAuth env missing: {item.oauthConfig.missingEnvVars.join(', ')}
+                      OAuth not configured. {tokenMethods.length ? 'Use a supported token or key.' : 'Contact the workspace operator.'}
                     </span>
                   )}
                 </div>
 
                 <button
                   type="button"
+                  aria-expanded={Boolean(expandedTools[item.provider])}
+                  aria-controls={'capabilities-' + item.provider}
                   onClick={() =>
                     setExpandedTools((prev) => ({
                       ...prev,
@@ -460,7 +508,7 @@ function IntegrationsContent() {
               )}
 
               {expandedTools[item.provider] && (
-                <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                <div id={'capabilities-' + item.provider} className="mt-3 grid min-w-0 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                   {item.tools.map((t) => (
                     <div
                       key={t.name}
@@ -490,24 +538,24 @@ function IntegrationsContent() {
                   ))}
                 </div>
               )}
-            </div>
+            </article>
           );
         })}
       </div>
 
       {tokenModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/60 px-4 backdrop-blur-xs"
-          onClick={() => setTokenModal(null)}
+        <dialog
+          ref={dialogRef}
+          aria-labelledby="token-modal-title"
+          onCancel={(event) => { event.preventDefault(); closeTokenModal(); }}
+          onClick={(event) => { if (event.target === event.currentTarget) closeTokenModal(); }}
+          className="ws-token-dialog"
         >
-          <div
-            className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-zinc-800 dark:bg-[#111114]"
-            onClick={(e) => e.stopPropagation()}
-          >
+          <div className="ws-token-dialog-inner">
             <div className="flex items-center gap-3">
               <ProviderBadge provider={tokenModal.provider} size="sm" />
               <div>
-                <h3 className="text-base font-semibold">Connect {tokenModal.displayName}</h3>
+                <h3 id="token-modal-title" className="text-base font-semibold">Connect {tokenModal.displayName}</h3>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
                   Verified live before AES-256-GCM encryption
                 </p>
@@ -516,8 +564,8 @@ function IntegrationsContent() {
 
             <form onSubmit={submitTokenConnect} className="mt-5 space-y-4">
               <div>
-                <label className="block text-xs font-medium">Authentication Method</label>
-                <select
+                <label htmlFor="integration-auth-method" className="block text-xs font-medium">Authentication Method</label>
+                <select id="integration-auth-method" disabled={busyProvider !== null}
                   value={selectedTokenMethod}
                   onChange={(e) =>
                     setSelectedTokenMethod(e.target.value as 'pat' | 'bot_token' | 'api_key')
@@ -536,8 +584,8 @@ function IntegrationsContent() {
               </div>
 
               <div>
-                <label className="block text-xs font-medium">Official Token / API Key</label>
-                <input
+                <label htmlFor="integration-secret" className="block text-xs font-medium">Official Token / API Key</label>
+                <input id="integration-secret" autoComplete="off" spellCheck={false} disabled={busyProvider !== null}
                   type="password"
                   required
                   value={tokenInput}
@@ -547,17 +595,19 @@ function IntegrationsContent() {
                 />
               </div>
 
+              {tokenError && <p role="alert" className="text-xs text-rose-600 dark:text-rose-300">{tokenError}</p>}
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setTokenModal(null)}
+                  disabled={busyProvider !== null}
+                  onClick={closeTokenModal}
                   className="rounded-lg border border-zinc-300 px-4 py-2 text-xs font-medium dark:border-zinc-700"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={busyProvider !== null}
+                  disabled={busyProvider !== null || !tokenInput.trim()}
                   className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
                 >
                   {busyProvider ? 'Verifying...' : 'Verify & Connect'}
@@ -565,7 +615,7 @@ function IntegrationsContent() {
               </div>
             </form>
           </div>
-        </div>
+        </dialog>
       )}
     </div>
   );

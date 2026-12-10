@@ -43,6 +43,28 @@ test.describe('ActionBridge Dashboard E2E', () => {
     await expect(page.getByRole('heading', { name: 'Integrations' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'YouTube' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Google Calendar' })).toBeVisible();
+    const github = page.getByRole('article', { name: 'GitHub', exact: true });
+    await expect(github).toBeVisible();
+    const oauthUnavailable = github.getByRole('button', { name: 'OAuth unavailable' });
+    if (await oauthUnavailable.count()) await expect(oauthUnavailable).toBeDisabled();
+    await github.getByRole('button', { name: 'Inspect capabilities & scopes' }).click();
+    await expect(github.getByRole('button', { name: 'Hide capabilities' })).toHaveAttribute('aria-expanded', 'true');
+    await github.getByRole('button', { name: 'Hide capabilities' }).click();
+    const connectToken = github.getByRole('button', { name: 'Connect Token / Key' });
+    await connectToken.click();
+    const credentialDialog = page.getByRole('dialog', { name: 'Connect GitHub' });
+    await expect(credentialDialog).toBeVisible();
+    await expect(credentialDialog.getByRole('button', { name: 'Verify & Connect' })).toBeDisabled();
+    await credentialDialog.getByLabel('Official Token / API Key').fill('not-a-real-token');
+    await page.keyboard.press('Escape');
+    await expect(credentialDialog).toBeHidden();
+    await connectToken.click();
+    await expect(credentialDialog.getByLabel('Official Token / API Key')).toHaveValue('');
+    await credentialDialog.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('textbox', { name: 'Search integrations' }).fill('no-provider-matches');
+    await expect(page.getByText('No providers match these filters.')).toBeVisible();
+    await page.getByRole('button', { name: 'Clear filters' }).click();
+    await expect(github).toBeVisible();
 
     // 4. MCP Server screen (mint token, copy modal, toggle tool, run diagnostics)
     await page.getByRole('link', { name: 'MCP Server' }).click();
