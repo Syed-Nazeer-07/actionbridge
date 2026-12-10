@@ -144,3 +144,19 @@
 @media(max-width:1150px) { .ws-quick-actions { grid-template-columns:1fr; } }
 @media(max-width:360px) { .ws-connection-state { white-space:normal;overflow-wrap:anywhere;max-width:80px; } .ws-row-arrow { display:none; } }
 @media(prefers-reduced-motion:reduce) { .ws-quick-action { transition:none; } }
+
+/* Workflow library controls follow the same workspace surfaces. */
+.ws-workflow-toolbar { display:grid;gap:14px;padding:16px 18px;border:1px solid var(--ab-border);border-radius:11px;background:var(--ab-surface); }
+.ws-workflow-toolbar-head,.ws-workflow-filters { display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px; }
+.ws-workflow-toolbar-head h2 { font-size:15px;font-weight:620;letter-spacing:-.015em; }
+.ws-workflow-toolbar-head p { color:var(--ab-muted-text);font-size:12px;margin-top:4px; }
+.ws-workflow-search { display:flex;align-items:center;gap:9px;flex:1 1 260px;min-width:0;color:var(--ab-muted-text);padding:9px 12px;border:1px solid var(--ab-border);border-radius:7px;background:var(--ab-canvas); }
+.ws-workflow-search:focus-within { outline:2px solid var(--ab-accent);outline-offset:2px; }
+.ws-workflow-search svg { flex:none; }
+.ws-workflow-search input { min-width:0;width:100%;background:transparent;color:var(--ab-text);font-size:13px;outline:none; }
+.ws-workflow-tabs { display:flex;flex-wrap:wrap;gap:4px;max-width:100%; }
+.ws-workflow-tabs button { padding:7px 10px;border:1px solid transparent;border-radius:7px;font-size:12px;color:var(--ab-muted-text); }
+.ws-workflow-tabs button[aria-pressed=true] { background:var(--ab-surface-muted);border-color:var(--ab-border);color:var(--ab-text);font-weight:600; }
+.ws-workflow-tabs button:hover { background:var(--ab-surface-muted); }
+.ws-workflow-tabs span { font-variant-numeric:tabular-nums;margin-left:3px; }
+@media(max-width:480px) { .ws-workflow-toolbar { padding:12px; } .ws-workflow-tabs button { padding:7px; } }

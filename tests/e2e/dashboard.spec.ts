@@ -106,6 +106,15 @@ test.describe('ActionBridge Dashboard E2E', () => {
     await page.getByRole('button', { name: 'Save Workflow' }).click();
     await expect(page.getByText('E2E Updated Workflow')).toBeVisible();
     await expect(page.getByText('Retries: 2x exponential')).toBeVisible();
+    const library = page.getByRole('region', { name: 'Workflow library' });
+    await library.getByRole('textbox', { name: 'Search workflows' }).fill('not-a-matching-workflow');
+    await expect(page.getByText('No matching workflows')).toBeVisible();
+    await page.getByRole('button', { name: 'Clear filters' }).click();
+    await expect(page.getByRole('heading', { name: 'E2E Updated Workflow' })).toBeVisible();
+    await library.getByRole('button', { name: /^Paused/ }).click();
+    await expect(page.getByText('No matching workflows')).toBeVisible();
+    await library.getByRole('button', { name: /^All/ }).click();
+    await expect(page.getByRole('heading', { name: 'E2E Updated Workflow' })).toBeVisible();
 
     await page.getByRole('button', { name: 'Run with payload' }).first().click();
     const runPayloadPanel = page.getByRole('region', { name: 'Manual run payload' });
