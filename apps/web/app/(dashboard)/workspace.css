@@ -214,3 +214,15 @@
 .ws-token-dialog-inner { padding:24px; }
 @media(min-width:1800px) { .ws-integrations-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .ws-integration-card { padding:24px; } }
 @media(max-width:480px) { .ws-integration-metrics { grid-template-columns:1fr;gap:7px; } .ws-integration-metric { display:flex;align-items:center;justify-content:space-between;gap:10px; } .ws-integration-card,.ws-token-dialog-inner { padding:14px; } }
+
+/* Tool discovery and request inspector. */
+.ws-explorer-layout { display:grid;grid-template-columns:minmax(0,1fr);gap:18px;align-items:start; }
+.ws-explorer-catalog,.ws-explorer-request { min-width:0; }
+.ws-explorer-filters { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:14px; }
+.ws-explorer-filters select { display:block;width:100%;min-width:0;margin-top:5px;padding:7px;border:1px solid var(--ab-border);border-radius:6px;background:var(--ab-surface);color:var(--ab-text);font-size:12px; }
+.ws-explorer-list { max-height:min(580px,65vh);overscroll-behavior:contain; }
+.ws-explorer-access { display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;padding:12px;border:1px solid var(--ab-border);border-radius:8px;background:var(--ab-canvas);font-size:12px; }
+.ws-explorer-access p { margin-top:4px;color:var(--ab-muted-text);font-size:11px; }
+@media(min-width:1150px) { .ws-explorer-layout { grid-template-columns:minmax(260px,.85fr) minmax(0,2fr); } }
+@media(min-width:1800px) { .ws-explorer-layout { grid-template-columns:minmax(320px,1fr) minmax(0,2.2fr);gap:24px; } .ws-explorer-list { max-height:min(780px,70vh); } }
+@media(max-width:480px) { .ws-explorer-request { padding:14px; } }

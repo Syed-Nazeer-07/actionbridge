@@ -91,7 +91,20 @@ test.describe('ActionBridge Dashboard E2E', () => {
     await page.getByRole('link', { name: 'Tool Explorer' }).click();
     await expect(page).toHaveURL(/\/explorer/);
     await expect(page.getByRole('heading', { name: 'Tool Explorer' })).toBeVisible();
-    await page.getByRole('button', { name: /github_list_repositories/ }).click();
+    const toolCatalog = page.getByRole('region', { name: 'Tool catalog' });
+    await toolCatalog.getByRole('textbox', { name: 'Search tools' }).fill('List GitHub Repositories');
+    await expect(toolCatalog.getByRole('button', { name: /github_list_repositories/ })).toBeVisible();
+    await toolCatalog.getByRole('combobox', { name: 'Access filter' }).selectOption('authorized');
+    await expect(toolCatalog.getByText('No matching tools.')).toBeVisible();
+    await toolCatalog.getByRole('button', { name: 'Clear filters' }).click();
+    await toolCatalog.getByRole('combobox', { name: 'Operation filter' }).selectOption('read');
+    await toolCatalog.getByRole('button', { name: /github_list_repositories/ }).click();
+    await page.getByRole('button', { name: 'Raw JSON' }).click();
+    await page.getByRole('textbox', { name: 'Tool arguments JSON' }).fill('[]');
+    await page.getByRole('button', { name: 'Execute Tool' }).click();
+    await expect(page.getByText('VALIDATION_ERROR', { exact: true })).toBeVisible();
+    await page.getByRole('textbox', { name: 'Tool arguments JSON' }).fill('{}');
+    await page.getByRole('button', { name: 'Form Mode' }).click();
     await page.getByRole('button', { name: 'Execute Tool' }).click();
     await expect(page.getByText('CONNECTION_NOT_READY')).toBeVisible();
 
