@@ -618,3 +618,17 @@ test('account mode changes keep the same frame, panel and desktop card dimension
   await page.goto('/auth?mode=signup');
   await expect(page.getByRole('heading',{name:'Create your ActionBridge account'})).toBeVisible();
 });
+
+
+test('interactive controls use pointer cursors without mislabeling text inputs or disabled buttons', async ({page})=>{
+  await page.goto('/');
+  await expect(page.getByRole('button',{name:'Toggle theme'})).toHaveCSS('cursor','pointer');
+  await expect(page.getByRole('group',{name:'Workflow scenarios'}).getByRole('button').first()).toHaveCSS('cursor','pointer');
+  await expect(page.getByRole('link',{name:'Create account'}).first()).toHaveCSS('cursor','pointer');
+  await page.goto('/auth?mode=signin');
+  await expect(page.getByRole('button',{name:'Switch to sign up'})).toHaveCSS('cursor','pointer');
+  await expect(page.getByRole('button',{name:'Show password'})).toHaveCSS('cursor','pointer');
+  await expect(page.getByLabel('Email address')).toHaveCSS('cursor','text');
+  await expect(page.getByRole('button',{name:'Continue with Google'})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Continue with Google'})).toHaveCSS('cursor','not-allowed');
+});
