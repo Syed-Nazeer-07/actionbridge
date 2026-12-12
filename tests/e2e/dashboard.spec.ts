@@ -8,7 +8,7 @@ test.describe('ActionBridge Dashboard E2E', () => {
 
     // 1. Landing -> Register
     await page.goto('/');
-    await expect(page.getByRole('heading', { name: /Give AI access.*Keep control/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Connect your tools.*Control what runs/ })).toBeVisible();
     await page.getByRole('link', { name: 'Create account' }).first().click();
     await expect(page).toHaveURL(/\/auth\?mode=signup/);
 
@@ -340,7 +340,7 @@ test('an expired approval decision reloads the queue and leaves no actionable re
 test('public pages fit mobile viewports and theme navigation remains usable', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: /Give AI access.*Keep control/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Connect your tools.*Control what runs/ })).toBeVisible();
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
   expect(await fits()).toBe(true);
   await page.getByRole('button', { name: 'Toggle theme' }).click();
@@ -359,7 +359,7 @@ test('landing includes visual product sections, security anchor, and no separate
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: /Give AI access.*Keep control/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Connect your tools.*Control what runs/ })).toBeVisible();
   const bridge = page.getByRole('figure', { name: 'AI and workflows connect to apps through ActionBridge' });
   await expect(bridge).toBeVisible();
   await expect(bridge).toHaveAttribute('data-motion','paused');
@@ -383,12 +383,13 @@ test('landing includes visual product sections, security anchor, and no separate
   await expect(page.getByRole('figure', { name: 'Illustrative activity history' })).toBeVisible();
   // The expanded product narrative is intentional; retain a concise content budget.
   expect(await page.locator('main').innerText().then(s=>s.trim().split(/\s+/).length)).toBeLessThan(650);
-  await expect(page.locator('#use-cases').getByRole('heading',{name:'Engineering operations'})).toBeVisible();
+  await expect(page.locator('#use-cases').getByRole('button',{name:/Engineering operations/})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1)).toBe(true);
-  expect(await page.evaluate(()=>document.documentElement.scrollHeight > innerHeight*4)).toBe(true);
-  await expect(page.locator('html')).toHaveCSS('--ab-accent','#2563eb');
+  await expect(page.locator('#connections')).toBeVisible();
+  await expect(page.locator('#getting-started')).toBeVisible();
+  await expect(page.locator('html')).toHaveCSS('--ab-accent','#36566d');
   await page.getByRole('button', { name:'Toggle theme' }).click();
-  await expect(page.locator('html')).toHaveCSS('--ab-accent','#93c5fd');
+  await expect(page.locator('html')).toHaveCSS('--ab-accent','#a9c2d3');
   await page.goto('/demo');
   await expect(page).toHaveURL(/\/#platform$/);
 });
@@ -570,8 +571,13 @@ test('slow session verification shows safe feedback and redirects a rejected ses
 test('authentication uses its own policy illustration and landing contains real use cases', async ({page}) => {
   await page.setViewportSize({width:1440,height:900});
   await page.goto('/');
-  await expect(page.getByRole('heading',{name:'Engineering operations'})).toBeVisible();
-  await expect(page.getByRole('heading',{name:'Personal productivity'})).toBeVisible();
+  const scenarios=page.getByRole('group',{name:'Workflow scenarios'});
+  await expect(scenarios.getByRole('button',{name:/Engineering operations/})).toHaveAttribute('aria-pressed','true');
+  await expect(page.getByRole('figure',{name:'Engineering operations example'}).getByText('Send channel message',{exact:true})).toBeVisible();
+  await scenarios.getByRole('button',{name:/Personal productivity/}).click();
+  await expect(page.getByRole('figure',{name:'Personal productivity example'}).getByText('Review requested event',{exact:true})).toBeVisible();
+  await scenarios.getByRole('button',{name:/Creator reporting/}).click();
+  await expect(page.getByRole('figure',{name:'Creator reporting example'}).getByText('Create report page',{exact:true})).toBeVisible();
   await page.goto('/auth?mode=signup');
   await expect(page.getByRole('complementary',{name:'Workspace access controls'})).toBeVisible();
   await expect(page.getByText('Illustrative access policy',{exact:true})).toBeVisible();
