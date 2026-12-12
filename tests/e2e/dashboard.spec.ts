@@ -247,6 +247,61 @@ test('mobile dashboard navigation traps focus and closes via Escape or link sele
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
+test('dashboard navigation keeps its shell and shows visited pages during refresh', async ({ page }) => {
+  await page.goto('/auth?mode=signup');
+  await page.locator('#reg-name').fill('Navigation Operator');
+  await page.locator('#reg-email').fill(`navigation-${Date.now()}@actionbridge.dev`);
+  await page.locator('#reg-password').fill('E2EStrongPassword123!');
+  await page.getByRole('button', { name: 'Create account' }).click();
+
+  const nav = page.getByRole('navigation', { name: 'Primary Navigation' });
+  const header = page.locator('header.ab-workspace-header');
+  await expect(header.getByRole('status')).toHaveText('Platform operational');
+  await nav.evaluate((element) => element.setAttribute('data-navigation-probe', 'retained'));
+
+  let documents = 0;
+  let sessionChecks = 0;
+  page.on('request', (request) => {
+    if (request.resourceType() === 'document') documents++;
+    if (new URL(request.url()).pathname === '/api/auth/me') sessionChecks++;
+  });
+
+  await nav.getByRole('link', { name: 'Integrations' }).click();
+  await expect(page.getByRole('heading', { name: 'GitHub', exact: true })).toBeVisible();
+  await nav.getByRole('link', { name: 'MCP Server' }).click();
+  await expect(page.getByRole('heading', { name: 'Client Connection Instructions' })).toBeVisible();
+  await page.getByRole('button', { name: 'VS Code' }).click();
+  await expect(page.getByText(/"servers":/)).toBeVisible();
+
+  let resumeRefresh!: () => void;
+  const waitForRefresh = new Promise<void>((resolve) => { resumeRefresh = resolve; });
+  await page.route('**/api/integrations', async (route) => {
+    await waitForRefresh;
+    await route.continue();
+  });
+  try {
+    const refreshStarted = page.waitForRequest('**/api/integrations');
+    await nav.getByRole('link', { name: 'Integrations' }).click();
+    await refreshStarted;
+    await expect(page.getByRole('heading', { name: 'GitHub', exact: true })).toBeVisible();
+    await expect(nav).toHaveAttribute('data-navigation-probe', 'retained');
+    await expect(page.locator('.ws-route-content')).toHaveCSS('animation-name', 'none');
+    expect(documents).toBe(0);
+    expect(sessionChecks).toBe(0);
+  } finally {
+    resumeRefresh();
+    await page.unrouteAll({ behavior: 'wait' });
+  }
+
+  const csrf = (await page.context().cookies()).find((cookie) => cookie.name === 'ab_csrf');
+  const logout = await page.request.post('/api/auth/logout', {
+    headers: { 'X-CSRF-Token': csrf!.value },
+  });
+  expect(logout.ok()).toBe(true);
+  await nav.getByRole('link', { name: 'MCP Server' }).click();
+  await expect(page).toHaveURL(/\/auth\?mode=signin&next=%2Fmcp/);
+});
+
 test('an expired approval decision reloads the queue and leaves no actionable request', async ({ page }) => {
   await page.goto('/auth?mode=signup');
   await page.locator('#reg-name').fill('Approval Operator');

@@ -3,6 +3,7 @@
 import { Check, Clock, Copy, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ProviderBadge } from '@/components/ProviderIcon';
+import { useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
 import { PageSkeleton } from '@/components/Skeleton';
 import { useToast } from '@/components/ToastProvider';
 import { ApiClientError, apiFetch } from '@/lib/api';
@@ -53,8 +54,11 @@ function formatTimeRemaining(expiresAt: string, nowMs: number): { label: string;
 
 export default function ApprovalsPage() {
   const { toast } = useToast();
-  const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>('pending');
+  const [snapshot, saveSnapshot] = useWorkspaceSnapshot<ApprovalItem[]>(`approvals:${statusFilter}`);
+  const [result, setResult] = useState<{ status: string; approvals: ApprovalItem[] } | null>(null);
+  const currentApprovals = result?.status === statusFilter ? result.approvals : snapshot;
+  const approvals = currentApprovals ?? [];
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -78,7 +82,10 @@ export default function ApprovalsPage() {
       const res = await apiFetch<{ approvals: ApprovalItem[] }>(
         `/api/approvals?status=${encodeURIComponent(statusFilter)}`, { signal: controller.signal }
       );
-      if (!controller.signal.aborted) setApprovals(res.approvals);
+      if (!controller.signal.aborted) {
+        setResult({ status: statusFilter, approvals: res.approvals });
+        saveSnapshot(res.approvals);
+      }
     } catch (err) {
       if (!controller.signal.aborted) setError(err instanceof ApiClientError ? err.message : 'Unable to load approvals.');
     } finally {
@@ -87,7 +94,7 @@ export default function ApprovalsPage() {
         setRefreshing(false);
       }
     }
-  }, [statusFilter]);
+  }, [saveSnapshot, statusFilter]);
 
   useEffect(() => {
     void loadApprovals();
@@ -104,7 +111,7 @@ export default function ApprovalsPage() {
   }, [hasPending]);
 
   const decide = async (item: ApprovalItem, decision: 'approve' | 'deny') => {
-    if (decisionPending.current || Date.parse(item.expiresAt) <= Date.now()) return;
+    if (decisionPending.current || loading || refreshing || error || result?.status !== statusFilter || Date.parse(item.expiresAt) <= Date.now()) return;
     if (decision === 'approve' && (item.status !== 'pending' || !reviewed[item.id])) return;
     if (decision === 'deny' && !window.confirm(
       item.status === 'approved' ? 'Revoke this unused approval?' : 'Reject this action request?'
@@ -195,7 +202,7 @@ export default function ApprovalsPage() {
         <div><p className="ab-eyebrow">Review queue</p><p className="mt-1 text-sm font-semibold">{approvals.length} loaded · {visible.length} matching</p><p className="text-xs text-zinc-500">Up to 100 records in the selected status.</p></div>
         <label className="w-full text-xs font-medium sm:w-72">Search loaded approvals<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tool, provider or request ID" className="mt-1 w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700" /></label>
       </section>
-      {loading ? (
+      {loading && !currentApprovals ? (
         <PageSkeleton rows={3} />
       ) : visible.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-zinc-300 bg-white/80 p-12 text-center dark:border-zinc-800 dark:bg-zinc-900/40">
@@ -212,7 +219,7 @@ export default function ApprovalsPage() {
           {visible.map((item) => {
             const countdown =
               item.status === 'pending' || item.status === 'approved' ? formatTimeRemaining(item.expiresAt, nowMs) : null;
-            const isDeciding = decidingId !== null || refreshing || error !== null;
+            const isDeciding = decidingId !== null || loading || refreshing || error !== null || result?.status !== statusFilter;
             const expired = new Date(item.expiresAt).getTime() <= nowMs;
             return (
               <div

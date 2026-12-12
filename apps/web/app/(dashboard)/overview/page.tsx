@@ -18,6 +18,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MetricTile } from '@/components/MetricTile';
 import { ProviderBadge } from '@/components/ProviderIcon';
+import { useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
 import { PageSkeleton } from '@/components/Skeleton';
 import { useToast } from '@/components/ToastProvider';
 import { apiFetch } from '@/lib/api';
@@ -78,18 +79,28 @@ async function readPlatformStatus(): Promise<'ok' | 'degraded' | 'unavailable'> 
 
 export default function OverviewPage() {
   const { toast } = useToast();
-  const [integrations, setIntegrations] = useState<IntegrationItem[]>([]);
-  const [endpoint, setEndpoint] = useState<EndpointItem | null>(null);
-  const [logs, setLogs] = useState<ActivityLog[]>([]);
-  const [pendingApprovals, setPendingApprovals] = useState(0);
-  const [activeTokens, setActiveTokens] = useState(0);
-  const [workflows, setWorkflows] = useState<WorkflowSummary[]>([]);
-  const [platformStatus, setPlatformStatus] = useState<'ok' | 'degraded' | 'unavailable'>('unavailable');
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [snapshot, saveSnapshot] = useWorkspaceSnapshot<{
+    integrations: IntegrationItem[];
+    endpoint: EndpointItem | null;
+    logs: ActivityLog[];
+    pendingApprovals: number;
+    activeTokens: number;
+    workflows: WorkflowSummary[];
+    platformStatus: 'ok' | 'degraded' | 'unavailable';
+    lastUpdated: Date;
+  }>('overview');
+  const [integrations, setIntegrations] = useState(() => snapshot?.integrations ?? []);
+  const [endpoint, setEndpoint] = useState(() => snapshot?.endpoint ?? null);
+  const [logs, setLogs] = useState(() => snapshot?.logs ?? []);
+  const [pendingApprovals, setPendingApprovals] = useState(() => snapshot?.pendingApprovals ?? 0);
+  const [activeTokens, setActiveTokens] = useState(() => snapshot?.activeTokens ?? 0);
+  const [workflows, setWorkflows] = useState(() => snapshot?.workflows ?? []);
+  const [platformStatus, setPlatformStatus] = useState(() => snapshot?.platformStatus ?? 'unavailable');
+  const [lastUpdated, setLastUpdated] = useState(() => snapshot?.lastUpdated ?? null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !snapshot);
   const loadingRef = useRef(false);
 
   const loadOverview = useCallback(async () => {
@@ -111,12 +122,18 @@ export default function OverviewPage() {
       setLogs(actRes.logs);
       setPendingApprovals(appRes.approvals.length);
       const now = Date.now();
-      setActiveTokens(
-        tokRes.tokens.filter((t) => !t.revokedAt && (!t.expiresAt || Date.parse(t.expiresAt) > now)).length
-      );
+      const tokens = tokRes.tokens.filter((token) => !token.revokedAt &&
+        (!token.expiresAt || Date.parse(token.expiresAt) > now)).length;
+      const updated = new Date(now);
+      setActiveTokens(tokens);
       setWorkflows(wfRes.workflows);
       setPlatformStatus(healthStatus);
-      setLastUpdated(new Date());
+      setLastUpdated(updated);
+      saveSnapshot({
+        integrations: intRes.integrations, endpoint: epRes.endpoints[0] ?? null,
+        logs: actRes.logs, pendingApprovals: appRes.approvals.length, activeTokens: tokens,
+        workflows: wfRes.workflows, platformStatus: healthStatus, lastUpdated: updated,
+      });
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load workspace data.');
@@ -125,7 +142,7 @@ export default function OverviewPage() {
       setRefreshing(false);
       loadingRef.current = false;
     }
-  }, []);
+  }, [saveSnapshot]);
 
   useEffect(() => {
     void loadOverview();

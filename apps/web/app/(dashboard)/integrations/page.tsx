@@ -15,6 +15,7 @@ import {
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { ProviderBadge } from '@/components/ProviderIcon';
+import { useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
 import { PageSkeleton } from '@/components/Skeleton';
 import { useToast } from '@/components/ToastProvider';
 import { ApiClientError, apiFetch } from '@/lib/api';
@@ -69,9 +70,10 @@ function IntegrationsContent() {
   const connectedBanner = searchParams.get('connected');
   const errorBanner = searchParams.get('error');
 
-  const [integrations, setIntegrations] = useState<IntegrationItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const [snapshot, saveSnapshot] = useWorkspaceSnapshot<IntegrationItem[]>('integrations');
+  const [integrations, setIntegrations] = useState(() => snapshot ?? []);
+  const [loading, setLoading] = useState(() => !snapshot);
+  const [refreshing, setRefreshing] = useState(() => Boolean(snapshot));
   const [loadFailed, setLoadFailed] = useState(false);
   const operation = useRef(false);
   const [filter, setFilter] = useState<'all' | 'connected' | 'disconnected'>('all');
@@ -119,11 +121,12 @@ function IntegrationsContent() {
   const loadIntegrations = async () => {
     const res = await apiFetch<{ integrations: IntegrationItem[] }>('/api/integrations');
     setIntegrations(res.integrations);
+    saveSnapshot(res.integrations);
     setLoadFailed(false);
   };
 
   useEffect(() => {
-    loadIntegrations().catch((err) => { setLoadFailed(true); setActionError(err instanceof Error ? err.message : 'Unable to load integrations.'); }).finally(() => setLoading(false));
+    loadIntegrations().catch((err) => { setLoadFailed(true); setActionError(err instanceof Error ? err.message : 'Unable to load integrations.'); }).finally(() => { setLoading(false); setRefreshing(false); });
   }, []);
 
   const startOAuth = async (provider: string) => {

@@ -23,6 +23,7 @@ import { ApiClientError, apiFetch } from '@/lib/api';
 import { CommandPalette } from './CommandPalette';
 import { ActionBridgeLogo } from './ProviderIcon';
 import { useTheme } from './ThemeProvider';
+import { WorkspaceSnapshotProvider } from './WorkspaceSnapshots';
 
 export interface CurrentUser {
   id: string;
@@ -91,41 +92,62 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
+    let verified = false;
+    let checking = false;
+    let lastCheck = 0;
+
     async function load() {
+      if (checking) return;
+      checking = true;
+      lastCheck = Date.now();
       try {
-        setAuthError(null);
         const me = await apiFetch<{ user: CurrentUser }>('/api/auth/me');
         if (!active) return;
+        verified = true;
         setUser(me.user);
+        setAuthError(null);
+        setLoadingAuth(false);
 
-        const [approvalsRes, healthRes, epRes] = await Promise.all([
-          apiFetch<{ approvals: Array<{ id: string }> }>('/api/approvals?status=pending').catch(
-            () => null
-          ),
+        const [approvals, platformHealth, endpoints] = await Promise.all([
+          apiFetch<{ approvals: Array<{ id: string }> }>('/api/approvals?status=pending').catch(() => null),
           fetchGatewayHealth(),
-          apiFetch<{ endpoints: Array<{ url: string }> }>('/api/mcp/endpoints').catch(() => ({
-            endpoints: [],
-          })),
+          apiFetch<{ endpoints: Array<{ url: string }> }>('/api/mcp/endpoints').catch(() => null),
         ]);
         if (!active) return;
-        setPendingApprovals(approvalsRes ? approvalsRes.approvals.length : null);
-        setHealth(healthRes);
-        setEndpointUrl(epRes.endpoints[0]?.url);
+        if (approvals) setPendingApprovals(approvals.approvals.length);
+        if (platformHealth) setHealth(platformHealth);
+        if (endpoints) setEndpointUrl(endpoints.endpoints[0]?.url);
       } catch (error) {
-        if (active) {
+        if (!active) return;
+        if (error instanceof ApiClientError && error.status === 401) {
           setUser(null);
-          if (error instanceof ApiClientError && error.status === 401) router.replace(`/auth?mode=signin&next=${encodeURIComponent(pathname || '/overview')}`);
-          else setAuthError('Unable to verify your session. Check your connection and try again.');
+          router.replace(`/auth?mode=signin&next=${encodeURIComponent(window.location.pathname)}`);
+        } else if (!verified) {
+          setAuthError('Unable to verify your session. Check your connection and try again.');
         }
       } finally {
+        checking = false;
         if (active) setLoadingAuth(false);
       }
     }
+
+    function refreshWhenVisible() {
+      if (!document.hidden && Date.now() - lastCheck >= 60_000) void load();
+    }
+
     void load();
+    const timer = window.setInterval(refreshWhenVisible, 60_000);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    window.addEventListener('focus', refreshWhenVisible);
+    window.addEventListener('actionbridge:session-rejected', load);
     return () => {
       active = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+      window.removeEventListener('focus', refreshWhenVisible);
+      window.removeEventListener('actionbridge:session-rejected', load);
     };
-  }, [pathname, router, authRetry]);
+  }, [router, authRetry]);
 
   useEffect(() => {
     setMobileOpen(false);
@@ -424,7 +446,9 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
         <main id="main-content" tabIndex={-1} className="ab-workspace-main ws-main mx-auto w-full min-w-0 flex-1">
           {logoutError && <div role="alert" className="ab-panel mb-4 p-3 text-sm text-rose-600 dark:text-rose-300">Sign-out request failed. Your session may still be active. <button type="button" onClick={handleLogout} className="underline">Retry sign out</button></div>}
-          <div className="ab-route-enter" key={pathname}>{children}</div>
+          <WorkspaceSnapshotProvider key={user.id}>
+            <div className="ws-route-content">{children}</div>
+          </WorkspaceSnapshotProvider>
         </main>
       </div>
 

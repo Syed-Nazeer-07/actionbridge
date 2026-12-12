@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
 import { PageSkeleton } from '@/components/Skeleton';
 import { useToast } from '@/components/ToastProvider';
 import { ToggleSwitch } from '@/components/ToggleSwitch';
@@ -73,9 +74,15 @@ const ALL_PROVIDERS = ['youtube', 'github', 'notion', 'slack', 'google-calendar'
 
 export default function McpServerPage() {
   const { toast } = useToast();
-  const [endpoint, setEndpoint] = useState<EndpointInfo | null>(null);
-  const [tokens, setTokens] = useState<McpToken[]>([]);
-  const [tools, setTools] = useState<McpToolPolicy[]>([]);
+  const [snapshot, saveSnapshot] = useWorkspaceSnapshot<{
+    endpoint: EndpointInfo | null;
+    tokens: McpToken[];
+    tools: McpToolPolicy[];
+  }>('mcp');
+  const [endpoint, setEndpoint] = useState(() => snapshot?.endpoint ?? null);
+  const [tokens, setTokens] = useState(() => snapshot?.tokens ?? []);
+  const [tools, setTools] = useState(() => snapshot?.tools ?? []);
+  const [checkingSnapshot, setCheckingSnapshot] = useState(() => Boolean(snapshot));
   const [diagnostics, setDiagnostics] = useState<DiagnosticsReport | null>(null);
   const [search, setSearch] = useState('');
   const [providerFilter, setProviderFilter] = useState('all');
@@ -94,7 +101,7 @@ export default function McpServerPage() {
   const [checking, setChecking] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !snapshot);
 
   const loadAll = async () => {
     const [epRes, tokRes, toolRes] = await Promise.all([
@@ -105,10 +112,11 @@ export default function McpServerPage() {
     setEndpoint(epRes.endpoints[0] ?? null);
     setTokens(tokRes.tokens);
     setTools(toolRes.tools);
+    saveSnapshot({ endpoint: epRes.endpoints[0] ?? null, tokens: tokRes.tokens, tools: toolRes.tools });
   };
 
   useEffect(() => {
-    loadAll().catch((err) => setError(err instanceof Error ? err.message : 'Unable to load MCP settings.')).finally(() => setLoading(false));
+    loadAll().catch((err) => setError(err instanceof Error ? err.message : 'Unable to load MCP settings.')).finally(() => { setLoading(false); setCheckingSnapshot(false); });
   }, []);
 
   const copyText = async (key: string, text: string) => {
@@ -121,7 +129,7 @@ export default function McpServerPage() {
   };
 
   const toggleEndpointSetting = async (patch: Partial<EndpointInfo>) => {
-    if (!endpoint || policyMutation.current) return;
+    if (!endpoint || checkingSnapshot || policyMutation.current) return;
     if (patch.requireApprovalForWrites === false && !window.confirm('Allow writes without the endpoint-wide approval requirement? Individual tool approval policies still apply.')) return;
     policyMutation.current = true;
     setSavingPolicy(true);
@@ -208,7 +216,7 @@ export default function McpServerPage() {
     toolName: string,
     patch: { enabled?: boolean; requireApproval?: boolean }
   ) => {
-    if (policyMutation.current) return;
+    if (checkingSnapshot || policyMutation.current) return;
     if (patch.requireApproval === false && !window.confirm('Remove this tool-specific approval requirement? Endpoint-wide rules still apply.')) return;
     policyMutation.current = true;
     setSavingPolicy(true);
@@ -414,7 +422,7 @@ export default function McpServerPage() {
                 <span className="text-xs font-medium">Endpoint Enabled</span>
                 <ToggleSwitch
                   ariaLabel="Endpoint Enabled"
-                  disabled={savingPolicy}
+                  disabled={savingPolicy || checkingSnapshot}
                   checked={endpoint.enabled}
                   onChange={(checked) => void toggleEndpointSetting({ enabled: checked })}
                 />
@@ -426,7 +434,7 @@ export default function McpServerPage() {
                 </span>
                 <ToggleSwitch
                   ariaLabel="Require Approval for All Write / Destructive Tools"
-                  disabled={savingPolicy}
+                  disabled={savingPolicy || checkingSnapshot}
                   checked={endpoint.requireApprovalForWrites}
                   tone="amber"
                   onChange={(checked) =>
@@ -447,7 +455,7 @@ export default function McpServerPage() {
                     <button
                       key={p}
                       type="button"
-                      disabled={savingPolicy}
+                      disabled={savingPolicy || checkingSnapshot}
                       aria-pressed={active}
                       onClick={() => toggleProviderAccess(p)}
                       className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
@@ -573,7 +581,7 @@ export default function McpServerPage() {
             <fieldset className="w-full rounded-lg border border-zinc-200 p-2 dark:border-zinc-800"><legend className="px-1 text-xs font-medium">Token provider access</legend><div className="flex flex-wrap gap-3">{ALL_PROVIDERS.map((p) => <label key={p} className="flex items-center gap-1 text-xs"><input type="checkbox" checked={tokenProviders.includes(p)} onChange={(e) => setTokenProviders((prev) => e.target.checked ? [...prev,p] : prev.filter((v) => v !== p))} />{p}</label>)}</div><p className="mt-1 text-xs text-zinc-500">Select at least one provider. Endpoint permissions also apply.</p></fieldset>
             <button
               type="submit"
-              disabled={creatingToken || revokingId !== null || !endpoint || !tokenProviders.length || !!revealedToken}
+              disabled={checkingSnapshot || creatingToken || revokingId !== null || !endpoint || !tokenProviders.length || !!revealedToken}
               className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -628,7 +636,7 @@ export default function McpServerPage() {
                         <button
                           type="button"
                           aria-label={`Revoke token ${tok.name}`}
-                          disabled={revokingId !== null || creatingToken}
+                          disabled={checkingSnapshot || revokingId !== null || creatingToken}
                           onClick={() => void revokeToken(tok.id)}
                           className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/10"
                         >
@@ -739,7 +747,7 @@ export default function McpServerPage() {
                   <td className="py-2.5 pr-4">
                     <ToggleSwitch
                       ariaLabel={`Enable ${t.name}`}
-                      disabled={savingPolicy}
+                      disabled={savingPolicy || checkingSnapshot}
                       checked={t.enabled}
                       onChange={(checked) => void updateToolPolicy(t.name, { enabled: checked })}
                     />
@@ -747,7 +755,7 @@ export default function McpServerPage() {
                   <td className="py-2.5">
                     <ToggleSwitch
                       ariaLabel={`Require approval for ${t.name}`}
-                      disabled={savingPolicy}
+                      disabled={savingPolicy || checkingSnapshot}
                       checked={t.requireApproval}
                       tone="amber"
                       onChange={(checked) =>

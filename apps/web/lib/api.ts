@@ -64,6 +64,10 @@ export async function apiFetch<T = unknown>(
 
   if (!res.ok) {
     const errObj = json?.error ?? {};
+    if (method === 'GET' && path.startsWith('/api/') && path !== '/api/auth/me'
+        && res.status === 401 && errObj.code === 'UNAUTHORIZED' && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('actionbridge:session-rejected'));
+    }
     throw new ApiClientError({
       status: res.status,
       code: errObj.code ?? 'HTTP_ERROR',

@@ -15,6 +15,7 @@ import {
   Workflow as WorkflowIcon,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
 import { PageSkeleton } from '@/components/Skeleton';
 import { WorkflowStepEditor } from '@/components/WorkflowStepEditor';
 import { useToast } from '@/components/ToastProvider';
@@ -102,7 +103,11 @@ const STEP_TYPE_STYLES: Record<string, string> = {
 
 export default function WorkflowsPage() {
   const { toast } = useToast();
-  const [workflows, setWorkflows] = useState<WorkflowItem[]>([]);
+  const [snapshot, saveSnapshot] = useWorkspaceSnapshot<{
+    workflows: WorkflowItem[];
+    templates: WorkflowTemplate[];
+  }>('workflows');
+  const [workflows, setWorkflows] = useState(() => snapshot?.workflows ?? []);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'paused' | 'disabled'>('all');
   const [listRefreshing, setListRefreshing] = useState(false);
@@ -111,7 +116,7 @@ export default function WorkflowsPage() {
   const [historyLoading, setHistoryLoading] = useState<Record<string, boolean>>({});
   const historyRequests = useRef(new Set<string>());
   const previewRequest = useRef(0);
-  const [templates, setTemplates] = useState<WorkflowTemplate[]>([]);
+  const [templates, setTemplates] = useState(() => snapshot?.templates ?? []);
   const [runsByWorkflow, setRunsByWorkflow] = useState<Record<string, WorkflowRunItem[]>>({});
   const [openRuns, setOpenRuns] = useState<Record<string, boolean>>({});
   const [showBuilder, setShowBuilder] = useState(false);
@@ -150,7 +155,7 @@ export default function WorkflowsPage() {
 
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !snapshot);
   const [saving, setSaving] = useState(false);
   const [runningId, setRunningId] = useState<string | null>(null);
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
@@ -164,6 +169,7 @@ export default function WorkflowsPage() {
     ]);
     setWorkflows(wfRes.workflows);
     setTemplates(tplRes.templates);
+    saveSnapshot({ workflows: wfRes.workflows, templates: tplRes.templates });
     setListLoadFailed(false);
   };
 

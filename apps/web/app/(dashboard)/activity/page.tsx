@@ -3,6 +3,7 @@
 import { Check, ChevronDown, ChevronRight, Copy, FilterX, RefreshCw, Search, Terminal } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ProviderBadge } from '@/components/ProviderIcon';
+import { useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
 import { PageSkeleton } from '@/components/Skeleton';
 import { useToast } from '@/components/ToastProvider';
 import { apiFetch } from '@/lib/api';
@@ -34,7 +35,8 @@ const STATUS_BADGE: Record<string, string> = {
 
 export default function ActivityPage() {
   const { toast } = useToast();
-  const [logs, setLogs] = useState<ExecutionLogItem[]>([]);
+  const [snapshot, saveSnapshot] = useWorkspaceSnapshot<ExecutionLogItem[]>('activity');
+  const [result, setResult] = useState<{ search: string; logs: ExecutionLogItem[] } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [provider, setProvider] = useState('all');
   const [status, setStatus] = useState('all');
@@ -46,6 +48,16 @@ export default function ActivityPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const request = useRef<AbortController | null>(null);
+  const hasFilters = provider !== 'all' || status !== 'all' || source !== 'all' || query.trim() !== '';
+  const search = new URLSearchParams({
+    provider,
+    status,
+    source,
+    limit: '75',
+    ...(query.trim() ? { q: query.trim() } : {}),
+  }).toString();
+  const currentLogs = result?.search === search ? result.logs : !hasFilters ? snapshot : undefined;
+  const logs = currentLogs ?? [];
 
   const loadLogs = useCallback(
     async (isRefresh = false) => {
@@ -56,15 +68,11 @@ export default function ActivityPage() {
       setLoading(!isRefresh);
       setLoadError(null);
       try {
-        const params = new URLSearchParams({
-          provider,
-          status,
-          source,
-          limit: '75',
-          ...(query.trim() ? { q: query.trim() } : {}),
-        });
-        const res = await apiFetch<{ logs: ExecutionLogItem[] }>(`/api/activity?${params.toString()}`, { signal: controller.signal });
-        if (!controller.signal.aborted) setLogs(res.logs);
+        const res = await apiFetch<{ logs: ExecutionLogItem[] }>(`/api/activity?${search}`, { signal: controller.signal });
+        if (!controller.signal.aborted) {
+          setResult({ search, logs: res.logs });
+          if (!hasFilters) saveSnapshot(res.logs);
+        }
       } catch (error) {
         if (!controller.signal.aborted) setLoadError(error instanceof Error ? error.message : 'Unable to load activity.');
       } finally {
@@ -74,7 +82,7 @@ export default function ActivityPage() {
         }
       }
     },
-    [provider, status, source, query]
+    [hasFilters, saveSnapshot, search]
   );
 
   useEffect(() => {
@@ -85,8 +93,6 @@ export default function ActivityPage() {
       request.current?.abort();
     };
   }, [loadLogs, query]);
-
-  const hasFilters = provider !== 'all' || status !== 'all' || source !== 'all' || query.trim() !== '';
 
   const clearFilters = () => {
     setProvider('all');
@@ -143,7 +149,7 @@ export default function ActivityPage() {
         </div>
       </div>
 
-      {!loading && !loadError && (
+      {currentLogs && (
         <dl className="ab-panel grid grid-cols-3 gap-3 p-4 text-xs text-[var(--ab-muted-text)]" aria-label="Activity summary">
           <div><dt>Loaded events</dt><dd className="mt-1 text-lg font-semibold text-[var(--ab-text)]">{logs.length}</dd></div>
           <div><dt>Succeeded</dt><dd className="mt-1 text-lg font-semibold text-[var(--ab-text)]">{succeeded}</dd></div>
@@ -216,9 +222,9 @@ export default function ActivityPage() {
       </div>
 
       {loadError && <div role="alert" className="ab-panel p-4 text-sm text-rose-600 dark:text-rose-300">{loadError} <button type="button" onClick={() => void loadLogs(true)} className="ml-2 underline">Retry</button></div>}
-      {loading ? (
+      {loading && !currentLogs ? (
         <PageSkeleton rows={4} />
-      ) : loadError ? null : logs.length === 0 ? (
+      ) : loadError && !currentLogs ? null : logs.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-zinc-300 bg-white/80 p-12 text-center dark:border-zinc-800 dark:bg-zinc-900/40">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
             <Terminal className="h-6 w-6" />

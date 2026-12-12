@@ -22,8 +22,7 @@
 .ws-mobile-search { color:var(--ab-muted-text);padding:7px;font-size:12px;border-radius:6px; }
 .ws-mobile-search:hover { background:var(--ab-surface-muted); }
 .ab-workspace .ws-main { padding:30px 24px 40px;background:none; }
-.ab-workspace .ab-route-enter { animation:ws-arrive .22s ease-out both; }
-@keyframes ws-arrive { from {opacity:.5;transform:translateY(5px);} to {opacity:1;transform:translateY(0);} }
+.ws-route-content { min-width: 0; }
 .ab-workspace .ws-overview { display:grid;gap:22px; }
 .ab-workspace .ws-overview-heading { display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;border-bottom:0!important;padding-bottom:0!important; }
 .ws-overview-heading h1,.ab-workspace .ws-page h1 { font-size:clamp(1.8rem,2.5vw,2.25rem);letter-spacing:-.045em;font-weight:630;line-height:1.12; }
@@ -115,7 +114,7 @@
 @media(min-width:1280px) { .ab-workspace .ws-main { padding:36px 36px 44px; } }
 @media(max-width:1150px) { .ws-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } .ws-metric:nth-child(2){border-right:0;} .ws-metric:nth-child(-n+2){border-bottom:1px solid var(--ab-border);} .ws-overview-grid{grid-template-columns:1fr;} }
 @media(max-width:700px) { .ab-workspace .ws-main{padding:20px 14px 30px;} .ws-setup-intro{padding:16px;} .ws-setup-steps{grid-template-columns:1fr;} .ws-setup-step{border-right:0;border-bottom:1px solid var(--ab-border);} .ws-setup-step:last-child{border-bottom:0;} .ws-setup-note{padding:10px 16px;} .ws-metric{padding:13px;} .ws-heading-actions{width:100%;} .ws-endpoint-copy{min-width:0;flex-basis:calc(100% - 55px);} .ws-section-head{padding:15px;} .ws-connection-list,.ws-execution-list{padding-inline:12px;} .ws-overview-grid{gap:14px;} }
-@media(prefers-reduced-motion:reduce) { .ab-workspace .ab-route-enter{animation:none;} .ab-workspace .ws-setup-progress i,.ab-workspace .ws-mini-progress i{transition:none;} }
+@media(prefers-reduced-motion:reduce) { .ab-workspace .ws-setup-progress i,.ab-workspace .ws-mini-progress i{transition:none;} }
 
 /* Phase 2: adaptive workspace width and task shortcuts. */
 .ab-workspace .ws-main { max-width: 1900px; }
