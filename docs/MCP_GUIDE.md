@@ -36,11 +36,13 @@ npx @modelcontextprotocol/inspector --cli http://127.0.0.1:4000/mcp \
   --header "Authorization: Bearer ab_mcp_..."
 ```
 
-## Connecting Compatible AI Assistants (Bearer or OAuth 2.1)
+## Connecting VS Code
+
+Open the VS Code tab on the MCP Server page and copy the Streamable HTTP configuration into `.vscode/mcp.json`. Replace the placeholder locally with a scoped token. Keep the file containing the token out of version control.
 
 ```json
 {
-  "mcpServers": {
+  "servers": {
     "actionbridge": {
       "type": "http",
       "url": "http://127.0.0.1:4000/mcp",

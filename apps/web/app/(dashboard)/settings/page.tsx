@@ -2,7 +2,7 @@
 
 import { Check, Copy, Key, Laptop, Moon, Shield, Sun, Trash2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PageSkeleton } from '@/components/Skeleton';
 import { useTheme } from '@/components/ThemeProvider';
 import { useToast } from '@/components/ToastProvider';
@@ -35,6 +35,7 @@ export default function SettingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const accountMutation = useRef(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [copiedTenant, setCopiedTenant] = useState(false);
@@ -62,8 +63,10 @@ export default function SettingsPage() {
   };
 
   const revokeSession = async (id: string, isCurrent: boolean) => {
+    if (accountMutation.current) return;
     if (!window.confirm(isCurrent ? 'Sign out this browser session?' : 'Revoke this browser session?')) return;
     setError(null);
+    accountMutation.current = true;
     setRevokingId(id);
     try {
       await apiFetch(`/api/auth/sessions/${id}`, { method: 'DELETE' });
@@ -71,6 +74,7 @@ export default function SettingsPage() {
         router.replace('/login');
         return;
       }
+      setSessions((current) => current.filter((item) => item.id !== id));
       setMessage('Session revoked.');
       toast.success('Browser session revoked.');
       await loadAll();
@@ -79,14 +83,17 @@ export default function SettingsPage() {
       setError(msg);
       toast.error(msg);
     } finally {
+      accountMutation.current = false;
       setRevokingId(null);
     }
   };
 
   const deleteAccount = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (accountMutation.current) return;
     if (!window.confirm('Permanently delete this account and its stored data? This cannot be undone.')) return;
     setError(null);
+    accountMutation.current = true;
     setDeleting(true);
     try {
       await apiFetch('/api/auth/account', {
@@ -98,6 +105,7 @@ export default function SettingsPage() {
       const msg = err instanceof ApiClientError ? err.message : 'Account deletion failed.';
       setError(msg);
       toast.error(msg);
+      accountMutation.current = false;
       setDeleting(false);
     }
   };
@@ -199,7 +207,7 @@ export default function SettingsPage() {
                   </ul>
                 </div>
 
-                <div className="mt-4 flex items-center justify-between border-t border-zinc-100 pt-4 dark:border-zinc-800">
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-4 dark:border-zinc-800">
                   <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
                     {theme === 'dark' ? (
                       <Moon className="h-3.5 w-3.5 text-indigo-400" />
@@ -215,6 +223,7 @@ export default function SettingsPage() {
                   </div>
                   <button
                     type="button"
+                    aria-pressed={theme === 'dark'}
                     onClick={toggleTheme}
                     className="rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-medium transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:hover:bg-zinc-700"
                   >
@@ -258,7 +267,7 @@ export default function SettingsPage() {
                   </div>
                   <button
                     type="button"
-                    disabled={revokingId === s.id}
+                    disabled={revokingId !== null || deleting}
                     onClick={() => revokeSession(s.id, s.isCurrent)}
                     className="rounded-xl border border-rose-200 px-3 py-1.5 font-medium text-rose-600 transition hover:bg-rose-50 disabled:opacity-50 dark:border-rose-500/30 dark:text-rose-400 dark:hover:bg-rose-500/10"
                   >
@@ -291,7 +300,7 @@ export default function SettingsPage() {
               />}
               <button
                 type="submit"
-                disabled={deleting}
+                disabled={deleting || revokingId !== null}
                 className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-rose-500 disabled:opacity-50"
               >
                 {deleting ? 'Deleting account...' : 'Delete Account & All Data'}

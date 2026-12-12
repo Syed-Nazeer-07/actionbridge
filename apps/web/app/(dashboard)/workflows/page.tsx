@@ -14,7 +14,7 @@ import {
   Trash2,
   Workflow as WorkflowIcon,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { PageSkeleton } from '@/components/Skeleton';
 import { WorkflowStepEditor } from '@/components/WorkflowStepEditor';
 import { useToast } from '@/components/ToastProvider';
@@ -115,6 +115,8 @@ export default function WorkflowsPage() {
   const [runsByWorkflow, setRunsByWorkflow] = useState<Record<string, WorkflowRunItem[]>>({});
   const [openRuns, setOpenRuns] = useState<Record<string, boolean>>({});
   const [showBuilder, setShowBuilder] = useState(false);
+  const [draftChanged, setDraftChanged] = useState(false);
+  const savingDraft = useRef(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [samplePayload, setSamplePayload] = useState('{"note":"Sample event"}');
   const [runPayloadId, setRunPayloadId] = useState<string | null>(null);
@@ -184,7 +186,40 @@ export default function WorkflowsPage() {
     return () => { previewRequest.current += 1; };
   }, [stepsJson, samplePayload, showBuilder]);
 
+  const mayReplaceDraft = () => !savingDraft.current && (
+    !showBuilder || !draftChanged || window.confirm('Discard your unsaved workflow changes?')
+  );
+
+  useEffect(() => {
+    if (!showBuilder || !draftChanged) return;
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    const beforeNavigate = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+      if (!(link instanceof HTMLAnchorElement) || (link.target && link.target !== '_self') || link.hasAttribute('download')) return;
+      const destination = new URL(link.href);
+      if (destination.origin !== location.origin || destination.pathname === location.pathname) return;
+      if (!window.confirm('Leave the workflow editor and discard your unsaved changes?')) {
+        event.preventDefault();
+        event.stopPropagation();
+      } else {
+        window.removeEventListener('beforeunload', beforeUnload);
+      }
+    };
+    window.addEventListener('beforeunload', beforeUnload);
+    document.addEventListener('click', beforeNavigate, true);
+    return () => {
+      window.removeEventListener('beforeunload', beforeUnload);
+      document.removeEventListener('click', beforeNavigate, true);
+    };
+  }, [showBuilder, draftChanged]);
+
   const openNewWorkflow = () => {
+    if (!mayReplaceDraft()) return;
+    setDraftChanged(false);
     setEditingId(null);
     setName('');
     setDescription('');
@@ -195,6 +230,8 @@ export default function WorkflowsPage() {
     setShowBuilder(true);
   };
   const editWorkflow = (wf: WorkflowItem) => {
+    if (!mayReplaceDraft()) return;
+    setDraftChanged(false);
     setEditingId(wf.id);
     setName(wf.name);
     setDescription(wf.description);
@@ -207,6 +244,8 @@ export default function WorkflowsPage() {
   };
 
   const loadTemplateIntoBuilder = (tpl: WorkflowTemplate) => {
+    if (!mayReplaceDraft()) return;
+    setDraftChanged(true);
     setEditingId(null);
     setRetryPolicy(tpl.retryPolicy);
     setName(tpl.name);
@@ -235,6 +274,8 @@ export default function WorkflowsPage() {
 
   const createWorkflow = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingDraft.current) return;
+    savingDraft.current = true;
     setError(null);
     setMessage(null);
     setSaving(true);
@@ -252,6 +293,7 @@ export default function WorkflowsPage() {
           retryPolicy,
         }),
       });
+      setDraftChanged(false);
       setShowBuilder(false);
       setName('');
       setDescription('');
@@ -269,6 +311,7 @@ export default function WorkflowsPage() {
       setError(msg);
       toast.error(msg);
     } finally {
+      savingDraft.current = false;
       setSaving(false);
     }
   };
@@ -302,11 +345,11 @@ export default function WorkflowsPage() {
     } finally { setReconcilingId(null); }
   };
 
-  const loadRuns = async (workflowId: string, forceOpen = true) => {
+  const loadRuns = useCallback(async (workflowId: string, forceOpen = true, background = false) => {
     if (historyRequests.current.has(workflowId)) return;
     historyRequests.current.add(workflowId);
     if (forceOpen) setOpenRuns((prev) => ({ ...prev, [workflowId]: true }));
-    setHistoryLoading(prev => ({ ...prev, [workflowId]: true }));
+    if (!background) setHistoryLoading(prev => ({ ...prev, [workflowId]: true }));
     setHistoryErrors(prev => ({ ...prev, [workflowId]: '' }));
     try {
       const res = await apiFetch<{ runs: WorkflowRunItem[] }>(`/api/workflows/${workflowId}/runs`);
@@ -315,9 +358,27 @@ export default function WorkflowsPage() {
       setHistoryErrors(prev => ({ ...prev, [workflowId]: err instanceof Error ? err.message : 'Unable to load runs.' }));
     } finally {
       historyRequests.current.delete(workflowId);
-      setHistoryLoading(prev => ({ ...prev, [workflowId]: false }));
+      if (!background) setHistoryLoading(prev => ({ ...prev, [workflowId]: false }));
     }
-  };
+  }, []);
+
+  const activeHistoryKey = Object.entries(runsByWorkflow)
+    .filter(([id, runs]) => openRuns[id] && runs.some((run) => ['queued', 'running', 'retrying'].includes(run.status)))
+    .map(([id]) => id)
+    .sort()
+    .join(',');
+
+  useEffect(() => {
+    if (!activeHistoryKey) return;
+    const workflowIds = activeHistoryKey.split(',');
+    let attempts = 0;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      for (const id of workflowIds) void loadRuns(id, false, true);
+      if (++attempts >= 20) window.clearInterval(timer);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [activeHistoryKey, loadRuns]);
 
   const toggleRuns = async (workflowId: string) => {
     const currentlyOpen = Boolean(openRuns[workflowId]);
@@ -346,7 +407,7 @@ export default function WorkflowsPage() {
       setMessage(`Workflow run ${res.run.id.slice(0, 8)} · ${res.run.status}`);
       if (res.run.status === 'succeeded') toast.success('Run completed.');
       else if (res.run.status === 'failed') toast.error('Run failed. Review the execution history.');
-      else toast.info('Run accepted. Refresh execution history to follow its progress.');
+      else toast.info('Run accepted. Open execution history to follow its progress.');
       await loadRuns(wf.id, true);
       await loadAll();
     } catch (err) {
@@ -468,6 +529,9 @@ export default function WorkflowsPage() {
       {showBuilder && (
         <form
           onSubmit={createWorkflow}
+          onChangeCapture={(event) => {
+            if (!(event.target instanceof HTMLElement) || event.target.id !== 'workflow-preview-payload') setDraftChanged(true);
+          }}
           className="space-y-4 rounded-2xl border border-indigo-200 bg-white p-6 shadow-sm dark:border-indigo-500/30 dark:bg-zinc-900"
         >
           <div className="flex items-center justify-between border-b border-zinc-100 pb-3 dark:border-zinc-800">
@@ -535,12 +599,12 @@ export default function WorkflowsPage() {
                 className="mt-1.5 w-full rounded-xl border border-zinc-300 bg-zinc-950 p-3 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-500 dark:border-zinc-700"
               />
             </div>
-            <WorkflowStepEditor value={stepsJson} onChange={setStepsJson} trigger={TRIGGER_LABELS[triggerType] ?? triggerType} />
+            <WorkflowStepEditor value={stepsJson} onChange={(value) => { setStepsJson(value); setDraftChanged(true); }} trigger={TRIGGER_LABELS[triggerType] ?? triggerType} />
           </div>
 
           <section className="ab-panel space-y-3 p-4" aria-label="Workflow preview">
             <div><h3 className="text-sm font-semibold">Test without executing</h3><p className="text-xs text-zinc-500">Evaluate transforms and conditions with sample data. Preview stops at the first reachable provider action. No provider calls or saved runs.</p></div>
-            <label className="block text-xs font-medium">Sample trigger payload<textarea rows={3} value={samplePayload} onChange={(event) => setSamplePayload(event.target.value)} className="mt-1 w-full rounded-lg border border-zinc-300 bg-zinc-950 p-3 font-mono text-xs text-zinc-100 dark:border-zinc-700" /></label>
+            <label className="block text-xs font-medium">Sample trigger payload<textarea rows={3} id="workflow-preview-payload" value={samplePayload} onChange={(event) => setSamplePayload(event.target.value)} className="mt-1 w-full rounded-lg border border-zinc-300 bg-zinc-950 p-3 font-mono text-xs text-zinc-100 dark:border-zinc-700" /></label>
             <button type="button" disabled={previewBusy} onClick={() => void previewWorkflow()} className="rounded-lg bg-zinc-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900">{previewBusy ? 'Previewing…' : 'Preview workflow'}</button>
             {previewError && <p role="alert" className="text-sm text-rose-600 dark:text-rose-300">{previewError}</p>}
             {preview && <div className="space-y-2" aria-live="polite"><p className="text-xs font-medium">Preview results · no provider calls</p>{preview.map((step) => <div key={step.id} className="rounded-lg border border-zinc-200 p-3 dark:border-zinc-800"><div className="flex flex-wrap justify-between gap-2 text-xs"><span className="font-semibold">{step.name}</span><span className="font-mono">{step.status.replaceAll('_', ' ')}</span></div>{step.detail !== undefined && <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(step.detail, null, 2)}</pre>}</div>)}</div>}
@@ -555,7 +619,7 @@ export default function WorkflowsPage() {
           <div className="flex justify-end gap-2 pt-1">
             <button
               type="button"
-              onClick={() => setShowBuilder(false)}
+              onClick={() => { if (mayReplaceDraft()) setShowBuilder(false); }}
               className="rounded-xl border border-zinc-300 px-4 py-2 text-xs font-medium transition hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
             >
               Cancel
@@ -713,7 +777,12 @@ export default function WorkflowsPage() {
                 {isRunsOpen && (
                   <div className="mt-4 space-y-2.5 border-t border-zinc-100 pt-4 dark:border-zinc-800">
                     <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-sm font-semibold">Execution history</h3>
+                      <div>
+                        <h3 className="text-sm font-semibold">Execution history</h3>
+                        {activeHistoryKey.split(',').includes(wf.id) && (
+                          <p className="mt-1 text-xs text-[var(--ab-muted-text)]">Active runs refresh for up to one minute while this history is open.</p>
+                        )}
+                      </div>
                       <button type="button" className="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs dark:border-zinc-700" disabled={historyLoading[wf.id]} onClick={() => void loadRuns(wf.id, false)}>Refresh runs</button>
                     </div>
                     {historyErrors[wf.id] && <p role="alert" className="text-xs text-rose-600 dark:text-rose-300">{historyErrors[wf.id]}{runs ? ' Showing the last loaded history.' : ' Use Refresh runs to retry.'}</p>}

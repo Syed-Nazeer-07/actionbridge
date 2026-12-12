@@ -11,7 +11,7 @@ import {
   Terminal,
   Trash2,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PageSkeleton } from '@/components/Skeleton';
 import { useToast } from '@/components/ToastProvider';
 import { ToggleSwitch } from '@/components/ToggleSwitch';
@@ -86,6 +86,9 @@ export default function McpServerPage() {
   const [revealedToken, setRevealedToken] = useState<string | null>(null);
   const [tokenDays, setTokenDays] = useState(30);
   const [tokenProviders, setTokenProviders] = useState<string[]>([...ALL_PROVIDERS]);
+  const tokenMutation = useRef(false);
+  const policyMutation = useRef(false);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
   const [creatingToken, setCreatingToken] = useState(false);
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -118,8 +121,9 @@ export default function McpServerPage() {
   };
 
   const toggleEndpointSetting = async (patch: Partial<EndpointInfo>) => {
-    if (!endpoint || savingPolicy) return;
+    if (!endpoint || policyMutation.current) return;
     if (patch.requireApprovalForWrites === false && !window.confirm('Allow writes without the endpoint-wide approval requirement? Individual tool approval policies still apply.')) return;
+    policyMutation.current = true;
     setSavingPolicy(true);
     const prevEndpoint = endpoint;
     setError(null);
@@ -130,13 +134,14 @@ export default function McpServerPage() {
         body: JSON.stringify(patch),
       });
       setEndpoint((prev) => (prev ? { ...prev, ...res.endpoint } : prev));
+      setDiagnostics(null);
       toast.success('Endpoint settings updated.');
     } catch (err) {
       setEndpoint(prevEndpoint);
       const msg = err instanceof ApiClientError ? err.message : 'Failed to update endpoint.';
       setError(msg);
       toast.error(msg);
-    } finally { setSavingPolicy(false); }
+    } finally { policyMutation.current = false; setSavingPolicy(false); }
   };
 
   const toggleProviderAccess = async (provider: string) => {
@@ -150,7 +155,8 @@ export default function McpServerPage() {
 
   const createToken = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTokenName.trim() || !endpoint || creatingToken || !tokenProviders.length || revealedToken) return;
+    if (!newTokenName.trim() || !endpoint || tokenMutation.current || !tokenProviders.length || revealedToken) return;
+    tokenMutation.current = true;
     setCreatingToken(true);
     setError(null);
     try {
@@ -165,6 +171,7 @@ export default function McpServerPage() {
         }),
       });
       setRevealedToken(res.plainToken);
+      setDiagnostics(null);
       setNewTokenName('');
       toast.success('MCP access token created. Copy it now—it will not be shown again.');
       await loadAll();
@@ -172,20 +179,28 @@ export default function McpServerPage() {
       const msg = err instanceof ApiClientError ? err.message : 'Failed to create token.';
       setError(msg);
       toast.error(msg);
-    } finally { setCreatingToken(false); }
+    } finally { tokenMutation.current = false; setCreatingToken(false); }
   };
 
   const revokeToken = async (id: string) => {
-    if (!window.confirm('Revoke this client token? New requests using it will be rejected.')) return;
+    const token = tokens.find((item) => item.id === id && !item.revokedAt);
+    if (!token || tokenMutation.current || !window.confirm(`Revoke the token “${token.name}”? Clients using it will lose access.`)) return;
+    tokenMutation.current = true;
+    setRevokingId(id);
     setError(null);
     try {
       await apiFetch(`/api/mcp/tokens/${id}`, { method: 'DELETE' });
+      setTokens((current) => current.map((item) => item.id === id ? { ...item, revokedAt: new Date().toISOString() } : item));
+      setDiagnostics(null);
       toast.info('MCP token revoked immediately.');
       await loadAll();
     } catch (err) {
       const msg = err instanceof ApiClientError ? err.message : 'Failed to revoke token.';
       setError(msg);
       toast.error(msg);
+    } finally {
+      tokenMutation.current = false;
+      setRevokingId(null);
     }
   };
 
@@ -193,8 +208,9 @@ export default function McpServerPage() {
     toolName: string,
     patch: { enabled?: boolean; requireApproval?: boolean }
   ) => {
-    if (savingPolicy) return;
+    if (policyMutation.current) return;
     if (patch.requireApproval === false && !window.confirm('Remove this tool-specific approval requirement? Endpoint-wide rules still apply.')) return;
+    policyMutation.current = true;
     setSavingPolicy(true);
     setError(null);
     const snapshot = tools;
@@ -207,12 +223,13 @@ export default function McpServerPage() {
           ...patch,
         }),
       });
+      setDiagnostics(null);
     } catch (err) {
       setTools(snapshot);
       const msg = err instanceof ApiClientError ? err.message : 'Failed to update tool policy.';
       setError(msg);
       toast.error(msg);
-    } finally { setSavingPolicy(false); }
+    } finally { policyMutation.current = false; setSavingPolicy(false); }
   };
 
   const runDiagnostics = async () => {
@@ -255,7 +272,7 @@ export default function McpServerPage() {
   const clientJson = endpoint
     ? JSON.stringify(
         {
-          mcpServers: {
+          servers: {
             actionbridge: {
               type: 'http',
               url: endpoint.url,
@@ -365,7 +382,7 @@ export default function McpServerPage() {
       )}
 
       {endpoint && (
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-2">
           <div className="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
             <h2 className="text-sm font-semibold">Endpoint &amp; Security Policy</h2>
 
@@ -387,8 +404,8 @@ export default function McpServerPage() {
               </div>
               <div className="mt-1 break-all font-mono text-xs">{endpoint.url}</div>
               <div className="mt-2 text-[11px] text-zinc-500">
-                OAuth Discovery:{' '}
-                <span className="font-mono">{endpoint.protectedResourceMetadataUrl}</span>
+                OAuth discovery:{' '}
+                <span className="break-all font-mono">{endpoint.protectedResourceMetadataUrl}</span>
               </div>
             </div>
 
@@ -447,7 +464,7 @@ export default function McpServerPage() {
             </div>
           </div>
 
-          <div className="flex flex-col justify-between rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
+          <div className="flex min-w-0 flex-col justify-between rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -457,12 +474,13 @@ export default function McpServerPage() {
                 <div className="flex rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-[11px] dark:border-zinc-800 dark:bg-zinc-950">
                   {[
                     { id: 'inspector', label: 'Inspector CLI' },
-                    { id: 'json', label: 'Client JSON' },
+                    { id: 'json', label: 'VS Code' },
                     { id: 'oauth', label: 'OAuth 2.1' },
                   ].map((t) => (
                     <button
                       key={t.id}
                       type="button"
+                      aria-pressed={setupTab === t.id}
                       onClick={() => setSetupTab(t.id as 'inspector' | 'json' | 'oauth')}
                       className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
                         setupTab === t.id
@@ -482,7 +500,7 @@ export default function McpServerPage() {
                     {setupTab === 'inspector'
                       ? 'Official MCP Inspector CLI'
                       : setupTab === 'json'
-                        ? 'MCP Client JSON Config (Bearer or OAuth 2.1 Discovery)'
+                        ? 'VS Code · .vscode/mcp.json'
                         : 'RFC 9728 / RFC 8414 Endpoints'}
                   </span>
                   <button
@@ -507,7 +525,7 @@ export default function McpServerPage() {
                     {copiedKey === `tab-${setupTab}` ? 'Copied' : 'Copy'}
                   </button>
                 </div>
-                <pre className="max-h-56 overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-zinc-100">
+                <pre tabIndex={0} className="max-h-56 overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-zinc-100">
                   {setupTab === 'inspector'
                     ? inspectorCmd
                     : setupTab === 'json'
@@ -518,14 +536,15 @@ export default function McpServerPage() {
             </div>
 
             <p className="mt-3 text-[11px] text-zinc-500 dark:text-zinc-400">
-              MCP access tokens never expose downstream YouTube, GitHub, Notion, Slack, or Google
-              Calendar credentials.
+              {setupTab === 'json'
+                ? 'Add this configuration to .vscode/mcp.json. Replace the placeholder locally and keep the file with your token out of version control.'
+                : 'Start with a read-only token and allow only the providers your client needs.'}
             </p>
           </div>
         </div>
       )}
 
-      <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
+      <div className="min-w-0 rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-2">
             <KeyRound className="h-4 w-4 text-indigo-500" />
@@ -554,7 +573,7 @@ export default function McpServerPage() {
             <fieldset className="w-full rounded-lg border border-zinc-200 p-2 dark:border-zinc-800"><legend className="px-1 text-xs font-medium">Token provider access</legend><div className="flex flex-wrap gap-3">{ALL_PROVIDERS.map((p) => <label key={p} className="flex items-center gap-1 text-xs"><input type="checkbox" checked={tokenProviders.includes(p)} onChange={(e) => setTokenProviders((prev) => e.target.checked ? [...prev,p] : prev.filter((v) => v !== p))} />{p}</label>)}</div><p className="mt-1 text-xs text-zinc-500">Select at least one provider. Endpoint permissions also apply.</p></fieldset>
             <button
               type="submit"
-              disabled={creatingToken || !endpoint || !tokenProviders.length || !!revealedToken}
+              disabled={creatingToken || revokingId !== null || !endpoint || !tokenProviders.length || !!revealedToken}
               className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -563,7 +582,7 @@ export default function McpServerPage() {
           </form>
         </div>
 
-        <div className="mt-4 overflow-x-auto">
+        <div className="mt-4 overflow-x-auto" role="region" aria-label="Client access tokens" tabIndex={0}>
           <table className="w-full text-left text-xs">
             <thead className="border-b border-zinc-200 text-zinc-500 dark:border-zinc-800">
               <tr>
@@ -608,11 +627,13 @@ export default function McpServerPage() {
                       {!tok.revokedAt && (
                         <button
                           type="button"
-                          onClick={() => revokeToken(tok.id)}
+                          aria-label={`Revoke token ${tok.name}`}
+                          disabled={revokingId !== null || creatingToken}
+                          onClick={() => void revokeToken(tok.id)}
                           className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/10"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
-                          Revoke
+                          {revokingId === tok.id ? 'Revoking…' : 'Revoke'}
                         </button>
                       )}
                     </td>
@@ -624,7 +645,7 @@ export default function McpServerPage() {
         </div>
       </div>
 
-      <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
+      <div className="min-w-0 rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-indigo-500" />
@@ -673,7 +694,7 @@ export default function McpServerPage() {
           </div>
         </div>
 
-        <div className="mt-4 overflow-x-auto">
+        <div className="mt-4 overflow-x-auto" role="region" aria-label="Tool permissions" tabIndex={0}>
           <table className="w-full text-left text-xs">
             <thead className="border-b border-zinc-200 text-zinc-500 dark:border-zinc-800">
               <tr>

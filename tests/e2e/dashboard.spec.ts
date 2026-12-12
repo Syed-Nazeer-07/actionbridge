@@ -86,6 +86,11 @@ test.describe('ActionBridge Dashboard E2E', () => {
     // Run real endpoint diagnostics
     await page.getByRole('button', { name: 'Run Diagnostics' }).click();
     await expect(page.getByText(/Endpoint Diagnostics/)).toBeVisible();
+    await page.getByRole('button', { name: 'VS Code' }).click();
+    await expect(page.getByText(/"servers":/)).toBeVisible();
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.getByRole('button', { name: 'Revoke token Playwright MCP Client' }).click();
+    await expect(page.getByRole('row', { name: /Playwright MCP Client/ }).getByText('Revoked')).toBeVisible();
 
     // 5. Tool Explorer screen (select tool, execute and observe real CONNECTION_NOT_READY error)
     await page.getByRole('link', { name: 'Tool Explorer' }).click();
@@ -117,6 +122,10 @@ test.describe('ActionBridge Dashboard E2E', () => {
     await page.getByRole('link', { name: 'Workflows' }).click();
     await expect(page).toHaveURL(/\/workflows/);
     await page.getByRole('button', { name: 'New Workflow' }).click();
+    await page.getByLabel('Workflow Name').fill('Unsaved draft');
+    page.once('dialog', (dialog) => dialog.dismiss());
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(page.getByLabel('Workflow Name')).toHaveValue('Unsaved draft');
     await page.locator('form input[type="text"]').first().fill('E2E Deterministic Transform');
     await page.getByRole('button', { name: 'Add transform' }).click();
     await page.getByRole('textbox', { name: 'Step 2 name' }).fill('Second transform');
@@ -168,14 +177,32 @@ test.describe('ActionBridge Dashboard E2E', () => {
     const runPayloadPanel = page.getByRole('region', { name: 'Manual run payload' });
     await expect(runPayloadPanel).toBeVisible();
     await runPayloadPanel.getByRole('textbox', { name: 'Trigger payload', exact: true }).fill('{"note":"Canvas E2E"}');
+    let historyRequests = 0;
+    await page.route('**/api/workflows/*/runs', async (route) => {
+      const response = await route.fetch();
+      const history = await response.json();
+      if (++historyRequests === 1 && history.runs[0]) history.runs[0].status = 'queued';
+      await route.fulfill({ response, json: history });
+    });
     await page.getByRole('button', { name: 'Execute with payload' }).click();
     await expect(page.getByText(/Workflow run .* · succeeded/)).toBeVisible();
     await expect(page.getByText('Execution history')).toBeVisible();
+    await expect(page.getByText(/Active runs refresh/)).toBeVisible();
+    await expect(page.getByText(/Active runs refresh/)).toBeHidden({ timeout: 10_000 });
+    expect(historyRequests).toBeGreaterThanOrEqual(2);
 
     // 8. Activity screen (verify logged CONNECTION_NOT_READY from Tool Explorer)
     await page.getByRole('link', { name: 'Activity' }).click();
     await expect(page).toHaveURL(/\/activity/);
-    await expect(page.getByText('github_list_repositories').first()).toBeVisible();
+    const activitySearch = page.getByRole('searchbox', { name: 'Search execution logs' });
+    await activitySearch.fill('github_list_repositories');
+    await page.getByRole('combobox', { name: 'Filter by provider' }).selectOption('github');
+    const event = page.getByRole('button', { name: /github_list_repositories/ }).first();
+    await expect(event).toBeVisible();
+    await event.click();
+    await expect(event).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByRole('button', { name: 'Copy execution metadata' })).toBeVisible();
+    await expect(page.getByText('Avg. latency', { exact: true })).toBeVisible();
 
     // 9. Settings screen (active sessions + theme toggle + sign out)
     await page.getByRole('link', { name: 'Settings' }).click();
@@ -213,6 +240,46 @@ test('mobile dashboard navigation traps focus and closes via Escape or link sele
   await dialog.getByRole('link', { name: 'Workflows' }).click();
   await expect(page).toHaveURL(/\/workflows/);
   await expect(dialog).toBeHidden();
+
+  await openNavigation.click();
+  await dialog.getByRole('link', { name: 'MCP Server' }).click();
+  await expect(page.getByRole('heading', { name: 'Client Connection Instructions' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test('an expired approval decision reloads the queue and leaves no actionable request', async ({ page }) => {
+  await page.goto('/auth?mode=signup');
+  await page.locator('#reg-name').fill('Approval Operator');
+  await page.locator('#reg-email').fill(`approvals-${Date.now()}@actionbridge.dev`);
+  await page.locator('#reg-password').fill('E2EStrongPassword123!');
+  await page.getByRole('button', { name: 'Create account' }).click();
+  await expect(page).toHaveURL(/\/overview/);
+
+  const id = '8ef0797a-b81c-4ee2-b883-390182a09351';
+  let decisions = 0;
+  await page.route('**/api/approvals?status=pending', (route) => route.fulfill({ json: {
+    approvals: decisions ? [] : [{
+      id, provider: 'github', toolName: 'github_create_issue', riskLevel: 'write',
+      summary: 'Create issue in demo/example', argumentsPreview: { repo: 'example' },
+      status: 'pending', requestedBySource: 'explorer',
+      createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60000).toISOString(),
+    }],
+  } }));
+  await page.route(`**/api/approvals/${id}/approve`, (route) => {
+    decisions++;
+    return route.fulfill({ status: 409, json: {
+      error: { code: 'APPROVAL_EXPIRED', message: 'This approval has expired.' },
+    } });
+  });
+
+  await page.getByRole('link', { name: 'Approvals' }).click();
+  const approve = page.getByRole('button', { name: 'Approve Once' });
+  await expect(approve).toBeDisabled();
+  await page.getByRole('checkbox', { name: /I reviewed the request/ }).check();
+  await approve.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'This approval has expired.' })).toBeVisible();
+  await expect(approve).toHaveCount(0);
+  expect(decisions).toBe(1);
 });
 
 test('public pages fit mobile viewports and theme navigation remains usable', async ({ page }) => {

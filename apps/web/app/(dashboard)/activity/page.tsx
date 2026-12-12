@@ -1,7 +1,7 @@
 'use client';
 
 import { Check, ChevronDown, ChevronRight, Copy, FilterX, RefreshCw, Search, Terminal } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ProviderBadge } from '@/components/ProviderIcon';
 import { PageSkeleton } from '@/components/Skeleton';
 import { useToast } from '@/components/ToastProvider';
@@ -45,9 +45,15 @@ export default function ActivityPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  const request = useRef<AbortController | null>(null);
+
   const loadLogs = useCallback(
     async (isRefresh = false) => {
-      if (isRefresh) setRefreshing(true);
+      request.current?.abort();
+      const controller = new AbortController();
+      request.current = controller;
+      setRefreshing(isRefresh);
+      setLoading(!isRefresh);
       setLoadError(null);
       try {
         const params = new URLSearchParams({
@@ -57,12 +63,15 @@ export default function ActivityPage() {
           limit: '75',
           ...(query.trim() ? { q: query.trim() } : {}),
         });
-        const res = await apiFetch<{ logs: ExecutionLogItem[] }>(`/api/activity?${params.toString()}`);
-        setLogs(res.logs);
+        const res = await apiFetch<{ logs: ExecutionLogItem[] }>(`/api/activity?${params.toString()}`, { signal: controller.signal });
+        if (!controller.signal.aborted) setLogs(res.logs);
       } catch (error) {
-        setLoadError(error instanceof Error ? error.message : 'Unable to load activity.');
+        if (!controller.signal.aborted) setLoadError(error instanceof Error ? error.message : 'Unable to load activity.');
       } finally {
-        if (isRefresh) setRefreshing(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [provider, status, source, query]
@@ -70,8 +79,12 @@ export default function ActivityPage() {
 
   useEffect(() => {
     setLoading(true);
-    loadLogs().finally(() => setLoading(false));
-  }, [loadLogs]);
+    const timer = window.setTimeout(() => void loadLogs(), query.trim() ? 250 : 0);
+    return () => {
+      window.clearTimeout(timer);
+      request.current?.abort();
+    };
+  }, [loadLogs, query]);
 
   const hasFilters = provider !== 'all' || status !== 'all' || source !== 'all' || query.trim() !== '';
 
@@ -91,6 +104,23 @@ export default function ActivityPage() {
     } catch { toast.error('Clipboard unavailable. Select and copy the correlation ID manually.'); }
   };
 
+  const succeeded = logs.filter((log) => log.status === 'success').length;
+  const averageLatency = logs.length
+    ? Math.round(logs.reduce((total, log) => total + log.durationMs, 0) / logs.length)
+    : null;
+
+  const copyExecution = async (log: ExecutionLogItem) => {
+    const { provider, toolName, source, status, durationMs, errorCode, correlationId, createdAt } = log;
+    try {
+      await navigator.clipboard.writeText(JSON.stringify({
+        provider, toolName, source, status, durationMs, errorCode, correlationId, createdAt,
+      }, null, 2));
+      toast.success('Execution metadata copied.');
+    } catch {
+      toast.error('Could not copy execution metadata.');
+    }
+  };
+
   return (
     <div className="ws-page space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -102,12 +132,9 @@ export default function ActivityPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="rounded-xl border border-zinc-200 bg-white px-3 py-1.5 font-mono text-xs text-zinc-500 shadow-xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
-            {logs.length} events
-          </span>
           <button
             type="button"
-            disabled={refreshing}
+            disabled={loading || refreshing}
             onClick={() => void loadLogs(true)}
             className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium shadow-xs transition hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:bg-zinc-800"
           >
@@ -116,11 +143,20 @@ export default function ActivityPage() {
         </div>
       </div>
 
+      {!loading && !loadError && (
+        <dl className="ab-panel grid grid-cols-3 gap-3 p-4 text-xs text-[var(--ab-muted-text)]" aria-label="Activity summary">
+          <div><dt>Loaded events</dt><dd className="mt-1 text-lg font-semibold text-[var(--ab-text)]">{logs.length}</dd></div>
+          <div><dt>Succeeded</dt><dd className="mt-1 text-lg font-semibold text-[var(--ab-text)]">{succeeded}</dd></div>
+          <div><dt>Avg. latency</dt><dd className="mt-1 text-lg font-semibold text-[var(--ab-text)]">{averageLatency === null ? '—' : `${averageLatency} ms`}</dd></div>
+        </dl>
+      )}
+
       <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs dark:border-zinc-800 dark:bg-zinc-900/60">
-        <div className="relative min-w-[220px] flex-1">
+        <div className="relative min-w-0 basis-full sm:flex-1">
           <Search className="absolute top-2.5 left-3 h-3.5 w-3.5 text-zinc-400" />
           <input
-            type="text"
+            type="search"
+            aria-label="Search execution logs"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search tool name, error code, or correlation ID..."
@@ -182,7 +218,7 @@ export default function ActivityPage() {
       {loadError && <div role="alert" className="ab-panel p-4 text-sm text-rose-600 dark:text-rose-300">{loadError} <button type="button" onClick={() => void loadLogs(true)} className="ml-2 underline">Retry</button></div>}
       {loading ? (
         <PageSkeleton rows={4} />
-      ) : logs.length === 0 ? (
+      ) : loadError ? null : logs.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-zinc-300 bg-white/80 p-12 text-center dark:border-zinc-800 dark:bg-zinc-900/40">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
             <Terminal className="h-6 w-6" />
@@ -202,6 +238,8 @@ export default function ActivityPage() {
                 <div key={log.id} className="p-4 transition hover:bg-zinc-50/70 dark:hover:bg-zinc-900">
                   <button
                     type="button"
+                    aria-expanded={isOpen}
+                    aria-controls={`execution-${log.id}`}
                     onClick={() => setExpandedId(isOpen ? null : log.id)}
                     className="flex w-full flex-wrap items-center justify-between gap-2 text-left text-xs"
                   >
@@ -217,9 +255,9 @@ export default function ActivityPage() {
                           'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
                         }`}
                       >
-                        {log.status}
+                        {log.status.replaceAll('_', ' ')}
                       </span>
-                      <span className="font-mono font-semibold text-zinc-900 dark:text-zinc-100">
+                      <span className="min-w-0 break-all font-mono font-semibold text-zinc-900 dark:text-zinc-100">
                         {log.toolName}
                       </span>
                       <ProviderBadge provider={log.provider} size="sm" />
@@ -232,7 +270,7 @@ export default function ActivityPage() {
                       <span className="rounded-md bg-zinc-100 px-2 py-0.5 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
                         {log.durationMs}ms
                       </span>
-                      <span>{new Date(log.createdAt).toLocaleString()}</span>
+                      <time dateTime={log.createdAt}>{new Date(log.createdAt).toLocaleString()}</time>
                     </div>
                   </button>
 
@@ -244,7 +282,7 @@ export default function ActivityPage() {
                   )}
 
                   {isOpen && (
-                    <div className="mt-3 ml-6.5 space-y-3 border-t border-zinc-100 pt-3 dark:border-zinc-800">
+                    <div id={`execution-${log.id}`} className="mt-3 min-w-0 space-y-3 border-t border-zinc-100 pt-3 dark:border-zinc-800">
                       <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-zinc-500">
                         <span>Correlation: {log.correlationId}</span>
                         <button
@@ -262,6 +300,9 @@ export default function ActivityPage() {
                             </>
                           )}
                         </button>
+                        <button type="button" className="ab-secondary-button" onClick={() => void copyExecution(log)}>
+                          Copy execution metadata
+                        </button>
                         {log.approvalId && (
                           <span className="rounded bg-amber-500/15 px-2 py-0.5 text-amber-700 dark:text-amber-300">
                             Approval: {log.approvalId}
@@ -269,7 +310,7 @@ export default function ActivityPage() {
                         )}
                       </div>
 
-                      <div className="grid gap-3 md:grid-cols-2">
+                      <div className="grid min-w-0 gap-3 md:grid-cols-2">
                         <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950">
                           <div className="border-b border-zinc-800/80 px-3 py-1.5 font-mono text-[11px] text-zinc-400">
                             Request Summary
