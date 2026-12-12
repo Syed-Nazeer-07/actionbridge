@@ -225,3 +225,34 @@
 @media(min-width:1150px) { .ws-explorer-layout { grid-template-columns:minmax(260px,.85fr) minmax(0,2fr); } }
 @media(min-width:1800px) { .ws-explorer-layout { grid-template-columns:minmax(320px,1fr) minmax(0,2.2fr);gap:24px; } .ws-explorer-list { max-height:min(780px,70vh); } }
 @media(max-width:480px) { .ws-explorer-request { padding:14px; } }
+
+
+/* Shared product identity: calm navigation, stronger information hierarchy. */
+.ab-workspace { --ab-canvas:#f7f9fc;--ab-surface:#fff;--ab-surface-muted:#eff4fa;--ab-border:#e2e8f0;--ab-text:#111827;--ab-muted-text:#475569;--ab-accent:#2563eb;--ab-brand:#2563eb;--ab-brand-hover:#1d4ed8; }
+.dark .ab-workspace { --ab-canvas:#090e17;--ab-surface:#111827;--ab-surface-muted:#1b2638;--ab-border:#2a3649;--ab-text:#f1f5f9;--ab-muted-text:#a8b6ca;--ab-accent:#93c5fd;--ab-brand:#2563eb;--ab-brand-hover:#1d4ed8; }
+.ab-workspace .ws-sidebar { padding:24px 14px 16px; }
+.ab-workspace .ws-brand-row { margin-bottom:30px; }
+.ab-workspace .ws-brand-subtitle { font-size:11px; }
+.ab-workspace .ws-search { min-height:42px; border-radius:8px; padding-inline:11px; }
+.ab-workspace .ws-nav { gap:25px; }
+.ab-workspace .ws-nav-label { font-size:10px;letter-spacing:.055em;text-transform:uppercase;font-weight:650;margin-bottom:8px; }
+.ab-workspace .ws-sidebar .ab-nav-item { min-height:42px;border-radius:8px;font-size:13px; }
+.ab-workspace .ws-sidebar .ab-nav-item[aria-current=page] { background:color-mix(in srgb,var(--ab-accent) 11%,var(--ab-surface));color:var(--ab-accent);box-shadow:inset 3px 0 0 var(--ab-accent); }
+.ab-workspace .ws-sidebar .ab-nav-item[aria-current=page] svg { color:var(--ab-accent); }
+.ab-workspace .ws-header { min-height:62px; }
+.ab-workspace .ws-header [role=status] { font-size:11px; }
+.ab-workspace .ws-page>div:first-child { padding-bottom:22px; }
+.ab-workspace .ws-overview-heading h1,.ab-workspace .ws-page h1 { font-weight:650;letter-spacing:-.045em; }
+.ab-workspace .ws-page :where(div,section,article).bg-white.border-zinc-200,.ab-workspace .ws-section,.ab-workspace .ws-setup,.ab-workspace .ws-stats,.ab-workspace .ws-endpoint { border-radius:12px; }
+.ab-workspace .ws-section-head h2,.ab-workspace .ws-quick-intro h2 { font-size:16px;font-weight:650; }
+.ab-workspace .ws-page table { font-size:13px; }
+.ab-workspace .ws-page table th { font-size:11px;letter-spacing:.025em; }
+.ab-workspace .ws-page :where(button,a).bg-indigo-600 { background:var(--ab-brand);color:white; }
+.ab-workspace .ws-page :where(button,a).bg-indigo-600:hover:not(:disabled) { background:var(--ab-brand-hover); }
+.ab-workspace .ws-page :where(a,button,span).text-indigo-600 { color:var(--ab-accent); }
+.ab-workspace .ws-page :where(a,button,span).text-indigo-600.bg-indigo-600 { color:white; }
+.ab-workspace .ws-page :where(input,textarea,select):not([type=checkbox]):not([type=radio]) { border-radius:8px; }
+.ab-workspace .ws-page :where(button,a,input,textarea,select):focus-visible { outline-color:var(--ab-accent); }
+@media(min-width:1280px){.ws-desktop-sidebar{width:248px;}.ab-workspace .ws-main{padding:36px 40px 48px;}}
+@media(min-width:1800px){.ws-desktop-sidebar{width:260px;}.ab-workspace .ws-main{padding:44px 52px 56px;}}
+@media(max-width:700px){.ab-workspace .ws-header{min-height:54px;}.ab-workspace .ws-page>div:first-child{padding-bottom:16px;}}

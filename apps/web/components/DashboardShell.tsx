@@ -6,6 +6,7 @@ import {
   Compass,
   LayoutDashboard,
   LogOut,
+  LoaderCircle,
   Menu,
   Moon,
   Search,
@@ -41,7 +42,7 @@ interface HealthSummary {
 
 async function fetchGatewayHealth(): Promise<HealthSummary | null> {
   try {
-    const response = await fetch('/health', { cache: 'no-store' });
+    const response = await fetch('/health', { cache: 'no-store', signal: AbortSignal.timeout(15_000) });
     const body = (await response.json()) as HealthSummary;
     // /health returns 503 for a degraded service; its JSON body is still useful.
     return body?.status === 'ok' || body?.status === 'degraded' ? body : null;
@@ -68,6 +69,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
+  const [slowAuth, setSlowAuth] = useState(false);
   const [pendingApprovals, setPendingApprovals] = useState<number | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authRetry, setAuthRetry] = useState(0);
@@ -95,35 +97,47 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     let verified = false;
     let checking = false;
     let lastCheck = 0;
+    let checkVersion = 0;
+    const controller = new AbortController();
+    const slowTimer = window.setTimeout(() => { if (active && !verified) setSlowAuth(true); }, 4000);
 
     async function load() {
       if (checking) return;
       checking = true;
       lastCheck = Date.now();
+      const version = ++checkVersion;
       try {
-        const me = await apiFetch<{ user: CurrentUser }>('/api/auth/me');
-        if (!active) return;
+        const me = await apiFetch<{ user: CurrentUser; defaultEndpoint?: { id: string } | null }>('/api/auth/me', {
+          cache: 'no-store',
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
+        });
+        if (!active || version !== checkVersion) return;
         verified = true;
         setUser(me.user);
         setAuthError(null);
         setLoadingAuth(false);
+        setSlowAuth(false);
+        window.clearTimeout(slowTimer);
 
-        const [approvals, platformHealth, endpoints] = await Promise.all([
-          apiFetch<{ approvals: Array<{ id: string }> }>('/api/approvals?status=pending').catch(() => null),
-          fetchGatewayHealth(),
-          apiFetch<{ endpoints: Array<{ url: string }> }>('/api/mcp/endpoints').catch(() => null),
-        ]);
-        if (!active) return;
-        if (approvals) setPendingApprovals(approvals.approvals.length);
-        if (platformHealth) setHealth(platformHealth);
-        if (endpoints) setEndpointUrl(endpoints.endpoints[0]?.url);
+        // Secondary metadata is not part of the session gate and must not block
+        // the next verification (including a session-rejected event).
+        const stillCurrent = () => active && version === checkVersion;
+        const metadataSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
+        void apiFetch<{ approvals: Array<{ id: string }> }>('/api/approvals?status=pending', { signal: metadataSignal })
+          .then(value => { if (stillCurrent()) setPendingApprovals(value.approvals.length); }).catch(() => undefined);
+        void fetchGatewayHealth().then(value => { if (stillCurrent()) setHealth(value); });
+        void apiFetch<{ endpoints: Array<{ url: string }> }>('/api/mcp/endpoints', { signal: metadataSignal })
+          .then(value => { if (stillCurrent()) setEndpointUrl(value.endpoints[0]?.url); }).catch(() => undefined);
       } catch (error) {
-        if (!active) return;
+        if (!active || version !== checkVersion) return;
         if (error instanceof ApiClientError && error.status === 401) {
+          verified = false;
           setUser(null);
+          setPendingApprovals(null);
+          setEndpointUrl(undefined);
           router.replace(`/auth?mode=signin&next=${encodeURIComponent(window.location.pathname)}`);
         } else if (!verified) {
-          setAuthError('Unable to verify your session. Check your connection and try again.');
+          setAuthError('The session could not be verified. The server may be waking up or the connection may be slow. Try again.');
         }
       } finally {
         checking = false;
@@ -142,6 +156,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     window.addEventListener('actionbridge:session-rejected', load);
     return () => {
       active = false;
+      controller.abort();
+      window.clearTimeout(slowTimer);
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
       window.removeEventListener('focus', refreshWhenVisible);
@@ -210,16 +226,21 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
   if (loadingAuth) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-zinc-50 dark:bg-[#09090b]">
-        <div className="flex items-center gap-3 rounded-xl border border-zinc-200 bg-white px-4 py-3 text-sm text-zinc-600 shadow-xs dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
-          <ActionBridgeLogo className="h-6 w-6 animate-pulse" />
-          <span>Verifying session...</span>
-        </div>
+      <div className="ab-session-stage" aria-busy="true">
+        <aside className="ab-session-rail" aria-hidden="true">
+          <div className="flex items-center gap-2.5 font-semibold"><ActionBridgeLogo className="h-9 w-9"/>ActionBridge</div>
+          <div className="mt-10 grid gap-5">{['Overview','Integrations','MCP Server','Tool Explorer','Workflows'].map(label => <div key={label} className="h-3 w-32 rounded bg-[var(--ab-border)]"/>)}</div>
+        </aside>
+        <main className="ab-session-body">
+          <h1 className="text-2xl font-semibold tracking-tight">Opening your workspace</h1>
+          <div role="status" className="ab-session-message"><LoaderCircle size={18} className="animate-spin motion-reduce:animate-none text-[var(--ab-accent)]"/>Verifying session...</div>
+          {slowAuth && <p className="ab-session-note">The server is taking longer than usual to respond. Your session is still being checked securely.</p>}
+        </main>
       </div>
     );
   }
 
-  if (authError) return <main className="ab-workspace flex min-h-screen items-center justify-center p-4"><div className="ab-panel max-w-sm space-y-3 p-6" role="alert"><h1 className="text-lg font-semibold">Session check unavailable</h1><p className="text-sm text-[var(--ab-muted-text)]">{authError}</p><button type="button" className="ab-primary-button" onClick={() => { setLoadingAuth(true); setAuthRetry((n) => n + 1); }}>Retry session check</button></div></main>;
+  if (authError) return <main className="ab-workspace flex min-h-screen items-center justify-center p-4"><div className="ab-panel max-w-sm space-y-3 p-6" role="alert"><h1 className="text-lg font-semibold">Session check unavailable</h1><p className="text-sm text-[var(--ab-muted-text)]">{authError}</p><button type="button" className="ab-primary-button" onClick={() => { setAuthError(null); setSlowAuth(false); setLoadingAuth(true); setAuthRetry((n) => n + 1); }}>Retry session check</button></div></main>;
   if (!user) return null;
 
   const initials = user.name
