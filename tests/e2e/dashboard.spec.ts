@@ -186,7 +186,7 @@ test.describe('ActionBridge Dashboard E2E', () => {
     });
     await page.getByRole('button', { name: 'Execute with payload' }).click();
     await expect(page.getByText(/Workflow run .* · succeeded/)).toBeVisible();
-    await expect(page.getByText('Execution history')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Execution history', exact: true })).toBeVisible();
     await expect(page.getByText(/Active runs refresh/)).toBeVisible();
     await expect(page.getByText(/Active runs refresh/)).toBeHidden({ timeout: 10_000 });
     expect(historyRequests).toBeGreaterThanOrEqual(2);
