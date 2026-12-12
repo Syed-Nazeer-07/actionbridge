@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowRight, ChevronDown, Code2, KeyRound, Plug, ShieldCheck, Terminal, Workflow } from 'lucide-react';
+import { ArrowRight, ChevronDown, Code2, KeyRound, Plug, ShieldCheck, Terminal, Workflow, Clock, Check, Braces } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { ActionBridgeLogo, ProviderIcon } from './ProviderIcon';
@@ -70,4 +70,32 @@ export function GettingStarted() {
     </section>
     <section id="questions" className="ab-questions"><div className="ab-container ab-questions-layout"><div><span className="ab-product-label">Questions</span><h2>Good to know.</h2><p>Everything you need before connecting.</p></div><div className="ab-faq">{faqs.map(([question,answer])=><details key={question}><summary>{question}<ChevronDown size={17}/></summary><p>{answer}</p></details>)}</div></div></section>
   </>;
+}
+
+
+const scenarios = [
+  { title:'Engineering operations', description:'Send new GitHub issues to the team in Slack.', trigger:'GitHub webhook', input:'Issue opened', steps:[['github','Read issue'],['transform','Format issue details'],['slack','Send channel message']], result:'A message containing the issue title and link.', example:'#engineering · New issue: Review integration setup', condition:'Requires connected accounts, webhook configuration and write consent.' },
+  { title:'Personal productivity', description:'Review a calendar change before an AI client makes it.', trigger:'MCP client', input:'Create calendar event', steps:[['google-calendar','Check availability'],['approval','Review requested event'],['google-calendar','Create event']], result:'A calendar event only after the required approval.', example:'Team sync · 10:00–10:30', condition:'Illustrative sequence; available permissions and approval rules apply.' },
+  { title:'Creator reporting', description:'Collect channel metrics into a Notion report.', trigger:'Cron schedule', input:'Daily at 08:00', steps:[['youtube','Fetch video metrics'],['transform','Build report'],['notion','Create report page']], result:'A new report page for reviewing channel activity.', example:'Daily channel report · Example output', condition:'Requires configured connections, write consent and an available worker.' },
+] as const;
+
+export function WorkflowScenarios() {
+  const [selected,setSelected]=useState(0);
+  const item=scenarios[selected]!;
+  return <section id="use-cases" className="ab-scenario-section">
+    <div className="ab-container">
+      <div className="ab-editorial-heading"><div><span>Workflow patterns</span><h2>From request to result.</h2></div><p>Explore three examples using the same connection, execution and approval system.</p></div>
+      <div className="ab-scenario-shell">
+        <div className="ab-scenario-list" role="group" aria-label="Workflow scenarios">
+          {scenarios.map((scenario,i)=><button type="button" key={scenario.title} aria-pressed={selected===i} onClick={()=>setSelected(i)}><span className="ab-scenario-number">0{i+1}</span><span><strong>{scenario.title}</strong><small>{scenario.description}</small></span><ArrowRight size={16}/></button>)}
+        </div>
+        <figure className="ab-scenario-detail" aria-label={item.title+' example'}>
+          <div className="ab-scenario-top"><div><span>TRIGGER / {item.trigger}</span><h3>{item.input}</h3></div><Clock size={19}/></div>
+          <div className="ab-scenario-nodes">{item.steps.map(([provider,label],i)=><div className="ab-scenario-node" key={label}><div>{provider==='transform'?<Braces size={22}/>:provider==='approval'?<ShieldCheck size={22}/>:<ProviderIcon provider={provider} className="h-6 w-6"/>}<span><small>STEP 0{i+1}</small><strong>{label}</strong></span></div>{i<item.steps.length-1&&<ArrowRight className="ab-scenario-arrow" size={16}/>}</div>)}</div>
+          <div className="ab-scenario-output"><Check size={18}/><div><strong>Expected result</strong><p>{item.result}</p><code>{item.example}</code></div></div>
+          <figcaption>Illustrative sequence · {item.condition}</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>;
 }
