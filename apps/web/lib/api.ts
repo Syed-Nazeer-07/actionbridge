@@ -27,9 +27,62 @@ function getCookieValue(name: string): string | null {
   return null;
 }
 
-export async function apiFetch<T = unknown>(
+// One-use, in-memory reads for the initial route only. Never persisted and
+// never displayed until the independent session verification has succeeded.
+const startupReads = new Map<string, { csrf: string; expires: number; promise: Promise<unknown> }>();
+const startupPaths: Record<string, string[]> = {
+  '/overview': ['/api/integrations','/api/activity?limit=12','/api/mcp/tokens','/api/workflows'],
+  '/integrations': ['/api/integrations'],
+  '/mcp': ['/api/mcp/tokens','/api/mcp/tools'],
+  '/explorer': ['/api/tools'],
+  '/workflows': ['/api/workflows','/api/workflows/templates'],
+  '/approvals': ['/api/approvals?status=pending'],
+  '/activity': ['/api/activity?provider=all&status=all&source=all&limit=75'],
+  '/settings': ['/api/auth/sessions'],
+};
+
+export function clearWorkspaceStartupReads() {
+  startupReads.clear();
+}
+
+export function startWorkspaceReads(route: string, signal: AbortSignal) {
+  clearWorkspaceStartupReads();
+  const csrf = getCookieValue('ab_csrf');
+  if (!csrf) return;
+  for (const path of startupPaths[route] ?? []) {
+    const promise = requestApi(path, { cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) }, false);
+    void promise.catch(() => undefined);
+    startupReads.set(path, { csrf, expires: Date.now() + 30_000, promise });
+  }
+}
+
+export async function apiFetch<T = unknown>(path: string, options: RequestInit = {}): Promise<T> {
+  const method = (options.method ?? 'GET').toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') clearWorkspaceStartupReads();
+  if (method === 'GET' && !options.headers && !options.body) {
+    const entry = startupReads.get(path);
+    if (entry) {
+      startupReads.delete(path);
+      if (entry.expires > Date.now() && entry.csrf === getCookieValue('ab_csrf') && !options.signal?.aborted) {
+        try {
+          const value = await entry.promise;
+          if (options.signal?.aborted) throw new DOMException('Aborted','AbortError');
+          if (entry.csrf !== getCookieValue('ab_csrf')) throw new DOMException('Session changed','AbortError');
+          return value as T;
+        } catch {
+          if (options.signal?.aborted) throw new DOMException('Aborted','AbortError');
+          // Prefetch failure must not suppress a real request or session rejection.
+        }
+      }
+    }
+  }
+  return requestApi<T>(path, options);
+}
+
+async function requestApi<T = unknown>(
   path: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  notifySessionRejected = true
 ): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase();
   const headers = new Headers(options.headers);
@@ -64,7 +117,7 @@ export async function apiFetch<T = unknown>(
 
   if (!res.ok) {
     const errObj = json?.error ?? {};
-    if (method === 'GET' && path.startsWith('/api/') && path !== '/api/auth/me'
+    if (notifySessionRejected && method === 'GET' && path.startsWith('/api/') && path !== '/api/auth/me'
         && res.status === 401 && errObj.code === 'UNAUTHORIZED' && typeof window !== 'undefined') {
       window.dispatchEvent(new Event('actionbridge:session-rejected'));
     }
