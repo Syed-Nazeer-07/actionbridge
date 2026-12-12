@@ -228,8 +228,8 @@
 
 
 /* Shared product identity: calm navigation, stronger information hierarchy. */
-.ab-workspace { --ab-canvas:#f2f5f3;--ab-surface:#fff;--ab-surface-muted:#eaf0ec;--ab-border:#dce5df;--ab-text:#172a25;--ab-muted-text:#52655d;--ab-accent:#175e4d;--ab-brand:#175e4d;--ab-brand-hover:#104b3d; }
-.dark .ab-workspace { --ab-canvas:#101b18;--ab-surface:#17251f;--ab-surface-muted:#20342a;--ab-border:#30433a;--ab-text:#e6f1ea;--ab-muted-text:#a8beb2;--ab-accent:#a0d9bf;--ab-brand:#28775e;--ab-brand-hover:#22694f; }
+.ab-workspace { --ab-canvas:#f7f9fc;--ab-surface:#fff;--ab-surface-muted:#eff4fa;--ab-border:#e2e8f0;--ab-text:#111827;--ab-muted-text:#475569;--ab-accent:#2563eb;--ab-brand:#2563eb;--ab-brand-hover:#1d4ed8; }
+.dark .ab-workspace { --ab-canvas:#090e17;--ab-surface:#111827;--ab-surface-muted:#1b2638;--ab-border:#2a3649;--ab-text:#f1f5f9;--ab-muted-text:#a8b6ca;--ab-accent:#93c5fd;--ab-brand:#2563eb;--ab-brand-hover:#1d4ed8; }
 .ab-workspace .ws-sidebar { padding:24px 14px 16px; }
 .ab-workspace .ws-brand-row { margin-bottom:30px; }
 .ab-workspace .ws-brand-subtitle { font-size:11px; }
