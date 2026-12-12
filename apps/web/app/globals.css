@@ -89,6 +89,12 @@
     cursor: pointer;
   }
 
+  :where(input:not([type]), input[type="text"], input[type="email"],
+    input[type="password"], input[type="search"], input[type="url"],
+    input[type="tel"], input[type="number"], textarea):not(:disabled) {
+    cursor: text;
+  }
+
   :where(button:disabled, input:disabled, select:disabled, [aria-disabled="true"]) {
     cursor: not-allowed;
   }
