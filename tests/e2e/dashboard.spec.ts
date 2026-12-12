@@ -381,12 +381,14 @@ test('landing includes visual product sections, security anchor, and no separate
   await expect(page.locator('.ab-simple-features')).toHaveCount(0);
   await page.getByRole('navigation', { name: 'Product preview chapters' }).getByRole('link', { name: 'Activity' }).click();
   await expect(page.getByRole('figure', { name: 'Illustrative activity history' })).toBeVisible();
-  expect(await page.locator('main').innerText().then(s=>s.trim().split(/\s+/).length)).toBeLessThan(450);
+  // The expanded product narrative is intentional; retain a concise content budget.
+  expect(await page.locator('main').innerText().then(s=>s.trim().split(/\s+/).length)).toBeLessThan(650);
+  await expect(page.locator('#use-cases').getByRole('heading',{name:'Engineering operations'})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1)).toBe(true);
   expect(await page.evaluate(()=>document.documentElement.scrollHeight > innerHeight*4)).toBe(true);
-  await expect(page.locator('html')).toHaveCSS('--ab-accent','#17658e');
+  await expect(page.locator('html')).toHaveCSS('--ab-accent','#2563eb');
   await page.getByRole('button', { name:'Toggle theme' }).click();
-  await expect(page.locator('html')).toHaveCSS('--ab-accent','#8be3ef');
+  await expect(page.locator('html')).toHaveCSS('--ab-accent','#93c5fd');
   await page.goto('/demo');
   await expect(page).toHaveURL(/\/#platform$/);
 });
