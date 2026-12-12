@@ -193,13 +193,10 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext) 
 
   app.get('/api/auth/me', async (request, reply) => {
     const auth = await requireSession(request, ctx.db);
-    const [endpoint] = await ctx.db
-      .select()
-      .from(mcpEndpoints)
-      .where(eq(mcpEndpoints.userId, auth.user.id))
-      .limit(1);
-
-    const [method] = await ctx.db.select({ googleSubject: users.googleSubject }).from(users).where(eq(users.id,auth.user.id)).limit(1);
+    const [[endpoint], [method]] = await Promise.all([
+      ctx.db.select().from(mcpEndpoints).where(eq(mcpEndpoints.userId, auth.user.id)).limit(1),
+      ctx.db.select({ googleSubject: users.googleSubject }).from(users).where(eq(users.id, auth.user.id)).limit(1),
+    ]);
     return reply.send({
       user: {...auth.user, signInMethod: method?.googleSubject ? 'google' : 'password'},
       csrfToken: auth.session.csrfToken,
