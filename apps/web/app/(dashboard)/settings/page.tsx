@@ -1,21 +1,12 @@
 'use client';
 
-import { Check, Copy, Key, Laptop, Moon, Shield, Sun, Trash2 } from 'lucide-react';
+import { Check, Copy, Key, Laptop, LoaderCircle, Moon, Shield, Sun, Trash2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
-import { PageSkeleton } from '@/components/Skeleton';
+import { useVerifiedWorkspaceUser, useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
 import { useTheme } from '@/components/ThemeProvider';
 import { useToast } from '@/components/ToastProvider';
 import { ApiClientError, apiFetch } from '@/lib/api';
-
-interface UserInfo {
-  id: string;
-  email: string;
-  name: string;
-  createdAt: string;
-  signInMethod?: 'google' | 'password';
-}
 
 interface SessionInfo {
   id: string;
@@ -30,35 +21,39 @@ export default function SettingsPage() {
   const router = useRouter();
   const { theme, toggleTheme } = useTheme();
   const { toast } = useToast();
-  const [snapshot, saveSnapshot] = useWorkspaceSnapshot<{ user: UserInfo; sessions: SessionInfo[] }>('settings');
-  const [user, setUser] = useState(() => snapshot?.user ?? null);
+  const user = useVerifiedWorkspaceUser();
+  const [snapshot, saveSnapshot] = useWorkspaceSnapshot<{ sessions: SessionInfo[] }>('settings');
   const [sessions, setSessions] = useState(() => snapshot?.sessions ?? []);
-  const [checkingSnapshot, setCheckingSnapshot] = useState(() => Boolean(snapshot));
+  const [checkingSnapshot, setCheckingSnapshot] = useState(true);
   const [deletePassword, setDeletePassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(() => !snapshot);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
   const accountMutation = useRef(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [copiedTenant, setCopiedTenant] = useState(false);
 
-  const loadAll = async () => {
-    const [meRes, sessRes] = await Promise.all([
-      apiFetch<{ user: UserInfo }>('/api/auth/me'),
-      apiFetch<{ sessions: SessionInfo[] }>('/api/auth/sessions'),
-    ]);
-    setUser(meRes.user);
-    setSessions(sessRes.sessions);
-    saveSnapshot({ user: meRes.user, sessions: sessRes.sessions });
+  const loadAll = async (signal?: AbortSignal) => {
+    setCheckingSnapshot(true);
+    setSessionsError(null);
+    try {
+      const sessRes = await apiFetch<{ sessions: SessionInfo[] }>('/api/auth/sessions', {signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000), cache:'no-store'});
+      if (signal?.aborted) return;
+      setSessions(sessRes.sessions);
+      saveSnapshot({ sessions: sessRes.sessions });
+    } catch (err) {
+      if (!signal?.aborted) setSessionsError(err instanceof ApiClientError ? err.message : 'Unable to load browser sessions. Please retry.');
+    } finally {
+      if (!signal?.aborted) { setLoading(false); setCheckingSnapshot(false); }
+    }
   };
 
   useEffect(() => {
-    loadAll()
-      .catch((err) =>
-        setError(err instanceof ApiClientError ? err.message : 'Unable to load account settings.')
-      )
-      .finally(() => { setLoading(false); setCheckingSnapshot(false); });
+    const controller = new AbortController();
+    void loadAll(controller.signal);
+    return () => controller.abort();
   }, []);
 
   const copyTenantId = async (id: string) => {
@@ -94,7 +89,7 @@ export default function SettingsPage() {
 
   const deleteAccount = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (accountMutation.current) return;
+    if (accountMutation.current || !user || checkingSnapshot || sessionsError) return;
     if (!window.confirm('Permanently delete this account and its stored data? This cannot be undone.')) return;
     setError(null);
     accountMutation.current = true;
@@ -114,7 +109,7 @@ export default function SettingsPage() {
     }
   };
 
-  const initials = (user?.name || user?.email || 'U').slice(0, 2).toUpperCase();
+  const initials = (user?.name || user?.email || 'U').trim().split(/\s+/).map(part=>part[0]??'').join('').slice(0,2).toUpperCase();
 
   return (
     <div className="ws-page space-y-6">
@@ -140,15 +135,11 @@ export default function SettingsPage() {
         </div>
       )}
 
-      {loading ? (
-        <PageSkeleton rows={3} />
-      ) : (
-        <>
           {user && (
-            <div className="grid gap-6 md:grid-cols-2">
+            <div className="grid gap-6 lg:grid-cols-2">
               <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs dark:border-zinc-800 dark:bg-zinc-900/60">
                 <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-xs font-semibold text-white">
+                  <div data-testid="profile-avatar" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-zinc-800 text-xs font-semibold text-white dark:bg-zinc-700 dark:text-zinc-100">
                     {initials}
                   </div>
                   <div>
@@ -166,7 +157,7 @@ export default function SettingsPage() {
                   </div>
                   <div className="flex items-center justify-between gap-4">
                     <dt className="text-zinc-500">Email</dt>
-                    <dd className="font-medium text-zinc-900 dark:text-zinc-100">{user.email}</dd>
+                    <dd className="min-w-0 break-all text-right font-medium text-zinc-900 dark:text-zinc-100">{user.email}</dd>
                   </div>
                   <div className="flex items-center justify-between gap-4">
                     <dt className="text-zinc-500">Tenant ID</dt>
@@ -245,11 +236,14 @@ export default function SettingsPage() {
                 <h2 className="text-sm font-semibold">Active Sessions</h2>
               </div>
               <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 font-mono text-[11px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">
-                {sessions.length} active
+                {loading ? 'Loading' : sessionsError && !snapshot ? 'Unavailable' : `${sessions.length} active`}
               </span>
             </div>
 
-            <div className="mt-4 space-y-2.5">
+            <div className="mt-4 space-y-2.5" aria-busy={checkingSnapshot}>
+              {loading && <div role="status" className="flex items-center gap-2 text-xs text-[var(--ab-muted-text)]"><LoaderCircle size={15} className="animate-spin motion-reduce:animate-none"/> Loading browser sessions…</div>}
+              {sessionsError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ab-muted-text)]"><span>{sessionsError}</span><button type="button" className="ab-secondary-button" onClick={()=>void loadAll()}>Retry</button></div>}
+              {!loading && !sessionsError && sessions.length===0 && <p className="text-xs text-[var(--ab-muted-text)]">No active sessions returned.</p>}
               {sessions.map((s) => (
                 <div
                   key={s.id}
@@ -271,7 +265,7 @@ export default function SettingsPage() {
                   </div>
                   <button
                     type="button"
-                    disabled={checkingSnapshot || revokingId !== null || deleting}
+                    disabled={checkingSnapshot || !!sessionsError || revokingId !== null || deleting}
                     onClick={() => revokeSession(s.id, s.isCurrent)}
                     className="rounded-xl border border-rose-200 px-3 py-1.5 font-medium text-rose-600 transition hover:bg-rose-50 disabled:opacity-50 dark:border-rose-500/30 dark:text-rose-400 dark:hover:bg-rose-500/10"
                   >
@@ -304,15 +298,13 @@ export default function SettingsPage() {
               />}
               <button
                 type="submit"
-                disabled={checkingSnapshot || deleting || revokingId !== null}
+                disabled={!user || checkingSnapshot || !!sessionsError || deleting || revokingId !== null}
                 className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-rose-500 disabled:opacity-50"
               >
                 {deleting ? 'Deleting account...' : 'Delete Account & All Data'}
               </button>
             </form>
           </div>
-        </>
-      )}
     </div>
   );
 }
