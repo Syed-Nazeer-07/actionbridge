@@ -3,6 +3,7 @@
 import { Check, Copy, Key, Laptop, Moon, Shield, Sun, Trash2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
+import { useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
 import { PageSkeleton } from '@/components/Skeleton';
 import { useTheme } from '@/components/ThemeProvider';
 import { useToast } from '@/components/ToastProvider';
@@ -29,12 +30,14 @@ export default function SettingsPage() {
   const router = useRouter();
   const { theme, toggleTheme } = useTheme();
   const { toast } = useToast();
-  const [user, setUser] = useState<UserInfo | null>(null);
-  const [sessions, setSessions] = useState<SessionInfo[]>([]);
+  const [snapshot, saveSnapshot] = useWorkspaceSnapshot<{ user: UserInfo; sessions: SessionInfo[] }>('settings');
+  const [user, setUser] = useState(() => snapshot?.user ?? null);
+  const [sessions, setSessions] = useState(() => snapshot?.sessions ?? []);
+  const [checkingSnapshot, setCheckingSnapshot] = useState(() => Boolean(snapshot));
   const [deletePassword, setDeletePassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !snapshot);
   const accountMutation = useRef(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -47,6 +50,7 @@ export default function SettingsPage() {
     ]);
     setUser(meRes.user);
     setSessions(sessRes.sessions);
+    saveSnapshot({ user: meRes.user, sessions: sessRes.sessions });
   };
 
   useEffect(() => {
@@ -54,7 +58,7 @@ export default function SettingsPage() {
       .catch((err) =>
         setError(err instanceof ApiClientError ? err.message : 'Unable to load account settings.')
       )
-      .finally(() => setLoading(false));
+      .finally(() => { setLoading(false); setCheckingSnapshot(false); });
   }, []);
 
   const copyTenantId = async (id: string) => {
@@ -267,7 +271,7 @@ export default function SettingsPage() {
                   </div>
                   <button
                     type="button"
-                    disabled={revokingId !== null || deleting}
+                    disabled={checkingSnapshot || revokingId !== null || deleting}
                     onClick={() => revokeSession(s.id, s.isCurrent)}
                     className="rounded-xl border border-rose-200 px-3 py-1.5 font-medium text-rose-600 transition hover:bg-rose-50 disabled:opacity-50 dark:border-rose-500/30 dark:text-rose-400 dark:hover:bg-rose-500/10"
                   >
@@ -300,7 +304,7 @@ export default function SettingsPage() {
               />}
               <button
                 type="submit"
-                disabled={deleting || revokingId !== null}
+                disabled={checkingSnapshot || deleting || revokingId !== null}
                 className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-rose-500 disabled:opacity-50"
               >
                 {deleting ? 'Deleting account...' : 'Delete Account & All Data'}

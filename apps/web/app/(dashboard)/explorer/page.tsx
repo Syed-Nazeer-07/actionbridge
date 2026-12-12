@@ -4,6 +4,7 @@ import { Check, Copy, Play, Search, ShieldAlert, RefreshCw } from 'lucide-react'
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { ProviderBadge } from '@/components/ProviderIcon';
+import { useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
 import { PageSkeleton } from '@/components/Skeleton';
 import { useToast } from '@/components/ToastProvider';
 import { ToggleSwitch } from '@/components/ToggleSwitch';
@@ -38,7 +39,9 @@ interface ToolCatalogEntry {
 
 export default function ToolExplorerPage() {
   const { toast } = useToast();
-  const [tools, setTools] = useState<ToolCatalogEntry[]>([]);
+  const [snapshot, saveSnapshot] = useWorkspaceSnapshot<ToolCatalogEntry[]>('explorer');
+  const [tools, setTools] = useState(() => snapshot ?? []);
+  const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [selectedName, setSelectedName] = useState<string>('');
   const [providerFilter, setProviderFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
@@ -55,7 +58,7 @@ export default function ToolExplorerPage() {
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<{ durationMs?: number; data?: unknown } | null>(null);
   const [copiedResult, setCopiedResult] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !snapshot);
   const [execError, setExecError] = useState<{
     code: string;
     message: string;
@@ -66,12 +69,13 @@ export default function ToolExplorerPage() {
     apiFetch<{ tools: ToolCatalogEntry[] }>('/api/tools')
       .then((res) => {
         setTools(res.tools);
+        saveSnapshot(res.tools);
         if (res.tools[0]) {
           selectTool(res.tools[0]);
         }
       })
       .catch((err) => setCatalogError(err instanceof Error ? err.message : 'Unable to load tool catalog.'))
-      .finally(() => setLoading(false));
+      .finally(() => { setLoading(false); setLoadingCatalog(false); });
   }, []);
 
   const selectTool = (tool: ToolCatalogEntry) => {
@@ -138,13 +142,14 @@ export default function ToolExplorerPage() {
   });
 
   const refreshCatalog = async () => {
-    if (catalogBusy.current || executing.current) return;
+    if (loadingCatalog || catalogBusy.current || executing.current) return;
     catalogBusy.current = true;
     setRefreshing(true);
     setCatalogError(null);
     try {
       const response = await apiFetch<{ tools: ToolCatalogEntry[] }>('/api/tools');
       setTools(response.tools);
+      saveSnapshot(response.tools);
       if (!response.tools.some(tool => tool.name === selectedName)) {
         if (response.tools[0]) selectTool(response.tools[0]);
         else { setSelectedName(''); setResult(null); setExecError(null); }
@@ -234,7 +239,7 @@ export default function ToolExplorerPage() {
 
       <div className="ws-explorer-layout">
         <section aria-label="Tool catalog" className="ws-explorer-catalog ab-panel p-4">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-sm font-semibold">Tool catalog</h2><p className="mt-1 text-xs text-[var(--ab-muted-text)]">{catalogError && !tools.length ? "Unavailable" : tools.filter(t=>t.connected && t.scopesSatisfied).length + " authorized · " + tools.length + " registered"}</p></div><button type="button" disabled={refreshing || running} onClick={()=>void refreshCatalog()} className="ab-secondary-button" aria-label="Refresh tool catalog"><RefreshCw size={15} className={refreshing ? "animate-spin" : ""}/></button></div>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-sm font-semibold">Tool catalog</h2><p className="mt-1 text-xs text-[var(--ab-muted-text)]">{catalogError && !tools.length ? "Unavailable" : tools.filter(t=>t.connected && t.scopesSatisfied).length + " authorized · " + tools.length + " registered"}</p></div><button type="button" disabled={loadingCatalog || refreshing || running} onClick={()=>void refreshCatalog()} className="ab-secondary-button" aria-label="Refresh tool catalog"><RefreshCw size={15} className={refreshing ? "animate-spin" : ""}/></button></div>
           <div className="relative mb-3">
             <Search className="absolute top-2.5 left-3 h-4 w-4 text-zinc-400" />
             <input
@@ -277,7 +282,7 @@ export default function ToolExplorerPage() {
               <button
                 key={t.name}
                 type="button"
-                disabled={running || refreshing}
+                disabled={loadingCatalog || running || refreshing}
                 aria-pressed={t.name === selectedName}
                 onClick={() => selectTool(t)}
                 className={`w-full rounded-lg px-3 py-2 text-left text-xs transition-colors ${
@@ -333,7 +338,7 @@ export default function ToolExplorerPage() {
               </div>
 
               <div className="ws-explorer-access"><div><strong>{selectedTool.actionType === 'read' ? 'Read operation' : selectedTool.actionType === 'write' ? 'Write operation' : 'Destructive operation'}</strong><p>{selectedTool.requireApproval ? 'Approval required by current policy.' : 'No approval required by current policy; server enforcement still applies.'}</p></div>{(!selectedTool.connected || !selectedTool.scopesSatisfied) && <Link href="/integrations" className="ab-secondary-button">Manage connection</Link>}</div>
-              <fieldset disabled={running || refreshing} className="min-w-0">
+              <fieldset disabled={loadingCatalog || running || refreshing} className="min-w-0">
               <div className="mt-5 flex items-center justify-between border-b border-zinc-100 pb-3 dark:border-zinc-800">
                 <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
                   Tool Input Arguments
@@ -494,7 +499,7 @@ export default function ToolExplorerPage() {
                 </span>
                 <button
                   type="button"
-                  disabled={running || refreshing}
+                  disabled={loadingCatalog || running || refreshing}
                   onClick={executeSelected}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-500 disabled:opacity-50"
                 >
