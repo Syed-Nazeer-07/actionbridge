@@ -8,7 +8,7 @@ test.describe('ActionBridge Dashboard E2E', () => {
 
     // 1. Landing -> Register
     await page.goto('/');
-    await expect(page.getByRole('heading', { name: /Your tools.*Connected/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Give AI access.*Keep control/ })).toBeVisible();
     await page.getByRole('link', { name: 'Create account' }).first().click();
     await expect(page).toHaveURL(/\/auth\?mode=signup/);
 
@@ -340,7 +340,7 @@ test('an expired approval decision reloads the queue and leaves no actionable re
 test('public pages fit mobile viewports and theme navigation remains usable', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: /Your tools.*Connected/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Give AI access.*Keep control/ })).toBeVisible();
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
   expect(await fits()).toBe(true);
   await page.getByRole('button', { name: 'Toggle theme' }).click();
@@ -359,7 +359,7 @@ test('landing includes visual product sections, security anchor, and no separate
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: /Your tools.*Connected/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Give AI access.*Keep control/ })).toBeVisible();
   const bridge = page.getByRole('figure', { name: 'AI and workflows connect to apps through ActionBridge' });
   await expect(bridge).toBeVisible();
   await expect(bridge).toHaveAttribute('data-motion','paused');
@@ -542,4 +542,36 @@ test('workspace overview has actionable setup, real metrics and a single desktop
   await page.getByRole('dialog',{name:'Navigation menu'}).getByRole('link',{name:'Workflows',exact:true}).click();
   await expect(page).toHaveURL(/\/workflows$/);
   await expect(page.getByRole('heading',{name:'Workflows',exact:true})).toBeVisible();
+});
+
+
+test('slow session verification shows safe feedback and redirects a rejected session', async ({page}) => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/auth/me', async route => {
+    await gate;
+    await route.fulfill({status:401,json:{error:{code:'UNAUTHORIZED',message:'Session expired'}}});
+  });
+  try {
+    await page.goto('/overview');
+    await expect(page.getByRole('heading',{name:'Opening your workspace'})).toBeVisible();
+    await expect(page.getByText('Verifying session...')).toBeVisible();
+    await expect(page.getByText(/server is taking longer than usual/)).toBeVisible({timeout:8000});
+    await expect(page.getByRole('navigation',{name:'Primary Navigation'})).toHaveCount(0);
+  } finally {
+    release();
+  }
+  await expect(page).toHaveURL(/\/auth\?mode=signin/);
+  await expect(page.getByRole('heading',{name:'Sign in to ActionBridge'})).toBeVisible();
+});
+
+test('authentication uses its own policy illustration and landing contains real use cases', async ({page}) => {
+  await page.setViewportSize({width:1440,height:900});
+  await page.goto('/');
+  await expect(page.getByRole('heading',{name:'Engineering operations'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Personal productivity'})).toBeVisible();
+  await page.goto('/auth?mode=signup');
+  await expect(page.getByRole('complementary',{name:'Workspace access controls'})).toBeVisible();
+  await expect(page.getByText('Illustrative access policy',{exact:true})).toBeVisible();
+  await expect(page.locator('.ab-account-art .ab-bridge-preview')).toHaveCount(0);
 });
