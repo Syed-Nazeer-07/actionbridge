@@ -5,9 +5,9 @@ import Link from 'next/link';
 import { ActionBridgeLogo } from './ProviderIcon';
 import { useTheme } from './ThemeProvider';
 
-export function AuthFrame({ children }: { children: React.ReactNode }) {
+export function AuthFrame({ children, mode = 'signin' }: { children: React.ReactNode; mode?: 'signin' | 'signup' }) {
   const { theme, toggleTheme } = useTheme();
-  return <div className="ab-account-page ab-identity-auth min-h-screen">
+  return <div className="ab-account-page ab-identity-auth min-h-screen" data-auth-mode={mode}>
     <header className="ab-container ab-account-header">
       <Link href="/" className="ab-brand flex items-center gap-2.5" aria-label="ActionBridge home"><ActionBridgeLogo className="h-9 w-9"/>ActionBridge</Link>
       <div><Link href="/" className="ab-account-home"><ArrowLeft size={15}/> Home</Link><button type="button" onClick={toggleTheme} aria-label="Toggle theme" className="ab-icon-button">{theme==='dark'?<Sun size={17}/>:<Moon size={17}/>}</button></div>

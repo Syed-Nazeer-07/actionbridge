@@ -583,3 +583,38 @@ test('authentication uses its own policy illustration and landing contains real 
   await expect(page.getByText('Illustrative access policy',{exact:true})).toBeVisible();
   await expect(page.locator('.ab-account-art .ab-bridge-preview')).toHaveCount(0);
 });
+
+
+test('account mode changes keep the same frame, panel and desktop card dimensions', async ({page})=>{
+  await page.setViewportSize({width:1440,height:900});
+  await page.route('**/api/auth/google/status',route=>route.fulfill({json:{enabled:true,origin:'http://127.0.0.1:3000'}}));
+  await page.goto('/auth?mode=signin');
+  await expect(page.getByRole('heading',{name:'Sign in to ActionBridge'})).toBeVisible();
+  const card=page.locator('.ab-account-card');
+  const art=page.getByRole('complementary',{name:'Workspace access controls'});
+  await expect(art).toBeVisible();
+  const original=await card.boundingBox();
+  await art.evaluate(el=>el.setAttribute('data-test-retained','true'));
+  await page.getByLabel('Email address').fill('layout@example.com');
+  await page.getByRole('button',{name:'Switch to sign up'}).click();
+  await expect(page.getByLabel('Full name')).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Create your ActionBridge account'})).toBeVisible();
+  await expect(art).toHaveAttribute('data-test-retained','true');
+  await expect(page.getByLabel('Email address')).toHaveValue('layout@example.com');
+  const signup=await card.boundingBox();
+  expect(original).not.toBeNull();
+  expect(signup).not.toBeNull();
+  expect(Math.abs(signup!.height-original!.height)).toBeLessThanOrEqual(2);
+  expect(Math.abs(signup!.y-original!.y)).toBeLessThanOrEqual(2);
+  await expect(page.getByRole('button',{name:'Create account',exact:true})).toBeInViewport();
+  await page.getByRole('button',{name:'Switch to sign in'}).click();
+  await expect(page.getByRole('heading',{name:'Sign in to ActionBridge'})).toBeVisible();
+  await expect(art).toHaveAttribute('data-test-retained','true');
+  await page.setViewportSize({width:1280,height:800});
+  await page.getByRole('button',{name:'Switch to sign up'}).click();
+  await expect(page.getByRole('button',{name:'Create account',exact:true})).toBeInViewport();
+  await page.setViewportSize({width:390,height:844});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+  await page.goto('/auth?mode=signup');
+  await expect(page.getByRole('heading',{name:'Create your ActionBridge account'})).toBeVisible();
+});
