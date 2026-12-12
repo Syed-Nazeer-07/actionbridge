@@ -79,6 +79,28 @@
     -webkit-tap-highlight-color: transparent;
   }
 
+  /* Tailwind v4 Preflight leaves buttons with the default cursor.
+     Give native and semantic action controls consistent pointer feedback. */
+  :where(button:not(:disabled), a[href], summary, input[type="button"]:not(:disabled),
+    input[type="submit"]:not(:disabled), input[type="reset"]:not(:disabled),
+    input[type="checkbox"]:not(:disabled), input[type="radio"]:not(:disabled),
+    select:not(:disabled), [role="button"], [role="tab"], [role="menuitem"],
+    [role="switch"], [role="checkbox"], [role="radio"]) {
+    cursor: pointer;
+  }
+
+  :where(button:disabled, input:disabled, select:disabled, [aria-disabled="true"]) {
+    cursor: not-allowed;
+  }
+
+  :where([aria-busy="true"]:is(button, [role="button"])) {
+    cursor: wait;
+  }
+
+  :where(a[href], button, summary, input, select, textarea, [tabindex]):focus-visible {
+    outline-color: var(--ab-accent, #36566d);
+  }
+
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
       scroll-behavior: auto !important;
