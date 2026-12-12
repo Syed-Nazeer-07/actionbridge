@@ -20,7 +20,7 @@ import {
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { ApiClientError, apiFetch } from '@/lib/api';
+import { ApiClientError, apiFetch, startWorkspaceReads, clearWorkspaceStartupReads } from '@/lib/api';
 import { CommandPalette } from './CommandPalette';
 import { ActionBridgeLogo } from './ProviderIcon';
 import { useTheme } from './ThemeProvider';
@@ -128,6 +128,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         if (!active || version !== checkVersion) return;
         if (error instanceof ApiClientError && error.status === 401) {
           verified = false;
+          clearWorkspaceStartupReads();
           setUser(null);
           setPendingApprovals(null);
           setEndpointUrl(undefined);
@@ -146,6 +147,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     }
 
     void load();
+    startWorkspaceReads(window.location.pathname, controller.signal);
     const timer = window.setInterval(refreshWhenVisible, 60_000);
     document.addEventListener('visibilitychange', refreshWhenVisible);
     window.addEventListener('focus', refreshWhenVisible);
@@ -153,6 +155,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
       controller.abort();
+      clearWorkspaceStartupReads();
       window.clearTimeout(slowTimer);
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
@@ -188,6 +191,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       setLogoutError(true);
       return;
     }
+    clearWorkspaceStartupReads();
+    setUser(null);
     router.replace('/auth?mode=signin');
   };
 
@@ -220,26 +225,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     },
   ];
 
-  if (loadingAuth) {
-    return (
-      <div className="ab-session-stage" aria-busy="true">
-        <aside className="ab-session-rail" aria-hidden="true">
-          <div className="flex items-center gap-2.5 font-semibold"><ActionBridgeLogo className="h-9 w-9"/>ActionBridge</div>
-          <div className="mt-10 grid gap-5">{['Overview','Integrations','MCP Server','Tool Explorer','Workflows'].map(label => <div key={label} className="h-3 w-32 rounded bg-[var(--ab-border)]"/>)}</div>
-        </aside>
-        <main className="ab-session-body">
-          <h1 className="text-2xl font-semibold tracking-tight">Opening your workspace</h1>
-          <div role="status" className="ab-session-message"><LoaderCircle size={18} className="animate-spin motion-reduce:animate-none text-[var(--ab-accent)]"/>Verifying session...</div>
-          {slowAuth && <p className="ab-session-note">The server is taking longer than usual to respond. Your session is still being checked securely.</p>}
-        </main>
-      </div>
-    );
-  }
-
-  if (authError) return <main className="ab-workspace flex min-h-screen items-center justify-center p-4"><div className="ab-panel max-w-sm space-y-3 p-6" role="alert"><h1 className="text-lg font-semibold">Session check unavailable</h1><p className="text-sm text-[var(--ab-muted-text)]">{authError}</p><button type="button" className="ab-primary-button" onClick={() => { setAuthError(null); setSlowAuth(false); setLoadingAuth(true); setAuthRetry((n) => n + 1); }}>Retry session check</button></div></main>;
-  if (!user) return null;
-
-  const initials = user.name
+  const initials = (user?.name ?? '')
     .split(/\s+/)
     .map((n) => n[0] ?? '')
     .join('')
@@ -276,8 +262,9 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
         <button
           type="button"
+          disabled={!user}
           onClick={() => { setMobileOpen(false); setPaletteOpen(true); }}
-          className="ws-search"
+          className="ws-search disabled:opacity-60"
         >
           <span className="flex items-center gap-2">
             <Search className="h-3.5 w-3.5" />
@@ -335,7 +322,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       </div>
 
       <div className="ws-account-footer">
-        <div className="flex items-center justify-between gap-2 px-1">
+        {user ? <div className="flex items-center justify-between gap-2 px-1">
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-800 text-xs font-semibold text-white dark:bg-zinc-700 dark:text-zinc-100">
               {initials || 'AB'}
@@ -369,7 +356,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               <LogOut className="h-4 w-4" />
             </button>
           </div>
-        </div>
+        </div> : <div className="flex items-center justify-between gap-2 px-1"><span className="text-xs text-[var(--ab-muted-text)]">Personal workspace</span><button type="button" onClick={toggleTheme} aria-label="Toggle theme" className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800">{theme==='dark'?<Sun size={16}/>:<Moon size={16}/>}</button></div>}
       </div>
     </div>
   );
@@ -439,6 +426,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              disabled={!user}
               onClick={() => setPaletteOpen(true)}
               aria-label="Search workspace" className="ws-mobile-search inline-flex items-center gap-2 lg:hidden"
             >
@@ -456,21 +444,24 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               }`}
             >
               <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
-              {health?.status === 'ok' ? 'Platform operational' : health?.status === 'degraded' ? 'Platform degraded' : 'Status unavailable'}
+              {health?.status === 'ok' ? 'Platform operational' : health?.status === 'degraded' ? 'Platform degraded' : loadingAuth ? 'Connecting' : 'Status unavailable'}
             </span>
           </div>
         </header>
 
         <main id="main-content" tabIndex={-1} className="ab-workspace-main ws-main mx-auto w-full min-w-0 flex-1">
           {logoutError && <div role="alert" className="ab-panel mb-4 p-3 text-sm text-rose-600 dark:text-rose-300">Sign-out request failed. Your session may still be active. <button type="button" onClick={handleLogout} className="underline">Retry sign out</button></div>}
-          <WorkspaceSnapshotProvider key={user.id} user={user}>
+          {user ? <WorkspaceSnapshotProvider key={user.id} user={user}>
             <div className="ws-route-content">{children}</div>
-          </WorkspaceSnapshotProvider>
+          </WorkspaceSnapshotProvider> : <div className="ws-page space-y-4">
+            <div><h1>{pageTitle}</h1><p className="mt-1 text-sm text-[var(--ab-muted-text)]">Personal workspace</p></div>
+            {authError ? <div role="alert" className="ab-panel space-y-3 p-5"><h2 className="font-semibold">Connection unavailable</h2><p className="text-sm text-[var(--ab-muted-text)]">{authError}</p><button type="button" className="ab-primary-button" onClick={()=>{setAuthError(null);setSlowAuth(false);setLoadingAuth(true);setAuthRetry(n=>n+1);}}>Retry connection</button></div> : <div role="status" className="flex items-center gap-2 text-sm text-[var(--ab-muted-text)]"><LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true"/>{loadingAuth ? (slowAuth ? 'The server is taking longer than usual. Connecting to your workspace…' : 'Loading workspace…') : 'Redirecting to sign in…'}</div>}
+          </div>}
         </main>
       </div>
 
       <CommandPalette
-        open={paletteOpen}
+        open={Boolean(user) && paletteOpen}
         onClose={() => setPaletteOpen(false)}
         endpointUrl={endpointUrl}
       />

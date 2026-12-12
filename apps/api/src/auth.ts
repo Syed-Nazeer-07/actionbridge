@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNull, lt } from 'drizzle-orm';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { sessions, users, type AppDatabase } from '@actionbridge/db';
 import {
@@ -12,6 +12,7 @@ export const SESSION_COOKIE_NAME = process.env.SESSION_COOKIE_NAME || 'ab_sessio
 export const CSRF_COOKIE_NAME = 'ab_csrf';
 
 export interface AuthenticatedSession {
+  signInMethod: 'google' | 'password';
   user: {
     id: string;
     email: string;
@@ -107,6 +108,8 @@ export async function requireSession(
       sessionId: sessions.id,
       csrfToken: sessions.csrfToken,
       expiresAt: sessions.expiresAt,
+      lastSeenAt: sessions.lastSeenAt,
+      googleSubject: users.googleSubject,
       userId: users.id,
       email: users.email,
       name: users.name,
@@ -132,13 +135,17 @@ export async function requireSession(
     });
   }
 
-  await db
-    .update(sessions)
-    .set({ lastSeenAt: now })
-    .where(eq(sessions.id, match.sessionId))
-    .catch(() => undefined);
+  // Last-active tracking is informational; avoid a database write for every
+  // concurrent authenticated GET. The session validity query above always runs.
+  const cutoff = new Date(now.getTime() - 60_000);
+  if (match.lastSeenAt < cutoff) {
+    await db.update(sessions).set({ lastSeenAt: now })
+      .where(and(eq(sessions.id, match.sessionId), lt(sessions.lastSeenAt, cutoff)))
+      .catch(() => undefined);
+  }
 
   return {
+    signInMethod: match.googleSubject ? 'google' : 'password',
     user: {
       id: match.userId,
       email: match.email,

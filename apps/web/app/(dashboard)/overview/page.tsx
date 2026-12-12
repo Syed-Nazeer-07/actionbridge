@@ -68,7 +68,7 @@ interface TokenSummary {
 async function readPlatformStatus(): Promise<'ok' | 'degraded' | 'unavailable'> {
   try {
     // Unlike apiFetch, preserve the useful JSON from a degraded /health (503).
-    const response = await fetch('/health', { cache: 'no-store' });
+    const response = await fetch('/health', { cache: 'no-store', signal: AbortSignal.timeout(15_000) });
     const data = (await response.json()) as { status?: string };
     if (data.status === 'ok' || data.status === 'degraded') return data.status;
   } catch {
@@ -102,20 +102,22 @@ export default function OverviewPage() {
   const [copied, setCopied] = useState(false);
   const [loading, setLoading] = useState(() => !snapshot);
   const loadingRef = useRef(false);
+  const healthVersion = useRef(0);
 
   const loadOverview = useCallback(async () => {
     if (loadingRef.current) return;
     loadingRef.current = true;
     setRefreshing(true);
     try {
-      const [intRes, epRes, actRes, appRes, tokRes, wfRes, healthStatus] = await Promise.all([
+      const version = ++healthVersion.current;
+      const healthPromise = readPlatformStatus();
+      const [intRes, epRes, actRes, appRes, tokRes, wfRes] = await Promise.all([
         apiFetch<{ integrations: IntegrationItem[] }>('/api/integrations'),
         apiFetch<{ endpoints: EndpointItem[] }>('/api/mcp/endpoints'),
         apiFetch<{ logs: ActivityLog[] }>('/api/activity?limit=12'),
         apiFetch<{ approvals: Array<{ id: string }> }>('/api/approvals?status=pending'),
         apiFetch<{ tokens: TokenSummary[] }>('/api/mcp/tokens'),
         apiFetch<{ workflows: WorkflowSummary[] }>('/api/workflows'),
-        readPlatformStatus(),
       ]);
       setIntegrations(intRes.integrations);
       setEndpoint(epRes.endpoints[0] ?? null);
@@ -127,12 +129,15 @@ export default function OverviewPage() {
       const updated = new Date(now);
       setActiveTokens(tokens);
       setWorkflows(wfRes.workflows);
-      setPlatformStatus(healthStatus);
       setLastUpdated(updated);
-      saveSnapshot({
+      const nextSnapshot = {
         integrations: intRes.integrations, endpoint: epRes.endpoints[0] ?? null,
         logs: actRes.logs, pendingApprovals: appRes.approvals.length, activeTokens: tokens,
-        workflows: wfRes.workflows, platformStatus: healthStatus, lastUpdated: updated,
+        workflows: wfRes.workflows, platformStatus: 'unavailable' as const, lastUpdated: updated,
+      };
+      saveSnapshot(nextSnapshot);
+      void healthPromise.then(healthStatus => {
+        if (healthVersion.current === version) setPlatformStatus(healthStatus);
       });
       setError(null);
     } catch (err) {
@@ -146,6 +151,7 @@ export default function OverviewPage() {
 
   useEffect(() => {
     void loadOverview();
+    return () => { healthVersion.current++; };
   }, [loadOverview]);
 
   const connectedCount = integrations.filter((i) => i.connection.status === 'connected').length;
