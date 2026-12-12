@@ -146,8 +146,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       if (!document.hidden && Date.now() - lastCheck >= 60_000) void load();
     }
 
-    startWorkspaceReads(window.location.pathname, controller.signal);
     void load();
+    startWorkspaceReads(window.location.pathname, controller.signal);
     const timer = window.setInterval(refreshWhenVisible, 60_000);
     document.addEventListener('visibilitychange', refreshWhenVisible);
     window.addEventListener('focus', refreshWhenVisible);
@@ -262,8 +262,9 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
         <button
           type="button"
+          disabled={!user}
           onClick={() => { setMobileOpen(false); setPaletteOpen(true); }}
-          className="ws-search"
+          className="ws-search disabled:opacity-60"
         >
           <span className="flex items-center gap-2">
             <Search className="h-3.5 w-3.5" />
@@ -425,6 +426,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              disabled={!user}
               onClick={() => setPaletteOpen(true)}
               aria-label="Search workspace" className="ws-mobile-search inline-flex items-center gap-2 lg:hidden"
             >
