@@ -102,12 +102,14 @@ export default function OverviewPage() {
   const [copied, setCopied] = useState(false);
   const [loading, setLoading] = useState(() => !snapshot);
   const loadingRef = useRef(false);
+  const healthVersion = useRef(0);
 
   const loadOverview = useCallback(async () => {
     if (loadingRef.current) return;
     loadingRef.current = true;
     setRefreshing(true);
     try {
+      const version = ++healthVersion.current;
       const healthPromise = readPlatformStatus();
       const [intRes, epRes, actRes, appRes, tokRes, wfRes] = await Promise.all([
         apiFetch<{ integrations: IntegrationItem[] }>('/api/integrations'),
@@ -135,8 +137,7 @@ export default function OverviewPage() {
       };
       saveSnapshot(nextSnapshot);
       void healthPromise.then(healthStatus => {
-        setPlatformStatus(healthStatus);
-        saveSnapshot({ ...nextSnapshot, platformStatus: healthStatus });
+        if (healthVersion.current === version) setPlatformStatus(healthStatus);
       });
       setError(null);
     } catch (err) {
@@ -150,6 +151,7 @@ export default function OverviewPage() {
 
   useEffect(() => {
     void loadOverview();
+    return () => { healthVersion.current++; };
   }, [loadOverview]);
 
   const connectedCount = integrations.filter((i) => i.connection.status === 'connected').length;
