@@ -228,8 +228,8 @@
 
 
 /* Shared product identity: calm navigation, stronger information hierarchy. */
-.ab-workspace { --ab-canvas:#f7f9fc;--ab-surface:#fff;--ab-surface-muted:#eff4fa;--ab-border:#e2e8f0;--ab-text:#111827;--ab-muted-text:#475569;--ab-accent:#2563eb;--ab-brand:#2563eb;--ab-brand-hover:#1d4ed8; }
-.dark .ab-workspace { --ab-canvas:#090e17;--ab-surface:#111827;--ab-surface-muted:#1b2638;--ab-border:#2a3649;--ab-text:#f1f5f9;--ab-muted-text:#a8b6ca;--ab-accent:#93c5fd;--ab-brand:#2563eb;--ab-brand-hover:#1d4ed8; }
+.ab-workspace { --ab-canvas:#f7f7f8;--ab-surface:#fff;--ab-surface-muted:#f0f1f3;--ab-border:#e2e4e7;--ab-text:#17191c;--ab-muted-text:#5e646c;--ab-accent:#36566d;--ab-brand:#36566d;--ab-brand-hover:#263f51; }
+.dark .ab-workspace { --ab-canvas:#111214;--ab-surface:#17191c;--ab-surface-muted:#24262a;--ab-border:#303338;--ab-text:#f4f5f6;--ab-muted-text:#aeb3ba;--ab-accent:#a9c2d3;--ab-brand:#36566d;--ab-brand-hover:#263f51; }
 .ab-workspace .ws-sidebar { padding:24px 14px 16px; }
 .ab-workspace .ws-brand-row { margin-bottom:30px; }
 .ab-workspace .ws-brand-subtitle { font-size:11px; }
@@ -256,3 +256,11 @@
 @media(min-width:1280px){.ws-desktop-sidebar{width:248px;}.ab-workspace .ws-main{padding:36px 40px 48px;}}
 @media(min-width:1800px){.ws-desktop-sidebar{width:260px;}.ab-workspace .ws-main{padding:44px 52px 56px;}}
 @media(max-width:700px){.ab-workspace .ws-header{min-height:54px;}.ab-workspace .ws-page>div:first-child{padding-bottom:16px;}}
+
+.ab-workspace { --ab-brand:#202326;--ab-brand-hover:#353a40; }
+.dark .ab-workspace { --ab-brand:#353b42;--ab-brand-hover:#434b54; }
+.ab-workspace .ws-sidebar .ab-nav-item[aria-current=page] { background:var(--ab-surface-muted);color:var(--ab-text);box-shadow:inset 2px 0 0 var(--ab-accent); }
+.ab-workspace .ws-page :where(button,a).bg-indigo-600 { background:var(--ab-brand);color:#fff; }
+.ab-workspace .ws-page :where(button,a).bg-indigo-600:hover:not(:disabled) { background:var(--ab-brand-hover); }
+.ab-workspace .ws-page :where(button,a,span).text-indigo-600,.ab-workspace .ws-page :where(button,a,span).dark\:text-indigo-400 { color:var(--ab-accent); }
+.ab-workspace .ws-page :where(button,a,span).bg-indigo-600 { color:#fff; }
