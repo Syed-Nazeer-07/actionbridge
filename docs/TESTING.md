@@ -32,7 +32,7 @@ CI provisions PostgreSQL 16 and Redis 7. To run the real-service suite locally, 
 
 ## Verified baseline
 
-The [CI run for e01868d](https://github.com/Syed-Nazeer-07/actionbridge/actions/runs/46095267342) completed successfully on November 28, 2026: build and type checks passed, 19 integration tests across seven files passed, and 11 browser tests passed.
+The [CI run for 60dcef7](https://github.com/Syed-Nazeer-07/actionbridge/actions/runs/48803149761) passed on December 11, 2026. It verified the build, type checks, integration suite with PostgreSQL and Redis, and browser suite.
 
 Use [GitHub Actions](https://github.com/Syed-Nazeer-07/actionbridge/actions/workflows/ci.yml) for the current status; this baseline is not a claim that later commits have passed.
 

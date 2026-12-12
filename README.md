@@ -84,7 +84,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-CI also provisions PostgreSQL 16 and Redis 7 for real-service integration coverage. The latest verified application revision, [e01868d](https://github.com/Syed-Nazeer-07/actionbridge/actions/runs/46095267342), passed the production build, type checks, 19 integration tests and 11 browser tests. See [testing](docs/TESTING.md) for coverage and limitations.
+CI also provisions PostgreSQL 16 and Redis 7 for real-service integration coverage. The [verified release baseline](https://github.com/Syed-Nazeer-07/actionbridge/actions/runs/48803149761) passed the production build, type checks, integration suite and browser suite. See [testing](docs/TESTING.md) for coverage and limitations.
 
 ## Repository structure
 

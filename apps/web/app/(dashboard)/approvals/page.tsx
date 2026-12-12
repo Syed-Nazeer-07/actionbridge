@@ -1,7 +1,7 @@
 'use client';
 
 import { Check, Clock, Copy, RefreshCw, ShieldCheck, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ProviderBadge } from '@/components/ProviderIcon';
 import { PageSkeleton } from '@/components/Skeleton';
 import { useToast } from '@/components/ToastProvider';
@@ -62,31 +62,36 @@ export default function ApprovalsPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [reviewed, setReviewed] = useState<Record<string, boolean>>({});
+  const decisionPending = useRef(false);
+  const request = useRef<AbortController | null>(null);
   const [query, setQuery] = useState('');
   const visible = approvals.filter((item) => [item.toolName, item.provider, item.summary, item.id].some((value) => value.toLowerCase().includes(query.trim().toLowerCase())));
 
   const loadApprovals = useCallback(async (isRefresh = false) => {
-    if (isRefresh) setRefreshing(true);
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setRefreshing(isRefresh);
+    setLoading(!isRefresh);
     setError(null);
     try {
       const res = await apiFetch<{ approvals: ApprovalItem[] }>(
-        `/api/approvals?status=${encodeURIComponent(statusFilter)}`
+        `/api/approvals?status=${encodeURIComponent(statusFilter)}`, { signal: controller.signal }
       );
-      setApprovals(res.approvals);
+      if (!controller.signal.aborted) setApprovals(res.approvals);
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Unable to load approvals.');
+      if (!controller.signal.aborted) setError(err instanceof ApiClientError ? err.message : 'Unable to load approvals.');
     } finally {
-      if (isRefresh) setRefreshing(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [statusFilter]);
 
   useEffect(() => {
-    setLoading(true);
-    loadApprovals()
-      .catch((err) =>
-        setError(err instanceof ApiClientError ? err.message : 'Unable to load approvals.')
-      )
-      .finally(() => setLoading(false));
+    void loadApprovals();
+    return () => request.current?.abort();
   }, [loadApprovals]);
 
   const hasPending = useMemo(() => approvals.some((a) => a.status === 'pending' || a.status === 'approved'), [approvals]);
@@ -98,7 +103,14 @@ export default function ApprovalsPage() {
     return () => clearInterval(id);
   }, [hasPending]);
 
-  const decide = async (id: string, decision: 'approve' | 'deny') => {
+  const decide = async (item: ApprovalItem, decision: 'approve' | 'deny') => {
+    if (decisionPending.current || Date.parse(item.expiresAt) <= Date.now()) return;
+    if (decision === 'approve' && (item.status !== 'pending' || !reviewed[item.id])) return;
+    if (decision === 'deny' && !window.confirm(
+      item.status === 'approved' ? 'Revoke this unused approval?' : 'Reject this action request?'
+    )) return;
+    const { id } = item;
+    decisionPending.current = true;
     setError(null);
     setDecidingId(id);
     try {
@@ -107,12 +119,14 @@ export default function ApprovalsPage() {
         body: JSON.stringify({}),
       });
       toast.success(decision === 'approve' ? 'Action approved once. The client must still execute it.' : 'Approval denied or revoked.');
-      await loadApprovals();
+      await loadApprovals(true);
     } catch (err) {
       const msg = err instanceof ApiClientError ? err.message : 'Unable to update approval.';
+      await loadApprovals(true);
       setError(msg);
       toast.error(msg);
     } finally {
+      decisionPending.current = false;
       setDecidingId(null);
     }
   };
@@ -143,6 +157,7 @@ export default function ApprovalsPage() {
                 key={s}
                 type="button"
                 aria-pressed={statusFilter === s}
+                disabled={decidingId !== null}
                 onClick={() => setStatusFilter(s)}
                 className={`rounded-lg px-2.5 py-1.5 capitalize transition ${
                   statusFilter === s
@@ -150,7 +165,7 @@ export default function ApprovalsPage() {
                     : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800'
                 }`}
               >
-                {s}
+                {s === 'denied' ? 'Rejected' : s}
               </button>
             ))}
           </div>
@@ -158,7 +173,7 @@ export default function ApprovalsPage() {
           <button
             type="button"
             onClick={() => void loadApprovals(true)}
-            disabled={refreshing}
+            disabled={loading || refreshing || decidingId !== null}
             className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-medium shadow-xs transition hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:bg-zinc-800"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
@@ -187,7 +202,7 @@ export default function ApprovalsPage() {
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
             <ShieldCheck className="h-6 w-6" />
           </div>
-          <div className="mt-3 text-sm font-semibold">{query.trim() ? 'No matching approvals' : 'No ' + statusFilter + ' approvals'}</div>
+          <div className="mt-3 text-sm font-semibold">{query.trim() ? 'No matching approvals' : 'No ' + (statusFilter === 'all' ? '' : statusFilter + ' ') + 'approvals'}</div>
           <p className="mx-auto mt-1 max-w-md text-xs text-zinc-500 dark:text-zinc-400">
             Requests requiring approval appear here with a redacted argument preview. Review the original request if any details are hidden.
           </p>
@@ -197,7 +212,7 @@ export default function ApprovalsPage() {
           {visible.map((item) => {
             const countdown =
               item.status === 'pending' || item.status === 'approved' ? formatTimeRemaining(item.expiresAt, nowMs) : null;
-            const isDeciding = decidingId !== null;
+            const isDeciding = decidingId !== null || refreshing || error !== null;
             const expired = new Date(item.expiresAt).getTime() <= nowMs;
             return (
               <div
@@ -205,10 +220,10 @@ export default function ApprovalsPage() {
                 className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs transition hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900/60 dark:hover:border-zinc-700"
               >
                 <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="min-w-0 flex-1 space-y-2">
+                  <div className="min-w-0 basis-full space-y-2 md:flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <ProviderBadge provider={item.provider} size="sm" />
-                      <span className="font-mono text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                      <span className="break-all font-mono text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                         {item.toolName}
                       </span>
                       <span
@@ -224,7 +239,7 @@ export default function ApprovalsPage() {
                           'border-zinc-200 bg-zinc-100 text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800'
                         }`}
                       >
-                        {item.status}
+                        {item.status === 'denied' ? 'Rejected' : countdown?.label === 'Expired' ? 'Expired' : item.status}
                       </span>
                       {countdown && (
                         <span
@@ -245,7 +260,8 @@ export default function ApprovalsPage() {
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-zinc-500">
                       <span>ID: {item.id}</span>
                       <span>Source: {item.requestedBySource}</span>
-                      <span>Created: {new Date(item.createdAt).toLocaleString()}</span>
+                      <span>Created <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time></span>
+                      <span>Expires <time dateTime={item.expiresAt}>{new Date(item.expiresAt).toLocaleString()}</time></span>
                     </div>
                   </div>
 
@@ -254,15 +270,15 @@ export default function ApprovalsPage() {
                       <button
                         type="button"
                         disabled={isDeciding || expired}
-                        onClick={() => decide(item.id, 'deny')}
+                        onClick={() => decide(item, 'deny')}
                         className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3.5 py-2 text-xs font-medium text-rose-600 transition hover:bg-rose-50 disabled:opacity-50 dark:border-rose-500/30 dark:bg-zinc-950 dark:text-rose-400 dark:hover:bg-rose-500/10"
                       >
-                        <X className="h-3.5 w-3.5" /> {item.status === 'approved' ? 'Revoke unused approval' : 'Deny'}
+                        <X className="h-3.5 w-3.5" /> {item.status === 'approved' ? 'Revoke unused approval' : 'Reject'}
                       </button>
                       {item.status === 'pending' && <button
                         type="button"
                         disabled={isDeciding || expired || !reviewed[item.id]}
-                        onClick={() => decide(item.id, 'approve')}
+                        onClick={() => decide(item, 'approve')}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-500 disabled:opacity-50"
                       >
                         <Check className="h-3.5 w-3.5" /> Approve Once
