@@ -24,13 +24,9 @@ import { ApiClientError, apiFetch } from '@/lib/api';
 import { CommandPalette } from './CommandPalette';
 import { ActionBridgeLogo } from './ProviderIcon';
 import { useTheme } from './ThemeProvider';
-import { WorkspaceSnapshotProvider } from './WorkspaceSnapshots';
+import { WorkspaceSnapshotProvider, type VerifiedWorkspaceUser } from './WorkspaceSnapshots';
 
-export interface CurrentUser {
-  id: string;
-  email: string;
-  name: string;
-}
+export type CurrentUser = VerifiedWorkspaceUser;
 
 interface HealthSummary {
   status: string;
@@ -341,7 +337,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       <div className="ws-account-footer">
         <div className="flex items-center justify-between gap-2 px-1">
           <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-600/10 text-xs font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-600/20 dark:bg-indigo-500/20 dark:text-indigo-300">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-800 text-xs font-semibold text-white dark:bg-zinc-700 dark:text-zinc-100">
               {initials || 'AB'}
             </div>
             <div className="min-w-0">
@@ -467,7 +463,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
         <main id="main-content" tabIndex={-1} className="ab-workspace-main ws-main mx-auto w-full min-w-0 flex-1">
           {logoutError && <div role="alert" className="ab-panel mb-4 p-3 text-sm text-rose-600 dark:text-rose-300">Sign-out request failed. Your session may still be active. <button type="button" onClick={handleLogout} className="underline">Retry sign out</button></div>}
-          <WorkspaceSnapshotProvider key={user.id}>
+          <WorkspaceSnapshotProvider key={user.id} user={user}>
             <div className="ws-route-content">{children}</div>
           </WorkspaceSnapshotProvider>
         </main>
