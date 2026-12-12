@@ -632,3 +632,29 @@ test('interactive controls use pointer cursors without mislabeling text inputs o
   await expect(page.getByRole('button',{name:'Continue with Google'})).toBeDisabled();
   await expect(page.getByRole('button',{name:'Continue with Google'})).toHaveCSS('cursor','not-allowed');
 });
+
+
+test('settings renders verified profile while the first session list is delayed after reload', async ({page})=>{
+  await page.goto('/auth?mode=signup&next=%2Fsettings');
+  await page.getByLabel('Full name').fill('Settings Review');
+  await page.getByLabel('Email address').fill('settings-review-'+Date.now()+'@actionbridge.dev');
+  await page.locator('#reg-password').fill('SettingsReview123!');
+  await page.getByRole('button',{name:'Create account',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Account Profile'})).toBeVisible();
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  let meRequests=0;
+  page.on('request',request=>{if(new URL(request.url()).pathname==='/api/auth/me')meRequests++;});
+  await page.route('**/api/auth/sessions',async route=>{await gate;await route.continue();});
+  try {
+    await page.reload();
+    await expect(page.getByRole('heading',{name:'Account Profile'})).toBeVisible();
+    await expect(page.getByText('Loading browser sessions…')).toBeVisible();
+    await expect(page.getByTestId('profile-avatar')).toHaveCSS('background-image','none');
+    await expect(page.getByTestId('profile-avatar')).toHaveText('SR');
+    await expect(page.getByRole('button',{name:'Delete Account & All Data'})).toBeDisabled();
+    expect(meRequests).toBe(1);
+  } finally {release();}
+  await expect(page.getByText('Loading browser sessions…')).toBeHidden();
+  await expect(page.getByRole('button',{name:'Revoke',exact:true}).first()).toBeVisible();
+});
