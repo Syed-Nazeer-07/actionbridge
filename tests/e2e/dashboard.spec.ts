@@ -557,10 +557,13 @@ test('slow session verification shows safe feedback and redirects a rejected ses
   });
   try {
     await page.goto('/overview');
-    await expect(page.getByRole('heading',{name:'Opening your workspace'})).toBeVisible();
-    await expect(page.getByText('Verifying session...')).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Overview',exact:true})).toBeVisible();
+    await expect(page.getByText('Verifying session...')).toHaveCount(0);
+    await expect(page.getByRole('navigation',{name:'Primary Navigation'})).toBeVisible();
+    await expect(page.getByText('Loading workspace…',{exact:true})).toBeVisible();
     await expect(page.getByText(/server is taking longer than usual/)).toBeVisible({timeout:8000});
-    await expect(page.getByRole('navigation',{name:'Primary Navigation'})).toHaveCount(0);
+    await expect(page.getByRole('region',{name:'Workspace metrics'})).toHaveCount(0);
+    await expect(page.getByRole('button',{name:'Sign out'})).toHaveCount(0);
   } finally {
     release();
   }
@@ -657,4 +660,31 @@ test('settings renders verified profile while the first session list is delayed 
   } finally {release();}
   await expect(page.getByText('Loading browser sessions…')).toBeHidden();
   await expect(page.getByRole('button',{name:'Revoke',exact:true}).first()).toBeVisible();
+});
+
+
+test('refresh starts route reads before session verification completes without exposing private content',async({page})=>{
+  await page.setViewportSize({width:1440,height:900});
+  await page.goto('/auth?mode=signup&next=%2Fsettings');
+  await page.getByLabel('Full name').fill('Startup Review');
+  await page.getByLabel('Email address').fill('startup-review-'+Date.now()+'@actionbridge.dev');
+  await page.locator('#reg-password').fill('StartupReview123!');
+  await page.getByRole('button',{name:'Create account',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Account Profile'})).toBeVisible();
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  await page.route('**/api/auth/me',async route=>{await gate;await route.continue();});
+  let reads=0;
+  page.on('request',request=>{if(new URL(request.url()).pathname==='/api/auth/sessions')reads++;});
+  try {
+    await page.reload();
+    await expect(page.getByRole('navigation',{name:'Primary Navigation'})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Settings',exact:true})).toBeVisible();
+    await expect.poll(()=>reads).toBe(1);
+    await expect(page.getByRole('heading',{name:'Account Profile'})).toHaveCount(0);
+    await expect(page.getByRole('button',{name:'Sign out'})).toHaveCount(0);
+  } finally {release();}
+  await expect(page.getByRole('heading',{name:'Account Profile'})).toBeVisible();
+  await expect(page.getByText('Loading browser sessions…')).toBeHidden();
+  expect(reads).toBe(1);
 });
