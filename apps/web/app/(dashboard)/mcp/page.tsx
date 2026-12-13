@@ -13,7 +13,6 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
-import { PageSkeleton } from '@/components/Skeleton';
 import { useToast } from '@/components/ToastProvider';
 import { ToggleSwitch } from '@/components/ToggleSwitch';
 import { ApiClientError, apiFetch } from '@/lib/api';
@@ -271,7 +270,6 @@ export default function McpServerPage() {
     return true;
   });
 
-  if (loading) return <PageSkeleton rows={4} />;
 
   const inspectorCmd = endpoint
     ? `npx @modelcontextprotocol/inspector --cli ${endpoint.url} --transport http --method tools/list --header "Authorization: Bearer <YOUR_MCP_TOKEN>"`
@@ -300,7 +298,7 @@ export default function McpServerPage() {
     : '';
 
   return (
-    <div className="ws-page space-y-6">
+    <div className="ws-page space-y-6" aria-busy={loading}>
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">MCP Server</h1>
@@ -606,7 +604,7 @@ export default function McpServerPage() {
               {tokens.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-6 text-center text-zinc-500">
-                    No MCP access tokens created yet.
+                    {loading ? '—' : error && !tokens.length ? 'Token list unavailable.' : 'No MCP access tokens created yet.'}
                   </td>
                 </tr>
               ) : (
