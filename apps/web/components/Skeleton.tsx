@@ -1,13 +1,9 @@
-import { LoaderCircle } from 'lucide-react';
-
+// A pending data region must not replace the workspace with a loading screen.
+// The persistent workspace header reflects aria-busy; screen readers receive
+// the status without a large, duplicate visual panel.
 export function PageSkeleton({ title, rows: _rows }: { title?: string; rows?: number }) {
-  return (
-    <div className="space-y-4" aria-busy="true" aria-label="Loading content">
-      {title && <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>}
-      <div role="status" className="flex items-center gap-2.5 rounded-lg border border-[var(--ab-border)] bg-[var(--ab-surface)] px-4 py-3 text-sm text-[var(--ab-muted-text)]">
-        <LoaderCircle size={16} className="shrink-0 animate-spin motion-reduce:animate-none text-[var(--ab-accent)]" aria-hidden="true"/>
-        <span>Loading workspace data…</span>
-      </div>
-    </div>
-  );
+  return <div aria-busy="true" aria-label="Pending workspace data">
+    {title && <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>}
+    <span className="sr-only" role="status">Retrieving workspace data</span>
+  </div>;
 }
