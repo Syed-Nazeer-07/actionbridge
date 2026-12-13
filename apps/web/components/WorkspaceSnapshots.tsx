@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useCallback, useContext, useState } from 'react';
+import { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import { peekWorkspaceRead } from '@/lib/api';
 
 export interface VerifiedWorkspaceUser {
@@ -56,5 +56,6 @@ export function useWorkspaceSnapshot<T>(key: string) {
     snapshots?.set(key, value);
   }, [snapshots, key]);
   const user = useContext(WorkspaceUser);
-  return [(snapshots?.get(key) ?? (user ? prefetchedSnapshot(key) : undefined)) as T | undefined, saveSnapshot] as const;
+  const initial = useMemo(() => user ? prefetchedSnapshot(key) : undefined, [key, user?.id]);
+  return [(snapshots?.get(key) ?? initial) as T | undefined, saveSnapshot] as const;
 }
