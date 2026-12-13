@@ -458,6 +458,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               <Search className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Search</span>
             </button>
+            <span aria-hidden="true" className="ws-data-sync text-[11px] text-[var(--ab-muted-text)]">Syncing</span>
             <span
               role="status"
               className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] font-medium md:inline-flex ${
