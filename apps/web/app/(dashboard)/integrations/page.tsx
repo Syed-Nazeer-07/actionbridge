@@ -16,7 +16,6 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { ProviderBadge } from '@/components/ProviderIcon';
 import { useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
-import { PageSkeleton } from '@/components/Skeleton';
 import { useToast } from '@/components/ToastProvider';
 import { ApiClientError, apiFetch } from '@/lib/api';
 
@@ -254,9 +253,6 @@ function IntegrationsContent() {
     finally { operation.current = false; setRefreshing(false); }
   };
 
-  if (loading) {
-    return <PageSkeleton rows={4} />;
-  }
 
   return (
     <div className="ws-page space-y-6">
@@ -284,10 +280,10 @@ function IntegrationsContent() {
         </div>
       )}
 
-      <section aria-label="Integration summary" className="ws-integrations-summary ab-panel space-y-4 p-4">
+      <section aria-label="Integration summary" aria-busy={loading} className="ws-integrations-summary ab-panel space-y-4 p-4">
         {loadFailed && <p role="status" className="text-xs text-[var(--ab-muted-text)]">{integrations.length ? "Showing last loaded provider data. Refresh to retry." : "Provider data unavailable. Refresh to retry."}</p>}
         <div className="ws-integration-metrics">
-          {[{ label: 'Providers loaded', value: integrations.length }, { label: 'Connected', value: integrations.filter((item) => item.connection.status === 'connected').length }, { label: 'Available tools', value: integrations.reduce((sum, item) => sum + item.toolsAvailableCount, 0) }].map((metric) => <div key={metric.label} className="ws-integration-metric"><p className="text-xs text-zinc-500">{metric.label}</p><p className="mt-1 text-2xl font-semibold tabular-nums">{loadFailed && !integrations.length ? '—' : metric.value}</p></div>)}
+          {[{ label: 'Providers loaded', value: integrations.length }, { label: 'Connected', value: integrations.filter((item) => item.connection.status === 'connected').length }, { label: 'Available tools', value: integrations.reduce((sum, item) => sum + item.toolsAvailableCount, 0) }].map((metric) => <div key={metric.label} className="ws-integration-metric"><p className="text-xs text-zinc-500">{metric.label}</p><p className="mt-1 text-2xl font-semibold tabular-nums">{loading || (loadFailed && !integrations.length) ? '—' : metric.value}</p></div>)}
         </div>
         <div className="flex flex-wrap gap-2">
           <input aria-label="Search integrations" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search providers…" className="min-w-0 flex-1 rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700" />
@@ -295,7 +291,7 @@ function IntegrationsContent() {
           <button type="button" disabled={refreshing || busyProvider !== null} onClick={() => void refreshProviders()} className="rounded-lg border border-zinc-300 px-3 py-2 text-sm disabled:opacity-50 dark:border-zinc-700">{refreshing ? 'Refreshing…' : 'Refresh providers'}</button>
         </div>
       </section>
-      {visible.length === 0 && <div className="ab-panel space-y-3 p-6 text-center text-sm text-zinc-500"><p>{loadFailed && !integrations.length ? 'Provider data unavailable. Refresh to retry.' : 'No providers match these filters.'}</p>{integrations.length > 0 && <button type="button" className="ab-secondary-button" onClick={() => { setQuery(''); setFilter('all'); }}>Clear filters</button>}</div>}
+      {!loading && visible.length === 0 && <div className="ab-panel space-y-3 p-6 text-center text-sm text-zinc-500"><p>{loadFailed && !integrations.length ? 'Provider data unavailable. Refresh to retry.' : 'No providers match these filters.'}</p>{integrations.length > 0 && <button type="button" className="ab-secondary-button" onClick={() => { setQuery(''); setFilter('all'); }}>Clear filters</button>}</div>}
       <div className="ws-integrations-grid">
         {visible.map((item) => {
           const isConnected = item.connection.status === 'connected';
