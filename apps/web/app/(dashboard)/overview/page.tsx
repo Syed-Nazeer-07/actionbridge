@@ -19,7 +19,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { MetricTile } from '@/components/MetricTile';
 import { ProviderBadge } from '@/components/ProviderIcon';
 import { useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
-import { PageSkeleton } from '@/components/Skeleton';
 import { useToast } from '@/components/ToastProvider';
 import { apiFetch } from '@/lib/api';
 
@@ -175,7 +174,21 @@ export default function OverviewPage() {
   };
 
   if (loading) {
-    return <PageSkeleton rows={3} />;
+    return <div className="ws-overview" aria-busy="true">
+      <div className="ws-overview-heading"><div><h1>Overview</h1><p>Manage your connections and automation.</p></div><div className="ws-heading-actions"><Link href="/workflows" className="ab-primary-button"><Workflow size={16}/> Workflows <ArrowRight size={15}/></Link></div></div>
+      <section aria-label="Workspace metrics" className="ws-stats">
+        <MetricTile label="Connected providers" value="—" detail="Authorized tools" icon={Blocks}/>
+        <MetricTile label="MCP gateway" value="—" detail="Gateway status" icon={Server}/>
+        <MetricTile label="Active workflows" value="—" detail="Enabled and not paused" icon={Workflow}/>
+        <MetricTile label="Attention needed" value="—" detail="Approvals and recent failures" icon={ShieldAlert}/>
+      </section>
+      <section className="ws-quick-actions" aria-label="Quick actions">
+        <div className="ws-quick-intro"><h2>Quick actions</h2><p>Jump straight into your next task.</p></div>
+        <Link href="/workflows" className="ws-quick-action"><Workflow size={20} strokeWidth={1.7}/><span><strong>Build a workflow</strong><small>Automate a sequence of steps</small></span><ArrowRight size={15}/></Link>
+        <Link href="/explorer" className="ws-quick-action"><Activity size={20} strokeWidth={1.7}/><span><strong>Explore tools</strong><small>Inspect available operations</small></span><ArrowRight size={15}/></Link>
+        <Link href="/mcp" className="ws-quick-action"><Server size={20} strokeWidth={1.7}/><span><strong>Manage AI access</strong><small>Configure scoped MCP access</small></span><ArrowRight size={15}/></Link>
+      </section>
+    </div>;
   }
 
   if (error && !lastUpdated) {
