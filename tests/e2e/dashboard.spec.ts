@@ -560,8 +560,9 @@ test('slow session verification shows safe feedback and redirects a rejected ses
     await expect(page.getByRole('heading',{name:'Overview',exact:true})).toBeVisible();
     await expect(page.getByText('Verifying session...')).toHaveCount(0);
     await expect(page.getByRole('navigation',{name:'Primary Navigation'})).toBeVisible();
-    await expect(page.getByText('Loading workspace…',{exact:true})).toBeVisible();
-    await expect(page.getByText(/server is taking longer than usual/)).toBeVisible({timeout:8000});
+    await expect(page.locator('header.ab-workspace-header').getByRole('status')).toHaveText('Connecting');
+    await expect(page.getByText('Loading workspace…',{exact:true})).toHaveCount(0);
+    await expect(page.locator('header.ab-workspace-header').getByRole('status')).toHaveText('Server starting',{timeout:8000});
     await expect(page.getByRole('region',{name:'Workspace metrics'})).toHaveCount(0);
     await expect(page.getByRole('button',{name:'Sign out'})).toHaveCount(0);
   } finally {
@@ -687,4 +688,25 @@ test('refresh starts route reads before session verification completes without e
   await expect(page.getByRole('heading',{name:'Account Profile'})).toBeVisible();
   await expect(page.getByText('Loading browser sessions…')).toBeHidden();
   expect(reads).toBe(1);
+});
+
+
+test('first visit prefetches workflows on sidebar intent and keeps real controls visible',async({page})=>{
+  await page.setViewportSize({width:1440,height:900});
+  await page.goto('/auth?mode=signup');
+  await page.locator('#reg-name').fill('Prefetch Review');
+  await page.locator('#reg-email').fill('prefetch-'+Date.now()+'@actionbridge.dev');
+  await page.locator('#reg-password').fill('PrefetchReview123!');
+  await page.getByRole('button',{name:'Create account',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Overview',exact:true})).toBeVisible();
+  await expect(page.locator('header.ab-workspace-header').getByRole('status')).toHaveText('Platform operational');
+  const link=page.getByRole('navigation',{name:'Primary Navigation'}).getByRole('link',{name:'Workflows'});
+  const templates=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/workflows/templates' && response.ok());
+  await link.hover();
+  await templates;
+  await link.click();
+  await expect(page.getByRole('heading',{name:'Workflows',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'New Workflow'})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Workflow library'})).toBeVisible();
+  await expect(page.getByText('Loading workspace data…',{exact:true})).toHaveCount(0);
 });
