@@ -264,3 +264,7 @@
 .ab-workspace .ws-page :where(button,a).bg-indigo-600:hover:not(:disabled) { background:var(--ab-brand-hover); }
 .ab-workspace .ws-page :where(button,a,span).text-indigo-600,.ab-workspace .ws-page :where(button,a,span).dark\:text-indigo-400 { color:var(--ab-accent); }
 .ab-workspace .ws-page :where(button,a,span).bg-indigo-600 { color:#fff; }
+
+/* Non-blocking background data status; no page-level spinner or skeleton. */
+.ws-data-sync { display:none; }
+.ab-workspace:has(.ws-main [aria-busy='true']) .ws-data-sync { display:inline; }

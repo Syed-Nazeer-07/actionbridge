@@ -641,10 +641,10 @@ export default function WorkflowsPage() {
         </form>
       )}
 
-      {!loading && <section className="ws-workflow-toolbar" aria-label="Workflow library">
-        <div className="ws-workflow-toolbar-head"><div><h2>Workflow library</h2><p>{listLoadFailed ? 'List may be out of date' : visibleWorkflows.length + ' of ' + counts.all + ' workflows'}</p></div><button type="button" className="ab-secondary-button" disabled={listRefreshing} onClick={() => void refreshList()}><RefreshCcw size={15} className={listRefreshing ? 'animate-spin' : ''}/> Refresh workflows</button></div>
+      {<section className="ws-workflow-toolbar" aria-label="Workflow library">
+        <div className="ws-workflow-toolbar-head"><div><h2>Workflow library</h2><p>{loading ? 'Workflow library' : listLoadFailed ? 'List may be out of date' : visibleWorkflows.length + ' of ' + counts.all + ' workflows'}</p></div><button type="button" className="ab-secondary-button" disabled={loading || listRefreshing} onClick={() => void refreshList()}><RefreshCcw size={15} className={listRefreshing ? 'animate-spin' : ''}/> Refresh workflows</button></div>
         <div className="ws-workflow-filters"><label className="ws-workflow-search"><Search size={16}/><input aria-label="Search workflows" placeholder="Search name, description or trigger" value={query} onChange={e=>setQuery(e.target.value)}/></label>
-        <div className="ws-workflow-tabs" role="group" aria-label="Filter workflow status">{(['all','active','paused','disabled'] as const).map(status=><button key={status} type="button" aria-pressed={statusFilter===status} onClick={()=>setStatusFilter(status)}>{status[0]?.toUpperCase()+status.slice(1)} <span>{counts[status]}</span></button>)}</div></div>
+        <div className="ws-workflow-tabs" role="group" aria-label="Filter workflow status">{(['all','active','paused','disabled'] as const).map(status=><button key={status} type="button" aria-pressed={statusFilter===status} onClick={()=>setStatusFilter(status)}>{status[0]?.toUpperCase()+status.slice(1)} <span>{loading ? '—' : counts[status]}</span></button>)}</div></div>
       </section>}
       {loading ? (
         <PageSkeleton rows={3} />

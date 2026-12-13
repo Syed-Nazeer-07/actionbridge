@@ -6,7 +6,6 @@ import {
   Compass,
   LayoutDashboard,
   LogOut,
-  LoaderCircle,
   Menu,
   Moon,
   Search,
@@ -20,7 +19,7 @@ import {
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { ApiClientError, apiFetch, startWorkspaceReads, clearWorkspaceStartupReads } from '@/lib/api';
+import { ApiClientError, apiFetch, startWorkspaceReads, clearWorkspaceStartupReads, prefetchWorkspaceRoute } from '@/lib/api';
 import { CommandPalette } from './CommandPalette';
 import { ActionBridgeLogo } from './ProviderIcon';
 import { useTheme } from './ThemeProvider';
@@ -58,6 +57,17 @@ const ROUTE_TITLES: Record<string, string> = {
   '/settings': 'Settings',
 };
 
+const ROUTE_DESCRIPTIONS: Record<string, string> = {
+  '/overview': 'Manage your connections and automation.',
+  '/integrations': 'Connect your apps and manage account access.',
+  '/mcp': 'Manage your endpoint, client tokens and tool permissions.',
+  '/explorer': 'Explore available tools and test authorized requests.',
+  '/workflows': 'Build and manage event-driven or scheduled automations.',
+  '/approvals': 'Review sensitive requests.',
+  '/activity': 'Review execution history across your tools.',
+  '/settings': 'Manage your account, sessions and preferences.',
+};
+
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -76,6 +86,15 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
   const mobileCloseButtonRef = useRef<HTMLButtonElement>(null);
+  const intentTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearIntent = () => { if (intentTimer.current !== null) { clearTimeout(intentTimer.current); intentTimer.current = null; } };
+  function prefetchDestination(href: string) {
+    if (!user || href === pathname) return;
+    clearIntent();
+    router.prefetch(href);
+    intentTimer.current = setTimeout(() => { intentTimer.current = null; prefetchWorkspaceRoute(href); }, 120);
+  }
+  useEffect(() => () => { if (intentTimer.current !== null) clearTimeout(intentTimer.current); }, [user?.id]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -151,7 +170,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     const timer = window.setInterval(refreshWhenVisible, 60_000);
     document.addEventListener('visibilitychange', refreshWhenVisible);
     window.addEventListener('focus', refreshWhenVisible);
-    window.addEventListener('actionbridge:session-rejected', load);
+    function onRejected() { clearWorkspaceStartupReads(); void load(); }
+    window.addEventListener('actionbridge:session-rejected', onRejected);
     return () => {
       active = false;
       controller.abort();
@@ -160,7 +180,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
       window.removeEventListener('focus', refreshWhenVisible);
-      window.removeEventListener('actionbridge:session-rejected', load);
+      window.removeEventListener('actionbridge:session-rejected', onRejected);
     };
   }, [router, authRetry]);
 
@@ -191,6 +211,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       setLogoutError(true);
       return;
     }
+    clearIntent();
     clearWorkspaceStartupReads();
     setUser(null);
     router.replace('/auth?mode=signin');
@@ -290,7 +311,11 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                       key={item.href}
                       href={item.href}
                       aria-current={active ? 'page' : undefined}
-                      onClick={() => setMobileOpen(false)}
+                      onMouseEnter={() => prefetchDestination(item.href)}
+                      onMouseLeave={clearIntent}
+                      onFocus={() => prefetchDestination(item.href)}
+                      onBlur={clearIntent}
+                      onClick={() => { clearIntent(); if (user && item.href !== pathname) prefetchWorkspaceRoute(item.href); setMobileOpen(false); }}
                       className={`ab-nav-item group flex items-center justify-between rounded-lg px-3 py-2.5 text-[13px] font-medium transition-all ${
                         active
                           ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-500/20 shadow-[inset_3px_0_0_var(--ab-accent)] dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-400/20'
@@ -433,6 +458,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               <Search className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Search</span>
             </button>
+            <span aria-hidden="true" className="ws-data-sync text-[11px] text-[var(--ab-muted-text)]">Syncing</span>
             <span
               role="status"
               className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] font-medium md:inline-flex ${
@@ -444,7 +470,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               }`}
             >
               <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
-              {health?.status === 'ok' ? 'Platform operational' : health?.status === 'degraded' ? 'Platform degraded' : loadingAuth ? 'Connecting' : 'Status unavailable'}
+              {health?.status === 'ok' ? 'Platform operational' : health?.status === 'degraded' ? 'Platform degraded' : loadingAuth ? (slowAuth ? 'Server starting' : 'Connecting') : 'Status unavailable'}
             </span>
           </div>
         </header>
@@ -454,8 +480,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           {user ? <WorkspaceSnapshotProvider key={user.id} user={user}>
             <div className="ws-route-content">{children}</div>
           </WorkspaceSnapshotProvider> : <div className="ws-page space-y-4">
-            <div><h1>{pageTitle}</h1><p className="mt-1 text-sm text-[var(--ab-muted-text)]">Personal workspace</p></div>
-            {authError ? <div role="alert" className="ab-panel space-y-3 p-5"><h2 className="font-semibold">Connection unavailable</h2><p className="text-sm text-[var(--ab-muted-text)]">{authError}</p><button type="button" className="ab-primary-button" onClick={()=>{setAuthError(null);setSlowAuth(false);setLoadingAuth(true);setAuthRetry(n=>n+1);}}>Retry connection</button></div> : <div role="status" className="flex items-center gap-2 text-sm text-[var(--ab-muted-text)]"><LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true"/>{loadingAuth ? (slowAuth ? 'The server is taking longer than usual. Connecting to your workspace…' : 'Loading workspace…') : 'Redirecting to sign in…'}</div>}
+            <div><h1>{pageTitle}</h1><p className="mt-1 text-sm text-[var(--ab-muted-text)]">{ROUTE_DESCRIPTIONS[pathname] ?? "Personal workspace"}</p></div>
+            {authError ? <div role="alert" className="ab-panel space-y-3 p-5"><h2 className="font-semibold">Connection unavailable</h2><p className="text-sm text-[var(--ab-muted-text)]">{authError}</p><button type="button" className="ab-primary-button" onClick={()=>{setAuthError(null);setSlowAuth(false);setLoadingAuth(true);setAuthRetry(n=>n+1);}}>Retry connection</button></div> : <span className="sr-only" role="status">{loadingAuth ? (slowAuth ? 'The server is starting. Your private data will appear when the connection is ready.' : 'Connecting to workspace') : 'Redirecting to sign in'}</span>}
           </div>}
         </main>
       </div>

@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { ProviderBadge } from '@/components/ProviderIcon';
 import { useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
-import { PageSkeleton } from '@/components/Skeleton';
 import { useToast } from '@/components/ToastProvider';
 import { ToggleSwitch } from '@/components/ToggleSwitch';
 import { ApiClientError, apiFetch } from '@/lib/api';
@@ -223,7 +222,6 @@ export default function ToolExplorerPage() {
     }
   };
 
-  if (loading) return <PageSkeleton rows={3} />;
 
   const schemaProps = Object.entries(selectedTool?.inputJsonSchema.properties ?? {});
   const requiredFields = new Set(selectedTool?.inputJsonSchema.required ?? []);
@@ -238,8 +236,8 @@ export default function ToolExplorerPage() {
       </div>
 
       <div className="ws-explorer-layout">
-        <section aria-label="Tool catalog" className="ws-explorer-catalog ab-panel p-4">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-sm font-semibold">Tool catalog</h2><p className="mt-1 text-xs text-[var(--ab-muted-text)]">{catalogError && !tools.length ? "Unavailable" : tools.filter(t=>t.connected && t.scopesSatisfied).length + " authorized · " + tools.length + " registered"}</p></div><button type="button" disabled={loadingCatalog || refreshing || running} onClick={()=>void refreshCatalog()} className="ab-secondary-button" aria-label="Refresh tool catalog"><RefreshCw size={15} className={refreshing ? "animate-spin" : ""}/></button></div>
+        <section aria-label="Tool catalog" aria-busy={loading} className="ws-explorer-catalog ab-panel p-4">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-sm font-semibold">Tool catalog</h2><p className="mt-1 text-xs text-[var(--ab-muted-text)]">{loading ? "— registered" : catalogError && !tools.length ? "Unavailable" : tools.filter(t=>t.connected && t.scopesSatisfied).length + " authorized · " + tools.length + " registered"}</p></div><button type="button" disabled={loadingCatalog || refreshing || running} onClick={()=>void refreshCatalog()} className="ab-secondary-button" aria-label="Refresh tool catalog"><RefreshCw size={15} className={refreshing ? "animate-spin" : ""}/></button></div>
           <div className="relative mb-3">
             <Search className="absolute top-2.5 left-3 h-4 w-4 text-zinc-400" />
             <input
@@ -247,7 +245,7 @@ export default function ToolExplorerPage() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               aria-label="Search tools"
-              placeholder={'Search ' + tools.length + ' tools…'}
+              placeholder={loading ? 'Search tools…' : 'Search ' + tools.length + ' tools…'}
               className="w-full rounded-lg border border-zinc-300 bg-white py-2 pr-3 pl-9 text-xs dark:border-zinc-700 dark:bg-zinc-950"
             />
           </div>
@@ -276,7 +274,7 @@ export default function ToolExplorerPage() {
           </div>
           {catalogError && <p role="alert" className="my-2 text-xs text-rose-600 dark:text-rose-300">{catalogError}{tools.length ? ' Showing last loaded catalog.' : ' Refresh to retry.'}</p>}
           <p className="mb-2 text-xs text-zinc-500">{filtered.length} of {tools.length} tools</p>
-          {filtered.length === 0 && !catalogError && <div className="space-y-2 p-3 text-xs text-zinc-500"><p>No matching tools.</p><button type="button" className="ab-secondary-button" onClick={()=>{setSearch('');setProviderFilter('all');setAccessFilter('all');setActionFilter('all');}}>Clear filters</button></div>}
+          {!loading && filtered.length === 0 && !catalogError && <div className="space-y-2 p-3 text-xs text-zinc-500"><p>No matching tools.</p><button type="button" className="ab-secondary-button" onClick={()=>{setSearch('');setProviderFilter('all');setAccessFilter('all');setActionFilter('all');}}>Clear filters</button></div>}
           <div className="ws-explorer-list space-y-1 overflow-y-auto pr-1">
             {filtered.map((t) => (
               <button

@@ -29,11 +29,12 @@ function getCookieValue(name: string): string | null {
 
 // One-use, in-memory reads for the initial route only. Never persisted and
 // never displayed until the independent session verification has succeeded.
-const startupReads = new Map<string, { csrf: string; expires: number; promise: Promise<unknown> }>();
+type WorkspaceRead = { csrf: string; expires: number; promise: Promise<unknown>; value?: unknown; ready: boolean };
+const startupReads = new Map<string, WorkspaceRead>();
 const startupPaths: Record<string, string[]> = {
-  '/overview': ['/api/integrations','/api/activity?limit=12','/api/mcp/tokens','/api/workflows'],
+  '/overview': ['/api/integrations','/api/activity?limit=12','/api/mcp/tokens','/api/workflows','/api/mcp/endpoints','/api/approvals?status=pending'],
   '/integrations': ['/api/integrations'],
-  '/mcp': ['/api/mcp/tokens','/api/mcp/tools'],
+  '/mcp': ['/api/mcp/tokens','/api/mcp/tools','/api/mcp/endpoints'],
   '/explorer': ['/api/tools'],
   '/workflows': ['/api/workflows','/api/workflows/templates'],
   '/approvals': ['/api/approvals?status=pending'],
@@ -47,13 +48,37 @@ export function clearWorkspaceStartupReads() {
 
 export function startWorkspaceReads(route: string, signal: AbortSignal) {
   clearWorkspaceStartupReads();
+  prefetchWorkspaceRoute(route, signal);
+}
+
+// Start read-only requests on navigation intent, not a periodic keep-alive.
+// Entries are short-lived, scoped to this browser session and consumed once.
+export function prefetchWorkspaceRoute(route: string, signal?: AbortSignal) {
   const csrf = getCookieValue('ab_csrf');
-  if (!csrf) return;
-  for (const path of startupPaths[route] ?? []) {
-    const promise = requestApi(path, { cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) }, false);
-    void promise.catch(() => undefined);
-    startupReads.set(path, { csrf, expires: Date.now() + 30_000, promise });
+  if (!csrf || signal?.aborted) return;
+  const now = Date.now();
+  for (const [key, entry] of startupReads) {
+    if (entry.expires <= now || entry.csrf !== csrf) startupReads.delete(key);
   }
+  for (const path of startupPaths[route] ?? []) {
+    if (startupReads.has(path)) continue;
+    const timeout = AbortSignal.timeout(30_000);
+    const promise = requestApi(path, { cache: 'no-store', signal: signal ? AbortSignal.any([signal, timeout]) : timeout }, false);
+    const entry: WorkspaceRead = { csrf, expires: now + 30_000, promise, ready: false };
+    startupReads.set(path, entry);
+    void promise.then(value => {
+      if (startupReads.get(path) === entry && !signal?.aborted && getCookieValue('ab_csrf') === csrf) {
+        entry.value = value;
+        entry.ready = true;
+      }
+    }).catch(() => { if (startupReads.get(path) === entry) startupReads.delete(path); });
+  }
+}
+
+export function peekWorkspaceRead<T>(path: string): T | undefined {
+  const entry = startupReads.get(path);
+  if (!entry?.ready || entry.expires <= Date.now() || entry.csrf !== getCookieValue('ab_csrf')) return undefined;
+  return entry.value as T;
 }
 
 export async function apiFetch<T = unknown>(path: string, options: RequestInit = {}): Promise<T> {

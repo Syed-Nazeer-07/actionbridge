@@ -199,12 +199,12 @@ export default function ApprovalsPage() {
       )}
 
       <section className="ab-panel flex flex-wrap items-center justify-between gap-3 p-4">
-        <div><p className="ab-eyebrow">Review queue</p><p className="mt-1 text-sm font-semibold">{approvals.length} loaded · {visible.length} matching</p><p className="text-xs text-zinc-500">Up to 100 records in the selected status.</p></div>
+        <div><p className="ab-eyebrow">Review queue</p><p className="mt-1 text-sm font-semibold">{currentApprovals ? `${approvals.length} loaded · ${visible.length} matching` : '—'}</p><p className="text-xs text-zinc-500">Up to 100 records in the selected status.</p></div>
         <label className="w-full text-xs font-medium sm:w-72">Search loaded approvals<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tool, provider or request ID" className="mt-1 w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700" /></label>
       </section>
       {loading && !currentApprovals ? (
         <PageSkeleton rows={3} />
-      ) : visible.length === 0 ? (
+      ) : error && !currentApprovals ? null : visible.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-zinc-300 bg-white/80 p-12 text-center dark:border-zinc-800 dark:bg-zinc-900/40">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
             <ShieldCheck className="h-6 w-6" />
