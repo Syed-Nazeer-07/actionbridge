@@ -27,81 +27,154 @@ function getCookieValue(name: string): string | null {
   return null;
 }
 
-// One-use, in-memory reads for the initial route only. Never persisted and
-// never displayed until the independent session verification has succeeded.
-type WorkspaceRead = { csrf: string; expires: number; promise: Promise<unknown>; value?: unknown; ready: boolean };
-const startupReads = new Map<string, WorkspaceRead>();
+export interface VerifiedWorkspaceUser {
+  id: string;
+  email: string;
+  name: string;
+  createdAt: string;
+  signInMethod?: 'google' | 'password';
+}
+
+type LoginResult = { user: VerifiedWorkspaceUser; csrfToken: string };
+let signedIn: (LoginResult & { expires: number }) | undefined;
+
+export function rememberSignIn(result: LoginResult) {
+  if (result.user?.id && result.csrfToken && result.csrfToken === getCookieValue('ab_csrf')) {
+    signedIn = { ...result, expires: Date.now() + 10_000 };
+  }
+}
+
+export function consumeSignIn(): VerifiedWorkspaceUser | undefined {
+  const result = signedIn;
+  signedIn = undefined;
+  if (result && result.expires > Date.now() && result.csrfToken === getCookieValue('ab_csrf')) {
+    return result.user;
+  }
+}
+
+export const workspaceStatusPath = '/api/workspace/status';
+export const recentExecutionsPath = '/api/activity?limit=12&view=summary';
+
 const startupPaths: Record<string, string[]> = {
-  '/overview': ['/api/integrations','/api/activity?limit=12','/api/mcp/tokens','/api/workflows','/api/mcp/endpoints','/api/approvals?status=pending'],
+  '/overview': ['/api/workspace/overview', recentExecutionsPath, workspaceStatusPath],
   '/integrations': ['/api/integrations'],
-  '/mcp': ['/api/mcp/tokens','/api/mcp/tools','/api/mcp/endpoints'],
+  '/mcp': ['/api/mcp/tokens', '/api/mcp/tools', '/api/mcp/endpoints'],
   '/explorer': ['/api/tools'],
-  '/workflows': ['/api/workflows','/api/workflows/templates'],
+  '/workflows': ['/api/workflows', '/api/workflows/templates'],
   '/approvals': ['/api/approvals?status=pending'],
   '/activity': ['/api/activity?provider=all&status=all&source=all&limit=75'],
   '/settings': ['/api/auth/sessions'],
 };
 
+const workspacePaths = new Set(Object.values(startupPaths).flat());
+type WorkspaceRead = {
+  csrf: string;
+  expires: number;
+  controller: AbortController;
+  promise: Promise<unknown>;
+  value?: unknown;
+  ready: boolean;
+  consumed: boolean;
+};
+
+const workspaceReads = new Map<string, WorkspaceRead>();
+
 export function clearWorkspaceStartupReads() {
-  startupReads.clear();
+  signedIn = undefined;
+  for (const entry of workspaceReads.values()) entry.controller.abort();
+  workspaceReads.clear();
 }
 
-export function startWorkspaceReads(route: string, signal: AbortSignal) {
-  clearWorkspaceStartupReads();
-  prefetchWorkspaceRoute(route, signal);
+function currentRead(path: string, csrf: string) {
+  const entry = workspaceReads.get(path);
+  if (entry && (entry.expires <= Date.now() || entry.csrf !== csrf)) {
+    entry.controller.abort();
+    workspaceReads.delete(path);
+    return undefined;
+  }
+  return entry;
 }
 
-// Start read-only requests on navigation intent, not a periodic keep-alive.
-// Entries are short-lived, scoped to this browser session and consumed once.
+function startRead(path: string, csrf: string, consumed: boolean): WorkspaceRead {
+  const controller = new AbortController();
+  const entry: WorkspaceRead = {
+    csrf, expires: Date.now() + 30_000, controller, ready: false, consumed,
+    promise: requestApi(path, {
+      cache: 'no-store',
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
+    }, false),
+  };
+  workspaceReads.set(path, entry);
+  void entry.promise.then((value) => {
+    if (workspaceReads.get(path) !== entry) return;
+    if (entry.consumed) workspaceReads.delete(path);
+    else {
+      entry.ready = true;
+      entry.value = value;
+      entry.expires = Date.now() + 10_000;
+    }
+  }, () => {
+    if (workspaceReads.get(path) === entry) workspaceReads.delete(path);
+  });
+  return entry;
+}
+
 export function prefetchWorkspaceRoute(route: string, signal?: AbortSignal) {
   const csrf = getCookieValue('ab_csrf');
   if (!csrf || signal?.aborted) return;
-  const now = Date.now();
-  for (const [key, entry] of startupReads) {
-    if (entry.expires <= now || entry.csrf !== csrf) startupReads.delete(key);
-  }
   for (const path of startupPaths[route] ?? []) {
-    if (startupReads.has(path)) continue;
-    const timeout = AbortSignal.timeout(30_000);
-    const promise = requestApi(path, { cache: 'no-store', signal: signal ? AbortSignal.any([signal, timeout]) : timeout }, false);
-    const entry: WorkspaceRead = { csrf, expires: now + 30_000, promise, ready: false };
-    startupReads.set(path, entry);
-    void promise.then(value => {
-      if (startupReads.get(path) === entry && !signal?.aborted && getCookieValue('ab_csrf') === csrf) {
-        entry.value = value;
-        entry.ready = true;
-      }
-    }).catch(() => { if (startupReads.get(path) === entry) startupReads.delete(path); });
+    if (!currentRead(path, csrf)) startRead(path, csrf, false);
   }
 }
 
 export function peekWorkspaceRead<T>(path: string): T | undefined {
-  const entry = startupReads.get(path);
-  if (!entry?.ready || entry.expires <= Date.now() || entry.csrf !== getCookieValue('ab_csrf')) return undefined;
+  const csrf = getCookieValue('ab_csrf');
+  const entry = csrf ? workspaceReads.get(path) : undefined;
+  if (!entry?.ready || entry.expires <= Date.now() || entry.csrf !== csrf) return undefined;
   return entry.value as T;
+}
+
+function readWithSignal(promise: Promise<unknown>, signal?: AbortSignal | null) {
+  if (!signal) return promise;
+  return new Promise<unknown>((resolve, reject) => {
+    const cancel = () => reject(signal.reason);
+    signal.addEventListener('abort', cancel, { once: true });
+    if (signal.aborted) cancel();
+    void promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel));
+  });
 }
 
 export async function apiFetch<T = unknown>(path: string, options: RequestInit = {}): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase();
-  if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') clearWorkspaceStartupReads();
-  if (method === 'GET' && !options.headers && !options.body) {
-    const entry = startupReads.get(path);
-    if (entry) {
-      startupReads.delete(path);
-      if (entry.expires > Date.now() && entry.csrf === getCookieValue('ab_csrf') && !options.signal?.aborted) {
-        try {
-          const value = await entry.promise;
-          if (options.signal?.aborted) throw new DOMException('Aborted','AbortError');
-          if (entry.csrf !== getCookieValue('ab_csrf')) throw new DOMException('Session changed','AbortError');
-          return value as T;
-        } catch {
-          if (options.signal?.aborted) throw new DOMException('Aborted','AbortError');
-          // Prefetch failure must not suppress a real request or session rejection.
-        }
-      }
+  if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+    clearWorkspaceStartupReads();
+    try {
+      return await requestApi<T>(path, options);
+    } finally {
+      clearWorkspaceStartupReads();
     }
   }
-  return requestApi<T>(path, options);
+  const csrf = method === 'GET' && workspacePaths.has(path) && !options.headers && !options.body
+    ? getCookieValue('ab_csrf') : null;
+  if (!csrf) return requestApi<T>(path, options);
+  options.signal?.throwIfAborted();
+  const entry = currentRead(path, csrf) ?? startRead(path, csrf, true);
+  entry.consumed = true;
+  // Completed prefetches are consumed by the page, while concurrent readers
+  // always use the same in-flight request. Mutations cannot reuse either.
+  if (entry.ready) workspaceReads.delete(path);
+  try {
+    const value = await readWithSignal(entry.promise, options.signal);
+    if (entry.controller.signal.aborted || csrf !== getCookieValue('ab_csrf')) {
+      throw new DOMException('Workspace changed', 'AbortError');
+    }
+    return value as T;
+  } catch (error) {
+    if (error instanceof ApiClientError && error.status === 401 && error.code === 'UNAUTHORIZED') {
+      window.dispatchEvent(new Event('actionbridge:session-rejected'));
+    }
+    throw error;
+  }
 }
 
 async function requestApi<T = unknown>(

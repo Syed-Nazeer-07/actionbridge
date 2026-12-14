@@ -1,13 +1,14 @@
 import { createApiServer } from './app.js';
 
 async function main() {
+  const started = performance.now();
   const port = Number(process.env.PORT ?? '4000');
   const host = process.env.HOST ?? '127.0.0.1';
 
   const server = await createApiServer();
   await server.app.listen({ port, host });
   server.app.log.info(
-    { host, port, dialect: server.ctx.dbHandle.dialect },
+    { host, port, dialect: server.ctx.dbHandle.dialect, startupMs: Math.round(performance.now() - started) },
     'ActionBridge API listening'
   );
 
@@ -19,6 +20,9 @@ async function main() {
 
   process.on('SIGINT', () => void shutdown('SIGINT'));
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  if (process.send) {
+    process.send('actionbridge-api-ready', () => { if (process.connected) process.disconnect(); });
+  }
 }
 
 main().catch((err) => {

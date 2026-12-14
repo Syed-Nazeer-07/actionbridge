@@ -103,11 +103,9 @@ const STEP_TYPE_STYLES: Record<string, string> = {
 
 export default function WorkflowsPage() {
   const { toast } = useToast();
-  const [snapshot, saveSnapshot] = useWorkspaceSnapshot<{
-    workflows: WorkflowItem[];
-    templates: WorkflowTemplate[];
-  }>('workflows');
-  const [workflows, setWorkflows] = useState(() => snapshot?.workflows ?? []);
+  const [snapshot, saveSnapshot] = useWorkspaceSnapshot<WorkflowItem[]>('workflows');
+  const [templateSnapshot, saveTemplates] = useWorkspaceSnapshot<WorkflowTemplate[]>('workflow-templates');
+  const [workflows, setWorkflows] = useState(() => snapshot ?? []);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'paused' | 'disabled'>('all');
   const [listRefreshing, setListRefreshing] = useState(false);
@@ -116,7 +114,8 @@ export default function WorkflowsPage() {
   const [historyLoading, setHistoryLoading] = useState<Record<string, boolean>>({});
   const historyRequests = useRef(new Set<string>());
   const previewRequest = useRef(0);
-  const [templates, setTemplates] = useState(() => snapshot?.templates ?? []);
+  const [templateLoadFailed, setTemplateLoadFailed] = useState(false);
+  const [templates, setTemplates] = useState(() => templateSnapshot ?? []);
   const [runsByWorkflow, setRunsByWorkflow] = useState<Record<string, WorkflowRunItem[]>>({});
   const [openRuns, setOpenRuns] = useState<Record<string, boolean>>({});
   const [showBuilder, setShowBuilder] = useState(false);
@@ -162,24 +161,36 @@ export default function WorkflowsPage() {
   const [reviewConfirmed, setReviewConfirmed] = useState<Record<string, boolean>>({});
   const [reconcilingId, setReconcilingId] = useState<string | null>(null);
 
-  const loadAll = async () => {
-    const [wfRes, tplRes] = await Promise.all([
-      apiFetch<{ workflows: WorkflowItem[] }>('/api/workflows'),
-      apiFetch<{ templates: WorkflowTemplate[] }>('/api/workflows/templates'),
-    ]);
-    setWorkflows(wfRes.workflows);
-    setTemplates(tplRes.templates);
-    saveSnapshot({ workflows: wfRes.workflows, templates: tplRes.templates });
+  const loadWorkflows = async (signal?: AbortSignal) => {
+    const result = await apiFetch<{ workflows: WorkflowItem[] }>('/api/workflows', { signal });
+    if (signal?.aborted) return;
+    setWorkflows(result.workflows);
+    saveSnapshot(result.workflows);
     setListLoadFailed(false);
   };
 
+  const loadTemplates = async (signal?: AbortSignal) => {
+    setTemplateLoadFailed(false);
+    try {
+      const { templates } = await apiFetch<{ templates: WorkflowTemplate[] }>('/api/workflows/templates', { signal });
+      if (signal?.aborted) return;
+      setTemplates(templates);
+      saveTemplates(templates);
+    } catch {
+      if (!signal?.aborted) setTemplateLoadFailed(true);
+    }
+  };
+
   useEffect(() => {
-    loadAll()
-      .catch((err) => {
-        setListLoadFailed(true);
-        setError(err instanceof ApiClientError ? err.message : 'Unable to load workflows.');
-      })
-      .finally(() => setLoading(false));
+    const controller = new AbortController();
+    const signal = controller.signal;
+    void loadWorkflows(signal).catch((error) => {
+      if (signal.aborted) return;
+      setListLoadFailed(true);
+      setError(error instanceof ApiClientError ? error.message : 'Unable to load workflows.');
+    }).finally(() => { if (!signal.aborted) setLoading(false); });
+    void loadTemplates(signal);
+    return () => controller.abort();
   }, []);
 
   const resetConsent = (steps: unknown[]) => steps.map((step) => {
@@ -306,7 +317,7 @@ export default function WorkflowsPage() {
       setMessage(editingId ? 'Workflow updated.' : 'Workflow created.');
       setEditingId(null);
       toast.success('Workflow saved.');
-      await loadAll();
+      await loadWorkflows();
     } catch (err) {
       const msg =
         err instanceof ApiClientError
@@ -330,7 +341,7 @@ export default function WorkflowsPage() {
         body: JSON.stringify({ paused: !wf.paused }),
       });
       toast.info(wf.paused ? `Resumed "${wf.name}".` : `Paused "${wf.name}".`);
-      await loadAll();
+      await loadWorkflows();
     } catch (err) {
       const msg = err instanceof ApiClientError ? err.message : 'Unable to update workflow.';
       setError(msg);
@@ -415,7 +426,7 @@ export default function WorkflowsPage() {
       else if (res.run.status === 'failed') toast.error('Run failed. Review the execution history.');
       else toast.info('Run accepted. Open execution history to follow its progress.');
       await loadRuns(wf.id, true);
-      await loadAll();
+      await loadWorkflows();
     } catch (err) {
       const msg = err instanceof ApiClientError ? err.message : 'Workflow run failed.';
       setError(msg);
@@ -436,7 +447,7 @@ export default function WorkflowsPage() {
     try {
       await apiFetch(`/api/workflows/${id}`, { method: 'DELETE' });
       toast.success(`Deleted "${wfName}".`);
-      await loadAll();
+      await loadWorkflows();
     } catch (err) {
       const msg = err instanceof ApiClientError ? err.message : 'Failed to delete workflow.';
       setError(msg);
@@ -455,7 +466,7 @@ export default function WorkflowsPage() {
     if (listRefreshing) return;
     setListRefreshing(true);
     setError(null);
-    try { await loadAll(); }
+    try { await loadWorkflows(); }
     catch (err) { setListLoadFailed(true); setError(err instanceof Error ? err.message : 'Unable to refresh workflows.'); }
     finally { setListRefreshing(false); }
   };
@@ -494,6 +505,7 @@ export default function WorkflowsPage() {
         </div>
       )}
 
+      {templateLoadFailed && <p role="status" className="text-sm text-[var(--ab-muted-text)]">Workflow templates are temporarily unavailable. <button type="button" className="underline" onClick={() => void loadTemplates()}>Retry templates</button></p>}
       {templates.length > 0 && (
         <div className="space-y-2.5">
           <div className="flex items-center gap-1.5 text-xs font-medium tracking-wide text-zinc-500 uppercase dark:text-zinc-400">

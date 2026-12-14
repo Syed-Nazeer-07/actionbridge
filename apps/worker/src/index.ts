@@ -1,5 +1,5 @@
 import { pino } from 'pino';
-import { createDatabase, runMigrations } from '@actionbridge/db';
+import { createDatabase, runMigrations, verifyMigrations } from '@actionbridge/db';
 import { ToolExecutionEngine } from '@actionbridge/mcp-server';
 import { createDefaultProviderRegistry } from '@actionbridge/providers';
 import { WorkflowEngine } from '@actionbridge/workflows';
@@ -14,7 +14,8 @@ async function main() {
   });
 
   const dbHandle = await createDatabase();
-  await runMigrations(dbHandle);
+  if (process.env.ACTIONBRIDGE_HOSTED_WORKER === '1') await verifyMigrations(dbHandle);
+  else await runMigrations(dbHandle);
 
   const registry = createDefaultProviderRegistry();
   const toolEngine = new ToolExecutionEngine({

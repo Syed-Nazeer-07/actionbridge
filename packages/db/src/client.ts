@@ -1,10 +1,8 @@
 import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PGlite } from '@electric-sql/pglite';
 import { sql } from 'drizzle-orm';
 import { drizzle as drizzlePg, type NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { drizzle as drizzlePglite } from 'drizzle-orm/pglite';
 import { Pool } from 'pg';
 import * as schema from './schema.js';
 
@@ -22,8 +20,12 @@ export async function createDatabase(
   databaseUrl: string = process.env.DATABASE_URL ?? 'pglite://./data/actionbridge-pg'
 ): Promise<DatabaseHandle> {
   if (databaseUrl.startsWith('pglite://')) {
+    const [{ PGlite }, { drizzle: drizzlePglite }] = await Promise.all([
+      import('@electric-sql/pglite'),
+      import('drizzle-orm/pglite'),
+    ]);
     const target = databaseUrl.slice('pglite://'.length);
-    let client: PGlite;
+    let client: InstanceType<typeof PGlite>;
     if (target === 'memory' || target === ':memory:') {
       client = new PGlite();
     } else {
@@ -106,38 +108,46 @@ export async function createDatabase(
   };
 }
 
-export async function runMigrations(handle: DatabaseHandle): Promise<string[]> {
-  await handle.executeRawSql(`
-    CREATE TABLE IF NOT EXISTS "_actionbridge_migrations" (
-      "name" text PRIMARY KEY NOT NULL,
-      "applied_at" timestamptz DEFAULT now() NOT NULL
-    );
-  `);
+const migrationDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'drizzle');
 
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const drizzleDir = path.resolve(here, '..', 'drizzle');
-  const files = readdirSync(drizzleDir)
-    .filter((f) => f.endsWith('.sql'))
-    .sort((a, b) => a.localeCompare(b));
+function migrationFiles() {
+  return readdirSync(migrationDirectory)
+    .filter((file) => file.endsWith('.sql'))
+    .sort((first, second) => first.localeCompare(second));
+}
 
+async function appliedMigrations(handle: DatabaseHandle) {
+  const result = await handle.db.execute(sql`SELECT "name" FROM "_actionbridge_migrations"`);
+  return new Set(result.rows.map((row) => row.name));
+}
+
+export async function verifyMigrations(handle: DatabaseHandle): Promise<void> {
+  const applied = await appliedMigrations(handle);
+  if (migrationFiles().some((file) => !applied.has(file))) {
+    throw new Error('Required database migrations have not been applied');
+  }
+}
+
+export async function runMigrations(handle: DatabaseHandle, { requireLedger = false } = {}): Promise<string[]> {
+  // Hosted mode must already have the private schema and its migration ledger.
+  // The normal production restart path only reads that ledger.
+  if (!requireLedger) {
+    await handle.executeRawSql(`
+      CREATE TABLE IF NOT EXISTS "_actionbridge_migrations" (
+        "name" text PRIMARY KEY NOT NULL,
+        "applied_at" timestamptz DEFAULT now() NOT NULL
+      );
+    `);
+  }
+  const alreadyApplied = await appliedMigrations(handle);
   const applied: string[] = [];
-
-  const existingRows = await handle.db.execute(
-    sql`SELECT "name" FROM "_actionbridge_migrations"`
-  );
-  const alreadyApplied = new Set(
-    ((existingRows as unknown as { rows?: Array<{ name: string }> }).rows ?? []).map((r) => r.name)
-  );
-
-  for (const file of files) {
+  for (const file of migrationFiles()) {
     if (alreadyApplied.has(file)) continue;
-    const sqlContent = readFileSync(path.join(drizzleDir, file), 'utf8');
-    await handle.executeRawSql(sqlContent);
+    await handle.executeRawSql(readFileSync(path.join(migrationDirectory, file), 'utf8'));
     await handle.db.execute(
       sql`INSERT INTO "_actionbridge_migrations" ("name") VALUES (${file}) ON CONFLICT ("name") DO NOTHING`
     );
     applied.push(file);
   }
-
   return applied;
 }

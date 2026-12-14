@@ -18,12 +18,12 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
-import { ApiClientError, apiFetch, startWorkspaceReads, clearWorkspaceStartupReads, prefetchWorkspaceRoute } from '@/lib/api';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ApiClientError, apiFetch, consumeSignIn, clearWorkspaceStartupReads, prefetchWorkspaceRoute, workspaceStatusPath } from '@/lib/api';
 import { CommandPalette } from './CommandPalette';
 import { ActionBridgeLogo } from './ProviderIcon';
 import { useTheme } from './ThemeProvider';
-import { WorkspaceSnapshotProvider, type VerifiedWorkspaceUser } from './WorkspaceSnapshots';
+import { WorkspaceSnapshotProvider, type VerifiedWorkspaceUser, type WorkspaceStatus } from './WorkspaceSnapshots';
 
 export type CurrentUser = VerifiedWorkspaceUser;
 
@@ -76,12 +76,14 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [slowAuth, setSlowAuth] = useState(false);
-  const [pendingApprovals, setPendingApprovals] = useState<number | null>(null);
+  const [workspaceStatus, setWorkspaceStatus] = useState<WorkspaceStatus | null>(null);
+  const pendingApprovals = workspaceStatus?.pendingApprovals ?? null;
   const [authError, setAuthError] = useState<string | null>(null);
   const [authRetry, setAuthRetry] = useState(0);
   const [logoutError, setLogoutError] = useState(false);
   const [health, setHealth] = useState<HealthSummary | null>(null);
-  const [endpointUrl, setEndpointUrl] = useState<string | undefined>(undefined);
+  const endpointUrl = workspaceStatus?.endpoint?.url;
+  const statusVersion = useRef(0);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
@@ -105,6 +107,15 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const refreshWorkspaceStatus = useCallback(() => {
+    const version = ++statusVersion.current;
+    const signal = AbortSignal.timeout(15_000);
+    void apiFetch<WorkspaceStatus>(workspaceStatusPath, { signal })
+      .then(value => { if (statusVersion.current === version) setWorkspaceStatus(value); })
+      .catch(() => undefined);
+    void fetchGatewayHealth().then(value => { if (statusVersion.current === version) setHealth(value); });
   }, []);
 
   useEffect(() => {
@@ -134,23 +145,15 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         setSlowAuth(false);
         window.clearTimeout(slowTimer);
 
-        // Secondary metadata is not part of the session gate and must not block
-        // the next verification (including a session-rejected event).
-        const stillCurrent = () => active && version === checkVersion;
-        const metadataSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
-        void apiFetch<{ approvals: Array<{ id: string }> }>('/api/approvals?status=pending', { signal: metadataSignal })
-          .then(value => { if (stillCurrent()) setPendingApprovals(value.approvals.length); }).catch(() => undefined);
-        void fetchGatewayHealth().then(value => { if (stillCurrent()) setHealth(value); });
-        void apiFetch<{ endpoints: Array<{ url: string }> }>('/api/mcp/endpoints', { signal: metadataSignal })
-          .then(value => { if (stillCurrent()) setEndpointUrl(value.endpoints[0]?.url); }).catch(() => undefined);
+        refreshWorkspaceStatus();
       } catch (error) {
         if (!active || version !== checkVersion) return;
         if (error instanceof ApiClientError && error.status === 401) {
           verified = false;
           clearWorkspaceStartupReads();
           setUser(null);
-          setPendingApprovals(null);
-          setEndpointUrl(undefined);
+          statusVersion.current++;
+          setWorkspaceStatus(null);
           router.replace(`/auth?mode=signin&next=${encodeURIComponent(window.location.pathname)}`);
         } else if (!verified) {
           setAuthError('The session could not be verified. The server may be waking up or the connection may be slow. Try again.');
@@ -165,8 +168,18 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       if (!document.hidden && Date.now() - lastCheck >= 60_000) void load();
     }
 
-    void load();
-    startWorkspaceReads(window.location.pathname, controller.signal);
+    const justSignedIn = consumeSignIn();
+    if (!justSignedIn) void load();
+    prefetchWorkspaceRoute(window.location.pathname, controller.signal);
+    if (justSignedIn) {
+      // This identity came from the credentials POST that issued the current cookie.
+      verified = true;
+      lastCheck = Date.now();
+      setUser(justSignedIn);
+      setLoadingAuth(false);
+      window.clearTimeout(slowTimer);
+      refreshWorkspaceStatus();
+    }
     const timer = window.setInterval(refreshWhenVisible, 60_000);
     document.addEventListener('visibilitychange', refreshWhenVisible);
     window.addEventListener('focus', refreshWhenVisible);
@@ -174,6 +187,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     window.addEventListener('actionbridge:session-rejected', onRejected);
     return () => {
       active = false;
+      statusVersion.current++;
       controller.abort();
       clearWorkspaceStartupReads();
       window.clearTimeout(slowTimer);
@@ -182,7 +196,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       window.removeEventListener('focus', refreshWhenVisible);
       window.removeEventListener('actionbridge:session-rejected', onRejected);
     };
-  }, [router, authRetry]);
+  }, [router, authRetry, refreshWorkspaceStatus]);
 
   useEffect(() => {
     setMobileOpen(false);
@@ -213,6 +227,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     }
     clearIntent();
     clearWorkspaceStartupReads();
+    statusVersion.current++;
+    setWorkspaceStatus(null);
     setUser(null);
     router.replace('/auth?mode=signin');
   };
@@ -477,7 +493,11 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
         <main id="main-content" tabIndex={-1} className="ab-workspace-main ws-main mx-auto w-full min-w-0 flex-1">
           {logoutError && <div role="alert" className="ab-panel mb-4 p-3 text-sm text-rose-600 dark:text-rose-300">Sign-out request failed. Your session may still be active. <button type="button" onClick={handleLogout} className="underline">Retry sign out</button></div>}
-          {user ? <WorkspaceSnapshotProvider key={user.id} user={user}>
+          {user ? <WorkspaceSnapshotProvider key={user.id} user={user} runtime={{
+              status: workspaceStatus,
+              health: health?.status === 'ok' || health?.status === 'degraded' ? health.status : 'unavailable',
+              refresh: refreshWorkspaceStatus,
+            }}>
             <div className="ws-route-content">{children}</div>
           </WorkspaceSnapshotProvider> : <div className="ws-page space-y-4">
             <div><h1>{pageTitle}</h1><p className="mt-1 text-sm text-[var(--ab-muted-text)]">{ROUTE_DESCRIPTIONS[pathname] ?? "Personal workspace"}</p></div>
