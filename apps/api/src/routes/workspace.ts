@@ -1,0 +1,63 @@
+import { and, count, eq, gt, isNull, or, sql } from 'drizzle-orm';
+import type { FastifyInstance } from 'fastify';
+import { actionApprovals, mcpAccessTokens, mcpEndpoints, providerConnections, workflows } from '@actionbridge/db';
+import { hasRequiredScopes } from '@actionbridge/providers';
+import { requireSession } from '../auth.js';
+import type { ApiContext } from '../context.js';
+
+export async function registerWorkspaceRoutes(app: FastifyInstance, ctx: ApiContext) {
+  app.get('/api/workspace/status', async (request, reply) => {
+    const { user } = await requireSession(request, ctx.db);
+    const [endpoints, approvals] = await Promise.all([
+      ctx.db.select({ enabled: mcpEndpoints.enabled }).from(mcpEndpoints)
+        .where(eq(mcpEndpoints.userId, user.id)).limit(1),
+      ctx.db.select({ count: count() }).from(actionApprovals).where(and(
+        eq(actionApprovals.userId, user.id), eq(actionApprovals.status, 'pending'),
+        gt(actionApprovals.expiresAt, new Date()),
+      )),
+    ]);
+    const endpoint = endpoints[0];
+    return reply.header('Cache-Control', 'private, no-store').send({
+      endpoint: endpoint ? { enabled: endpoint.enabled, url: `${ctx.getApiBaseUrl()}/mcp` } : null,
+      pendingApprovals: approvals[0]?.count ?? 0,
+    });
+  });
+
+  app.get('/api/workspace/overview', async (request, reply) => {
+    const { user } = await requireSession(request, ctx.db);
+    const [connections, tokens, workflowCounts] = await Promise.all([
+      ctx.db.select({
+        provider: providerConnections.provider, status: providerConnections.status,
+        scopes: providerConnections.scopes, externalAccountName: providerConnections.externalAccountName,
+        lastErrorMessage: providerConnections.lastErrorMessage,
+      }).from(providerConnections).where(eq(providerConnections.userId, user.id)),
+      ctx.db.select({ count: count() }).from(mcpAccessTokens).where(and(
+        eq(mcpAccessTokens.userId, user.id), isNull(mcpAccessTokens.revokedAt),
+        or(isNull(mcpAccessTokens.expiresAt), gt(mcpAccessTokens.expiresAt, new Date())),
+      )),
+      ctx.db.select({
+        total: count(),
+        active: sql<number>`count(*) filter (where ${workflows.enabled} and not ${workflows.paused})`.mapWith(Number),
+      }).from(workflows).where(eq(workflows.userId, user.id)),
+    ]);
+    const byProvider = new Map(connections.map((connection) => [connection.provider, connection]));
+    const integrations = ctx.registry.listProviders().map((provider) => {
+      const connection = byProvider.get(provider.id);
+      const toolsAvailableCount = connection?.status === 'connected'
+        ? ctx.registry.listTools(provider.id).filter((tool) => hasRequiredScopes(tool, connection.scopes).ok).length
+        : 0;
+      return {
+        provider: provider.id, displayName: provider.displayName, toolsAvailableCount,
+        connection: {
+          status: connection?.status ?? 'disconnected',
+          externalAccountName: connection?.externalAccountName ?? null,
+          lastErrorMessage: connection?.lastErrorMessage ?? null,
+        },
+      };
+    });
+    return reply.header('Cache-Control', 'private, no-store').send({
+      integrations, activeTokens: tokens[0]?.count ?? 0,
+      workflows: workflowCounts[0] ?? { active: 0, total: 0 },
+    });
+  });
+}

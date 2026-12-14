@@ -12,6 +12,7 @@ export async function registerActivityRoutes(app: FastifyInstance, ctx: ApiConte
       status?: string;
       source?: string;
       toolName?: string;
+      view?: 'summary';
       q?: string;
       limit?: string;
       offset?: string;
@@ -56,8 +57,10 @@ export async function registerActivityRoutes(app: FastifyInstance, ctx: ApiConte
         actionType: executionLogs.actionType,
         status: executionLogs.status,
         durationMs: executionLogs.durationMs,
-        requestSummary: executionLogs.requestSummary,
-        responseSummary: executionLogs.responseSummary,
+        ...(query.view !== 'summary' && {
+          requestSummary: executionLogs.requestSummary,
+          responseSummary: executionLogs.responseSummary,
+        }),
         errorCode: executionLogs.errorCode,
         safeErrorMessage: executionLogs.safeErrorMessage,
         approvalId: executionLogs.approvalId,

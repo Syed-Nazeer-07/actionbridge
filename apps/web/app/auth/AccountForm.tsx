@@ -4,7 +4,7 @@ import { ArrowRight, Eye, EyeOff, LoaderCircle, LockKeyhole } from 'lucide-react
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AuthFrame } from '@/components/AuthFrame';
-import { ApiClientError, apiFetch } from '@/lib/api';
+import { ApiClientError, apiFetch, prefetchWorkspaceRoute, rememberSignIn, type VerifiedWorkspaceUser } from '@/lib/api';
 
 const DASHBOARD_PATHS = new Set(['/overview','/integrations','/mcp','/explorer','/approvals','/workflows','/activity','/settings','/oauth/consent']);
 
@@ -79,12 +79,14 @@ export function AccountForm({ initialQuery }: { initialQuery: AuthQuery }) {
     setSubmitting(true);
     setError(null);
     try {
-      await apiFetch(signup ? '/api/auth/register' : '/api/auth/login', {
+      const result = await apiFetch<{ user: VerifiedWorkspaceUser; csrfToken: string }>(signup ? '/api/auth/register' : '/api/auth/login', {
         method:'POST',
         body:JSON.stringify(signup ? { name:name.trim(), email:email.trim(), password } : { email:email.trim(), password }),
       });
       setPassword('');
       setShowPassword(false);
+      rememberSignIn(result);
+      prefetchWorkspaceRoute(destination.split(/[?#]/, 1)[0]);
       router.replace(destination);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Unable to connect. Please try again.');

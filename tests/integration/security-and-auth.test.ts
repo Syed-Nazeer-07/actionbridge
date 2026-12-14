@@ -102,6 +102,38 @@ describe('Security, Authentication, Encryption, SSRF & Tenant Isolation', () => 
     expect([...media.bytes]).toEqual([1, 2, 3]);
   });
 
+  it('keeps the compact workspace endpoints private and tenant-scoped', async () => {
+    const bundle = await createTestServer();
+    try {
+      for (const path of ['/api/workspace/status', '/api/workspace/overview']) {
+        const anonymous = await fetch(bundle.baseUrl + path);
+        expect(anonymous.status).toBe(401);
+      }
+      const alice = await registerTestUser(bundle.baseUrl, {
+        email: 'summary-alice@actionbridge.dev', name: 'Alice', password: 'StrongPassword123!',
+      });
+      const bob = await registerTestUser(bundle.baseUrl, {
+        email: 'summary-bob@actionbridge.dev', name: 'Bob', password: 'StrongPassword123!',
+      });
+      const created = await fetch(bundle.baseUrl + '/api/workflows', {
+        method: 'POST',
+        headers: { Cookie: alice.cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': alice.csrfToken },
+        body: JSON.stringify({
+          name: 'Private workflow', triggerType: 'manual',
+          steps: [{ id: 'format', name: 'Format', type: 'transform', outputTemplate: { message: 'test' } }],
+        }),
+      });
+      expect(created.status).toBe(201);
+      const aliceView = await fetch(bundle.baseUrl + '/api/workspace/overview', { headers: { Cookie: alice.cookie } });
+      const bobView = await fetch(bundle.baseUrl + '/api/workspace/overview', { headers: { Cookie: bob.cookie } });
+      expect(aliceView.headers.get('cache-control')).toBe('private, no-store');
+      expect(await aliceView.json()).toMatchObject({ workflows: { active: 1, total: 1 } });
+      expect(await bobView.json()).toMatchObject({ workflows: { active: 0, total: 0 } });
+    } finally {
+      await bundle.close();
+    }
+  });
+
   it('supports auth, CSRF protection, session revocation, key rotation, tenant isolation, and cascade delete', async () => {
     let revokedUpstreamCalled = false;
     const mockFetch: typeof fetch = async (input) => {

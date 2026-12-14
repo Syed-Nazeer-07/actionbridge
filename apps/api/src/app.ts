@@ -21,6 +21,7 @@ import { registerIntegrationRoutes } from './routes/integrations.js';
 import { registerMcpRoutes } from './routes/mcp.js';
 import { registerToolRoutes } from './routes/tools.js';
 import { registerWebhookRoutes } from './routes/webhooks.js';
+import { registerWorkspaceRoutes } from './routes/workspace.js';
 import { registerWorkflowRoutes } from './routes/workflows.js';
 
 export interface CreateApiServerOptions {
@@ -46,8 +47,24 @@ export async function createApiServer(
     options.queueDriver ?? (env.QUEUE_DRIVER === 'memory' ? 'memory' : 'redis');
 
   const dbHandle = options.dbHandle ?? (await createDatabase(env.DATABASE_URL));
-  if (!options.dbHandle) {
-    await runMigrations(dbHandle);
+  const redisConn = queueDriver === 'redis' ? new Redis(env.REDIS_URL ?? 'redis://127.0.0.1:6379', {
+    maxRetriesPerRequest: 1,
+    enableOfflineQueue: false,
+    lazyConnect: true,
+    connectTimeout: 2000,
+  }) : null;
+  // Redis affects worker dispatch and health reporting. HTTP startup only
+  // needs the database, which persists workflow runs for durable dispatch.
+  redisConn?.on('error', () => undefined);
+  void redisConn?.connect().catch(() => undefined);
+  try {
+    if (!options.dbHandle) {
+      await runMigrations(dbHandle, { requireLedger: env.ACTIONBRIDGE_PRIVATE_SCHEMA === '1' });
+    }
+  } catch (error) {
+    redisConn?.disconnect();
+    await dbHandle.close().catch(() => undefined);
+    throw error;
   }
 
   const keyring = parseKeyringFromEnv(env);
@@ -66,23 +83,6 @@ export async function createApiServer(
     toolEngine,
   });
   const metrics = new MetricsCollector();
-
-  let redisConn: Redis | null = null;
-
-  if (queueDriver === 'redis') {
-    const redisUrl = env.REDIS_URL ?? 'redis://127.0.0.1:6379';
-    redisConn = new Redis(redisUrl, {
-      maxRetriesPerRequest: 1,
-      enableOfflineQueue: false,
-      lazyConnect: true,
-      connectTimeout: 2000,
-    });
-    try {
-      await redisConn.connect();
-    } catch {
-      // Keep redisConn reference so /health honestly reports Redis disconnected
-    }
-  }
 
   let dynamicPortBaseUrl: string | null = null;
 
@@ -238,6 +238,7 @@ export async function createApiServer(
   await registerToolRoutes(app, ctx);
   await registerApprovalRoutes(app, ctx);
   await registerActivityRoutes(app, ctx);
+  await registerWorkspaceRoutes(app, ctx);
   await registerWorkflowRoutes(app, ctx);
   await registerWebhookRoutes(app, ctx);
 

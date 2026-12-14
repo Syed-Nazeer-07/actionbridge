@@ -638,6 +638,42 @@ test('interactive controls use pointer cursors without mislabeling text inputs o
 });
 
 
+test('sign-in handoff and overview use compact reads while a secondary request fails', async ({page}) => {
+  await page.goto('/auth?mode=signup');
+  await page.getByLabel('Full name').fill('Overview performance');
+  await page.getByLabel('Email address').fill('overview-perf-'+Date.now()+'@actionbridge.dev');
+  await page.locator('#reg-password').fill('OverviewPerformance123!');
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let failActivity = true;
+  await page.route('**/api/activity?limit=12&view=summary', async route => {
+    if (!failActivity) return route.continue();
+    await gate;
+    await route.fulfill({ status: 503, json: { error: { message: 'Recent activity unavailable' } } });
+  });
+  const requests: string[] = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith('/api/')) requests.push(path);
+  });
+  try {
+    await page.getByRole('button', { name: 'Create account', exact: true }).click();
+    const metrics = page.getByRole('region', { name: 'Workspace metrics' });
+    await expect(metrics.getByText('0 / 5', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Recent executions' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'No executions yet' })).toHaveCount(0);
+    expect(requests.filter(path => path === '/api/workspace/overview')).toHaveLength(1);
+    expect(requests.filter(path => path === '/api/workspace/status')).toHaveLength(1);
+    expect(requests).not.toContain('/api/auth/me');
+    expect(requests).not.toContain('/api/mcp/tokens');
+  } finally { release(); }
+  const activity = page.getByRole('region', { name: 'Recent executions' });
+  await expect(activity.getByRole('alert')).toHaveText(/Recent activity unavailable/);
+  failActivity = false;
+  await activity.getByRole('button', { name: 'Retry' }).click();
+  await expect(activity.getByRole('heading', { name: 'No executions yet' })).toBeVisible();
+});
+
 test('settings renders verified profile while the first session list is delayed after reload', async ({page})=>{
   await page.goto('/auth?mode=signup&next=%2Fsettings');
   await page.getByLabel('Full name').fill('Settings Review');

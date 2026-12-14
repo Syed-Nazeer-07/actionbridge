@@ -3,8 +3,7 @@ import type { ApiContext } from '../context.js';
 
 export async function registerHealthRoutes(app: FastifyInstance, ctx: ApiContext) {
   app.get('/health', async (_request, reply) => {
-    const db = await ctx.dbHandle.healthCheck();
-    const queue = await ctx.checkQueueHealth();
+    const [db, queue] = await Promise.all([ctx.dbHandle.healthCheck(), ctx.checkQueueHealth()]);
     const ok = db.ok && (queue.driver === 'memory' || queue.ok);
 
     return reply.code(ok ? 200 : 503).send({
