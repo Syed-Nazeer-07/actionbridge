@@ -1,84 +1,95 @@
-function matchField(expr: string, value: number, min: number, max: number): boolean {
-  const parts = expr.split(',').map((s) => s.trim());
-  for (const part of parts) {
-    if (part === '*') return true;
+// Numeric five-field UTC cron. Preserve ActionBridge's existing AND semantics
+// for day-of-month and day-of-week (Sunday = 0).
+const MINUTE = 60_000;
+const bounds = [[0,59],[0,23],[1,31],[1,12],[0,6]] as const;
+type CronFields = [number[], number[], number[], number[], number[]];
 
-    const [rangePart, stepStr] = part.split('/');
-    const step = stepStr ? Number(stepStr) : 1;
-    if (!Number.isInteger(step) || step < 1) return false;
-
-    if (rangePart === '*') {
-      if ((value - min) % step === 0) return true;
-      continue;
-    }
-
-    if (rangePart && rangePart.includes('-')) {
-      const [startStr, endStr] = rangePart.split('-');
-      const start = Number(startStr);
-      const end = Number(endStr);
-      if (
-        Number.isInteger(start) &&
-        Number.isInteger(end) &&
-        value >= Math.max(min, start) &&
-        value <= Math.min(max, end) &&
-        (value - start) % step === 0
-      ) {
-        return true;
+function parseCron(expr: string): CronFields | null {
+  if (typeof expr !== 'string' || expr.length > 512) return null;
+  const fields = expr.trim().split(/\s+/);
+  if (fields.length !== 5) return null;
+  const parsed: number[][] = [];
+  for (const [index, field] of fields.entries()) {
+    const [min,max] = bounds[index]!;
+    const values = new Set<number>();
+    for (const part of field.split(',')) {
+      const match = /^(\*|\d{1,2}(?:-\d{1,2})?)(?:\/(\d{1,2}))?$/.exec(part);
+      if (!match) return null;
+      const base = match[1]!;
+      const step = match[2] === undefined ? 1 : Number(match[2]);
+      if (!Number.isInteger(step) || step < 1 || step > max-min+1) return null;
+      let lo = min, hi = max;
+      if (base !== '*') {
+        const [a,b] = base.split('-').map(Number);
+        lo = a!;
+        hi = b ?? lo;
+        if (b === undefined && match[2] !== undefined) return null;
       }
-      continue;
+      if (lo < min || hi > max || lo > hi) return null;
+      for (let n = lo; n <= hi; n += step) values.add(n);
     }
-
-    const exact = Number(rangePart);
-    if (Number.isInteger(exact) && exact === value) {
-      return true;
-    }
+    if (!values.size) return null;
+    parsed.push([...values].sort((a,b)=>a-b));
   }
-  return false;
+  return parsed as CronFields;
 }
 
 export function isValidCronExpression(expr: string): boolean {
-  const fields = expr.trim().split(/\s+/);
-  return fields.length === 5;
+  return parseCron(expr) !== null;
+}
+
+function matches(fields: CronFields, date: Date): boolean {
+  return fields[0].includes(date.getUTCMinutes()) &&
+    fields[1].includes(date.getUTCHours()) &&
+    fields[2].includes(date.getUTCDate()) &&
+    fields[3].includes(date.getUTCMonth()+1) &&
+    fields[4].includes(date.getUTCDay());
 }
 
 export function matchesCronExpression(expr: string, date: Date): boolean {
-  const fields = expr.trim().split(/\s+/);
-  if (fields.length !== 5) return false;
-  const [minExpr, hourExpr, domExpr, monthExpr, dowExpr] = fields as [
-    string,
-    string,
-    string,
-    string,
-    string,
-  ];
+  const fields = parseCron(expr);
+  return fields !== null && matches(fields,date);
+}
 
-  const minute = date.getUTCMinutes();
-  const hour = date.getUTCHours();
-  const dom = date.getUTCDate();
-  const month = date.getUTCMonth() + 1;
-  const dow = date.getUTCDay();
-
-  return (
-    matchField(minExpr, minute, 0, 59) &&
-    matchField(hourExpr, hour, 0, 23) &&
-    matchField(domExpr, dom, 1, 31) &&
-    matchField(monthExpr, month, 1, 12) &&
-    matchField(dowExpr, dow, 0, 6)
-  );
+function next(fields: CronFields, from: Date): Date | null {
+  const after = Math.floor(from.getTime()/MINUTE)*MINUTE + MINUTE;
+  if (!Number.isFinite(after)) return null;
+  const day = new Date(after);
+  day.setUTCHours(0,0,0,0);
+  // Search by day rather than minute; covers leap dates and rare schedules.
+  for (let i=0; i<366*8; i++,day.setUTCDate(day.getUTCDate()+1)) {
+    if (!fields[2].includes(day.getUTCDate()) || !fields[3].includes(day.getUTCMonth()+1) || !fields[4].includes(day.getUTCDay())) continue;
+    for (const hour of fields[1]) for (const minute of fields[0]) {
+      const value = day.getTime() + (hour*60+minute)*MINUTE;
+      if (value >= after) return new Date(value);
+    }
+  }
+  return null;
 }
 
 export function computeNextRunAt(expr: string, fromDate: Date = new Date()): Date | null {
-  if (!isValidCronExpression(expr)) return null;
-  const cursor = new Date(fromDate.getTime());
-  cursor.setUTCSeconds(0, 0);
-  cursor.setUTCMinutes(cursor.getUTCMinutes() + 1);
+  const fields = parseCron(expr);
+  return fields ? next(fields,fromDate) : null;
+}
 
-  // Search up to 31 days ahead (44,640 minutes)
-  for (let i = 0; i < 44_640; i++) {
-    if (matchesCronExpression(expr, cursor)) {
-      return cursor;
-    }
-    cursor.setUTCMinutes(cursor.getUTCMinutes() + 1);
+export const MISSED_SCHEDULE_POLICIES = ['skip','run_latest','catch_up'] as const;
+export type MissedSchedulePolicy = typeof MISSED_SCHEDULE_POLICIES[number];
+
+/** Cursor points to the first unprocessed occurrence. No historical replay by
+ * default. Explicit catch-up considers only the previous 24 hours and at most
+ * 10 most recent matching minutes. Older/excess occurrences are skipped. */
+export function planScheduledOccurrences(expr: string, cursor: Date | null, now: Date, policy: MissedSchedulePolicy) {
+  const fields = parseCron(expr);
+  if (!fields || !Number.isFinite(now.getTime())) return null;
+  const current = Math.floor(now.getTime()/MINUTE)*MINUTE;
+  if (cursor && cursor.getTime() > current) return null;
+  const due: Date[] = [];
+  // Missing cursors (legacy or newly initialized) never backfill.
+  const earliest = policy === 'skip' || !cursor ? current : Math.max(current-24*60*MINUTE, cursor.getTime());
+  const limit = policy === 'catch_up' ? 10 : 1;
+  for (let t=current; t>=earliest && due.length<limit; t-=MINUTE) {
+    const date = new Date(t);
+    if (matches(fields,date)) due.push(date);
   }
-  return null;
+  return { due: due.reverse(), nextRunAt: next(fields,new Date(current)) };
 }
