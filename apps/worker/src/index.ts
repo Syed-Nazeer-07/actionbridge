@@ -48,7 +48,7 @@ async function main() {
 
   const shutdown = async (signal: string) => {
     logger.info({ signal }, 'Shutting down ActionBridge worker');
-    scheduler.stop();
+    await scheduler.stop();
     await dispatcher.stop();
     await queueManager.close();
     await dbHandle.close();
