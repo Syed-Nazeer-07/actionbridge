@@ -746,3 +746,72 @@ test('first visit prefetches workflows on sidebar intent and keeps real controls
   await expect(page.getByRole('region',{name:'Workflow library'})).toBeVisible();
   await expect(page.getByText('Loading workspace data…',{exact:true})).toHaveCount(0);
 });
+
+
+test('authenticated homepage handoff verifies identity only once', async ({page}) => {
+  await page.goto('/auth?mode=signup');
+  await page.locator('#reg-name').fill('Handoff Review');
+  await page.locator('#reg-email').fill('handoff-'+Date.now()+'@actionbridge.dev');
+  await page.locator('#reg-password').fill('HandoffReview123!');
+  await page.getByRole('button',{name:'Create account',exact:true}).click();
+  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 5',{exact:true})).toBeVisible();
+  let checks = 0;
+  page.on('request',request=>{ if(new URL(request.url()).pathname==='/api/auth/me') checks++; });
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/overview$/);
+  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 5',{exact:true})).toBeVisible();
+  expect(checks).toBe(1);
+});
+
+test('measure hard loads and warm navigation across every workspace route', async ({page}, testInfo) => {
+  await page.setViewportSize({width:1440,height:900});
+  await page.goto('/auth?mode=signup');
+  await page.locator('#reg-name').fill('Benchmark Review');
+  await page.locator('#reg-email').fill('benchmark-'+Date.now()+'@actionbridge.dev');
+  await page.locator('#reg-password').fill('BenchmarkReview123!');
+  await page.getByRole('button',{name:'Create account',exact:true}).click();
+  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 5',{exact:true})).toBeVisible();
+  const routes = [
+    {path:'/overview',label:'Overview',heading:'Overview',api:'/api/workspace/overview'},
+    {path:'/integrations',label:'Integrations',heading:'Integrations',api:'/api/integrations'},
+    {path:'/mcp',label:'MCP Server',heading:'MCP Server',api:'/api/mcp/endpoints'},
+    {path:'/explorer',label:'Tool Explorer',heading:'Tool Explorer',api:'/api/tools'},
+    {path:'/workflows',label:'Workflows',heading:'Workflows',api:'/api/workflows'},
+    {path:'/approvals',label:'Approvals',heading:'Action Approvals',api:'/api/approvals'},
+    {path:'/activity',label:'Activity',heading:'Activity Log',api:'/api/activity'},
+    {path:'/settings',label:'Settings',heading:'Settings',api:'/api/auth/sessions'},
+  ];
+  const results: Array<Record<string,string|number>> = [];
+  for (const item of routes) {
+    const started = performance.now();
+    const data = page.waitForResponse(response=>new URL(response.url()).pathname===item.api && response.ok());
+    const identity = page.waitForResponse(response=>new URL(response.url()).pathname==='/api/auth/me' && response.ok());
+    await page.goto(item.path,{waitUntil:'domcontentloaded'});
+    await expect(page.getByRole('heading',{name:item.heading,exact:true})).toBeVisible();
+    const headingMs = Math.round(performance.now()-started);
+    await Promise.all([data,identity]);
+    await expect(page.getByRole('button',{name:'Sign out'})).toBeVisible();
+    results.push({mode:'hard document load',route:item.path,headingMs,verifiedDataMs:Math.round(performance.now()-started)});
+  }
+  let documentRequests=0;
+  let sessionChecks=0;
+  page.on('request',request=>{
+    if(request.resourceType()==='document') documentRequests++;
+    if(new URL(request.url()).pathname==='/api/auth/me') sessionChecks++;
+  });
+  for (const item of routes) {
+    const started=performance.now();
+    await page.getByRole('navigation',{name:'Primary Navigation'}).getByRole('link',{name:item.label,exact:true}).click();
+    await expect(page).toHaveURL(new RegExp(item.path+'$'));
+    await expect(page.getByRole('heading',{name:item.heading,exact:true})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Sign out'})).toBeVisible();
+    await expect(page.getByText('Verifying session...',{exact:true})).toHaveCount(0);
+    await expect(page.getByText('Loading workspace data…',{exact:true})).toHaveCount(0);
+    results.push({mode:'warm shell navigation',route:item.path,headingMs:Math.round(performance.now()-started)});
+  }
+  expect(documentRequests).toBe(0);
+  expect(sessionChecks).toBe(0);
+  const report=JSON.stringify({environment:'CI production build; local API, not hosted cold start',results},null,2);
+  await testInfo.attach('workspace-performance.json',{body:report,contentType:'application/json'});
+  console.log('WORKSPACE_BENCHMARK '+JSON.stringify(results));
+});
