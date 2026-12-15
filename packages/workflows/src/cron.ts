@@ -18,7 +18,7 @@ function parseCron(expr: string): CronFields | null {
       const base = match[1]!;
       const step = match[2] === undefined ? 1 : Number(match[2]);
       if (!Number.isInteger(step) || step < 1 || step > max-min+1) return null;
-      let lo = min, hi = max;
+      let lo: number = min, hi: number = max;
       if (base !== '*') {
         const [a,b] = base.split('-').map(Number);
         lo = a!;
