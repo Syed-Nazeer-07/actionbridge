@@ -1,104 +1,68 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull, lte, or } from 'drizzle-orm';
 import { workflows, type AppDatabase } from '@actionbridge/db';
-import { matchesCronExpression, type WorkflowEngine } from '@actionbridge/workflows';
+import type { WorkflowEngine } from '@actionbridge/workflows';
 import type { Logger } from 'pino';
 import type { WorkflowQueueManager } from './queue.js';
 
 export class WorkflowScheduler {
-  private readonly db: AppDatabase;
-  private readonly workflowEngine: WorkflowEngine;
-  private readonly queueManager: WorkflowQueueManager;
-  private readonly logger: Logger;
   private timer: NodeJS.Timeout | null = null;
-  private runningSweep = false;
+  private sweep: Promise<number> | null = null;
+  private stopping = false;
 
-  constructor(options: {
+  constructor(private readonly options: {
     db: AppDatabase;
     workflowEngine: WorkflowEngine;
     queueManager: WorkflowQueueManager;
     logger: Logger;
-  }) {
-    this.db = options.db;
-    this.workflowEngine = options.workflowEngine;
-    this.queueManager = options.queueManager;
-    this.logger = options.logger;
-  }
+  }) {}
 
   start(intervalMs = 30_000): void {
     if (this.timer) return;
-    this.timer = setInterval(() => {
-      void this.sweepDueWorkflows(new Date());
-    }, intervalMs);
+    this.stopping = false;
+    void this.sweepDueWorkflows();
+    this.timer = setInterval(() => { void this.sweepDueWorkflows(); },intervalMs);
     this.timer.unref();
   }
 
-  stop(): void {
-    if (this.timer) {
-      clearInterval(this.timer);
-      this.timer = null;
-    }
+  async stop(): Promise<void> {
+    this.stopping = true;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    await this.sweep;
   }
 
-  async sweepDueWorkflows(now: Date = new Date()): Promise<number> {
-    if (this.runningSweep) return 0;
-    this.runningSweep = true;
+  sweepDueWorkflows(now: Date = new Date()): Promise<number> {
+    if (this.stopping) return Promise.resolve(0);
+    if (this.sweep) return this.sweep;
+    this.sweep = this.scan(now).catch(() => {
+      this.options.logger.error('Scheduled workflow sweep failed; persisted cursors will be retried.');
+      return 0;
+    }).finally(() => { this.sweep = null; });
+    return this.sweep;
+  }
+
+  private async scan(now: Date): Promise<number> {
+    const {db,workflowEngine,queueManager,logger} = this.options;
+    const current = new Date(Math.floor(now.getTime()/60_000)*60_000);
+    const scheduled = await db.select({id:workflows.id}).from(workflows).where(and(
+      eq(workflows.enabled,true),eq(workflows.paused,false),eq(workflows.triggerType,'schedule'),
+      or(isNull(workflows.nextRunAt),lte(workflows.nextRunAt,current)),
+    ));
     let enqueued = 0;
-
-    try {
-      const scheduled = await this.db
-        .select()
-        .from(workflows)
-        .where(
-          and(
-            eq(workflows.enabled, true),
-            eq(workflows.paused, false),
-            eq(workflows.triggerType, 'schedule')
-          )
-        );
-
-      const minuteBucket = now.toISOString().slice(0, 16); // YYYY-MM-DDTHH:mm
-
-      for (const wf of scheduled) {
-        const cronExpr =
-          typeof wf.triggerConfig?.cron === 'string' ? wf.triggerConfig.cron : '';
-        if (!cronExpr || !matchesCronExpression(cronExpr, now)) {
-          continue;
+    for (const wf of scheduled) {
+      if (this.stopping) break;
+      try {
+        const runs = await workflowEngine.enqueueDueScheduledRuns(wf.id,now);
+        enqueued += runs.length;
+        // In Redis mode the committed rows are dispatched independently, even
+        // when Redis is offline. Never execute provider calls in the scheduler.
+        if (!queueManager.durableDispatchEnabled) {
+          for (const run of runs) await queueManager.enqueueRun({runId:run.id,workflowId:run.workflowId,userId:run.userId});
         }
-
-        const eventId = `schedule:${wf.id}:${minuteBucket}`;
-        const { run, deduplicated } = await this.workflowEngine.enqueueRun({
-          workflow: wf,
-          triggerSource: 'schedule',
-          triggerEventId: eventId,
-          triggerPayload: {
-            scheduledAt: now.toISOString(),
-            cron: cronExpr,
-          },
-        });
-
-        if (!deduplicated) {
-          enqueued += 1;
-          // In Redis mode the durable dispatcher owns queue submission.
-          if (this.queueManager.durableDispatchEnabled) continue;
-          await this.queueManager.enqueueRun(
-            {
-              runId: run.id,
-              workflowId: wf.id,
-              userId: wf.userId,
-            },
-            {
-              maxAttempts: wf.retryPolicy?.maxAttempts,
-              backoffMs: wf.retryPolicy?.backoffMs,
-            }
-          );
-        }
+      } catch {
+        logger.warn({workflowId:wf.id},'Scheduled workflow processing deferred.');
       }
-    } catch (err) {
-      this.logger.error({ err }, 'Scheduled workflow sweep failed');
-    } finally {
-      this.runningSweep = false;
     }
-
     return enqueued;
   }
 }
