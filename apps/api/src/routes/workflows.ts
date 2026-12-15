@@ -8,6 +8,7 @@ import {
   evaluateConditions,
   resolveTemplateValue,
   isValidCronExpression,
+  MISSED_SCHEDULE_POLICIES,
   WORKFLOW_TEMPLATES,
 } from '@actionbridge/workflows';
 import { getAllowedOrigins, requireSession, verifyCsrfRequest } from '../auth.js';
@@ -98,6 +99,19 @@ function validateSteps(steps: z.infer<typeof workflowStepSchema>[], ctx: ApiCont
       throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Workflow action mappings cannot set internal execution metadata.' });
     }
   }
+}
+
+function validateSchedule(config: Record<string, unknown>): Date {
+  const cron = config.cron;
+  if (typeof cron !== 'string' || !isValidCronExpression(cron)) {
+    throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Schedule requires a valid numeric five-field UTC cron expression.'});
+  }
+  if (config.missedPolicy !== undefined && !MISSED_SCHEDULE_POLICIES.some(policy => policy === config.missedPolicy)) {
+    throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Missed schedule policy must be skip, run_latest, or catch_up.'});
+  }
+  const next = computeNextRunAt(cron);
+  if (!next) throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Cron expression has no supported future occurrence.'});
+  return next;
 }
 
 export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiContext) {
@@ -191,15 +205,7 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
 
     let nextRunAt: Date | null = null;
     if (parsed.data.triggerType === 'schedule') {
-      const cron = String(parsed.data.triggerConfig?.cron ?? '');
-      if (!isValidCronExpression(cron)) {
-        throw new AppError({
-          code: 'VALIDATION_ERROR',
-          statusCode: 400,
-          safeMessage: 'Schedule trigger requires a valid 5-field cron expression in triggerConfig.cron.',
-        });
-      }
-      nextRunAt = computeNextRunAt(cron);
+      nextRunAt = validateSchedule(parsed.data.triggerConfig);
     }
 
     const [created] = await ctx.db
@@ -253,20 +259,16 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
 
     const nextTriggerType = parsed.data.triggerType ?? existing.triggerType;
     const nextTriggerConfig = parsed.data.triggerConfig ?? existing.triggerConfig;
-    let nextRunAt = existing.nextRunAt;
+    // Reset the cursor only on changes that authorize a new execution
+    // definition or resume the schedule. Metadata-only patches must not
+    // overwrite a cursor advanced concurrently by the worker.
+    const resetSchedule = parsed.data.triggerType !== undefined || parsed.data.triggerConfig !== undefined ||
+      parsed.data.steps !== undefined || parsed.data.retryPolicy !== undefined ||
+      (parsed.data.paused === false && existing.paused) || (parsed.data.enabled === true && !existing.enabled);
+    let nextRunAt: Date | null | undefined;
     if (nextTriggerType === 'schedule') {
-      const cron = String(nextTriggerConfig?.cron ?? '');
-      if (!isValidCronExpression(cron)) {
-        throw new AppError({
-          code: 'VALIDATION_ERROR',
-          statusCode: 400,
-          safeMessage: 'Invalid 5-field cron expression.',
-        });
-      }
-      if (parsed.data.triggerType !== undefined || parsed.data.triggerConfig !== undefined || parsed.data.paused === false || parsed.data.enabled === true || !existing.nextRunAt) nextRunAt = computeNextRunAt(cron);
-    } else {
-      nextRunAt = null;
-    }
+      if (resetSchedule) nextRunAt = validateSchedule(nextTriggerConfig);
+    } else if (resetSchedule) nextRunAt = null;
 
     const [updated] = await ctx.db
       .update(workflows)
@@ -281,7 +283,7 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
           : {}),
         ...(parsed.data.steps !== undefined ? { steps: parsed.data.steps } : {}),
         ...(parsed.data.retryPolicy !== undefined ? { retryPolicy: parsed.data.retryPolicy } : {}),
-        nextRunAt,
+        ...(nextRunAt !== undefined ? { nextRunAt } : {}),
         updatedAt: new Date(),
       })
       .where(and(eq(workflows.id, id), eq(workflows.userId, auth.user.id)))
