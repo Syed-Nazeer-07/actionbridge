@@ -9,7 +9,7 @@ import { BridgePreview } from '@/components/BridgePreview';
 import { LandingFeatures } from '@/components/LandingFeatures';
 import { ClientGateway, GettingStarted, IntegrationCatalog, WorkflowScenarios } from '@/components/LandingProductSections';
 import { useTheme } from '@/components/ThemeProvider';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, rememberSignIn, prefetchWorkspaceRoute, type VerifiedWorkspaceUser } from '@/lib/api';
 
 const providers = [
   ['github','GitHub'], ['slack','Slack'], ['notion','Notion'],
@@ -21,8 +21,18 @@ export default function HomePage() {
   const { theme, toggleTheme } = useTheme();
   useEffect(() => {
     let active = true;
-    apiFetch('/api/auth/me').then(() => { if (active) router.replace('/overview'); }).catch(() => undefined);
-    return () => { active = false; };
+    const controller = new AbortController();
+    // A successful /me response already verifies the current session. Hand it
+    // off to the dashboard just like a successful credentials sign-in.
+    apiFetch<{ user: VerifiedWorkspaceUser; csrfToken: string }>('/api/auth/me', {
+      cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
+    }).then(result => {
+      if (!active || controller.signal.aborted) return;
+      rememberSignIn(result);
+      prefetchWorkspaceRoute('/overview');
+      router.replace('/overview');
+    }).catch(() => undefined);
+    return () => { active = false; controller.abort(); };
   }, [router]);
   return (
     <div className="ab-marketing ab-simple ab-product-led min-h-screen">

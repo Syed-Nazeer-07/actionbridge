@@ -77,3 +77,9 @@ node --env-file=.env apps/api/dist/index.js
 In another terminal, run `npm run dev:web`. The API applies migrations at startup. Do not start a separate worker against the embedded database. For scheduled or durable background execution, use PostgreSQL and Redis with the full-stack deployment instead.
 
 The example environment file contains placeholders only. Replace the all-zero key before startup. Google account sign-in is configured separately from provider integrations; the Docker Compose environment currently does not forward its dedicated variables, so use the hosted or explicit Node environment configuration for that feature.
+
+### Measuring workspace performance
+
+The API startup log now reports `processToEntryMs` (Node bootstrap and static imports), `serverSetupMs` (application initialization), `listenMs`, and `processToReadyMs`. Compare these with the hosted launcher's startup duration; neither measures the platform's complete wake and request-routing delay.
+
+The browser suite emits `WORKSPACE_BENCHMARK` and attaches a JSON report measuring hard document loads (heading and verified primary API response) and warm shell navigation across all eight workspace routes. These local production-build results are not hosted cold-start benchmarks. Compare like-for-like runs and record network conditions; do not infer an end-to-end latency guarantee from database or API timings. The test also verifies that warm sidebar navigation causes no new document request or session verification.
