@@ -57,7 +57,7 @@ export class WorkflowScheduler {
         // In Redis mode the committed rows are dispatched independently, even
         // when Redis is offline. Never execute provider calls in the scheduler.
         if (!queueManager.durableDispatchEnabled) {
-          for (const run of runs) await queueManager.enqueueRun({runId:run.id,workflowId:run.workflowId,userId:run.userId});
+          for (const {run,retryPolicy} of runs) await queueManager.enqueueRun({runId:run.id,workflowId:run.workflowId,userId:run.userId},retryPolicy);
         }
       } catch {
         logger.warn({workflowId:wf.id},'Scheduled workflow processing deferred.');
