@@ -56,8 +56,8 @@ function next(fields: CronFields, from: Date): Date | null {
   if (!Number.isFinite(after)) return null;
   const day = new Date(after);
   day.setUTCHours(0,0,0,0);
-  // Search by day rather than minute; covers leap dates and rare schedules.
-  for (let i=0; i<366*8; i++,day.setUTCDate(day.getUTCDate()+1)) {
+  // Search by day rather than minute; covers leap dates with weekday restrictions and rare schedules.
+  for (let i=0; i<366*32; i++,day.setUTCDate(day.getUTCDate()+1)) {
     if (!fields[2].includes(day.getUTCDate()) || !fields[3].includes(day.getUTCMonth()+1) || !fields[4].includes(day.getUTCDay())) continue;
     for (const hour of fields[1]) for (const minute of fields[0]) {
       const value = day.getTime() + (hour*60+minute)*MINUTE;
