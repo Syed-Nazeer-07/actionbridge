@@ -68,6 +68,8 @@ jobs:
         run: node --check scripts/start-hosted.mjs
       - name: Build all workspaces
         run: npm run build
+      - name: Benchmark hosted module imports
+        run: node scripts/prepare-hosted-cache.mjs
       - name: Typecheck
         run: npm run typecheck
       - name: Integration tests

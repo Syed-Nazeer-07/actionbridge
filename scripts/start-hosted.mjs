@@ -39,6 +39,21 @@ process.env.QUEUE_DRIVER = 'redis';
 process.env.HOST = '0.0.0.0';
 if (process.env.RENDER_EXTERNAL_URL) process.env.API_BASE_URL = process.env.RENDER_EXTERNAL_URL;
 
+// Only use a build-prepared cache when its benchmark justified the cost.
+const cacheDir = fileURLToPath(new URL('../apps/api/dist/.hosted-compile-cache/', import.meta.url));
+if (!process.env.NODE_COMPILE_CACHE && process.env.NODE_DISABLE_COMPILE_CACHE !== '1') {
+  try {
+    const prepared = JSON.parse(readFileSync(new URL('../apps/api/dist/.hosted-compile-cache/prepared.json', import.meta.url), 'utf8'));
+    if (prepared.node === process.version && prepared.platform === process.platform && prepared.arch === process.arch) {
+      process.env.NODE_COMPILE_CACHE = cacheDir;
+      process.env.NODE_COMPILE_CACHE_PORTABLE = '1';
+      console.info('Using build-prepared Node compile cache.');
+    }
+  } catch {
+    // Missing, unreadable or incompatible cache: Node loads modules normally.
+  }
+}
+
 const children = [];
 let stopping = false;
 let stopCode = 0;
