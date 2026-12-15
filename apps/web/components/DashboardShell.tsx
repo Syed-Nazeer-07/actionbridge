@@ -81,6 +81,9 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const [authError, setAuthError] = useState<string | null>(null);
   const [authRetry, setAuthRetry] = useState(0);
   const [logoutError, setLogoutError] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const signingOutRef = useRef(false);
+  const sessionGeneration = useRef(0);
   const [health, setHealth] = useState<HealthSummary | null>(null);
   const endpointUrl = workspaceStatus?.endpoint?.url;
   const statusVersion = useRef(0);
@@ -122,22 +125,24 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     let active = true;
     let verified = false;
     let checking = false;
+    let retryRejected = false;
     let lastCheck = 0;
     let checkVersion = 0;
     const controller = new AbortController();
     const slowTimer = window.setTimeout(() => { if (active && !verified) setSlowAuth(true); }, 4000);
 
     async function load() {
-      if (checking) return;
+      if (checking || signingOutRef.current) return;
       checking = true;
       lastCheck = Date.now();
       const version = ++checkVersion;
+      const generation = sessionGeneration.current;
       try {
         const me = await apiFetch<{ user: CurrentUser; defaultEndpoint?: { id: string } | null }>('/api/auth/me', {
           cache: 'no-store',
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
         });
-        if (!active || version !== checkVersion) return;
+        if (!active || version !== checkVersion || generation !== sessionGeneration.current || signingOutRef.current) return;
         verified = true;
         setUser(me.user);
         setAuthError(null);
@@ -147,7 +152,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
         refreshWorkspaceStatus();
       } catch (error) {
-        if (!active || version !== checkVersion) return;
+        if (!active || version !== checkVersion || generation !== sessionGeneration.current || signingOutRef.current) return;
         if (error instanceof ApiClientError && error.status === 401) {
           verified = false;
           clearWorkspaceStartupReads();
@@ -160,7 +165,10 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         }
       } finally {
         checking = false;
-        if (active) setLoadingAuth(false);
+        if (active && retryRejected && !signingOutRef.current) {
+          retryRejected = false;
+          void load();
+        } else if (active && generation === sessionGeneration.current && !signingOutRef.current) setLoadingAuth(false);
       }
     }
 
@@ -172,7 +180,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     if (!justSignedIn) void load();
     prefetchWorkspaceRoute(window.location.pathname, controller.signal);
     if (justSignedIn) {
-      // This identity came from the credentials POST that issued the current cookie.
+      // This identity came from a successful authenticated response for the current cookie.
       verified = true;
       lastCheck = Date.now();
       setUser(justSignedIn);
@@ -183,7 +191,21 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     const timer = window.setInterval(refreshWhenVisible, 60_000);
     document.addEventListener('visibilitychange', refreshWhenVisible);
     window.addEventListener('focus', refreshWhenVisible);
-    function onRejected() { clearWorkspaceStartupReads(); void load(); }
+    function onRejected() {
+      if (signingOutRef.current) return;
+      clearWorkspaceStartupReads();
+      // If a check is already in flight, invalidate its result and repeat
+      // after it settles. A rejected session must not restore stale identity.
+      if (checking) {
+        sessionGeneration.current++;
+        verified = false;
+        setUser(null);
+        setLoadingAuth(true);
+        statusVersion.current++;
+        setWorkspaceStatus(null);
+        retryRejected = true;
+      } else void load();
+    }
     window.addEventListener('actionbridge:session-rejected', onRejected);
     return () => {
       active = false;
@@ -219,9 +241,16 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   }, [mobileOpen]);
 
   const handleLogout = async () => {
+    if (signingOutRef.current) return;
+    signingOutRef.current = true;
+    setSigningOut(true);
+    sessionGeneration.current++;
+    setLogoutError(false);
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch {
+      signingOutRef.current = false;
+      setSigningOut(false);
       setLogoutError(true);
       return;
     }
@@ -390,6 +419,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={handleLogout}
+              disabled={signingOut}
               aria-label="Sign out"
               title="Sign out"
               className="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:text-zinc-400 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
@@ -492,7 +522,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         </header>
 
         <main id="main-content" tabIndex={-1} className="ab-workspace-main ws-main mx-auto w-full min-w-0 flex-1">
-          {logoutError && <div role="alert" className="ab-panel mb-4 p-3 text-sm text-rose-600 dark:text-rose-300">Sign-out request failed. Your session may still be active. <button type="button" onClick={handleLogout} className="underline">Retry sign out</button></div>}
+          {logoutError && <div role="alert" className="ab-panel mb-4 p-3 text-sm text-rose-600 dark:text-rose-300">Sign-out request failed. Your session may still be active. <button type="button" onClick={handleLogout} disabled={signingOut} className="underline">Retry sign out</button></div>}
           {user ? <WorkspaceSnapshotProvider key={user.id} user={user} runtime={{
               status: workspaceStatus,
               health: health?.status === 'ok' || health?.status === 'degraded' ? health.status : 'unavailable',
