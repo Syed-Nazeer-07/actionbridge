@@ -76,7 +76,7 @@ export class WorkflowEngine {
   // Lock the definition, create durable event records and advance the cursor
   // in one transaction. A failed transaction leaves the old cursor available
   // for recovery; stable event IDs prevent duplicates after an uncertain commit.
-  async enqueueDueScheduledRuns(workflowId: string, now: Date): Promise<WorkflowRunRow[]> {
+  async enqueueDueScheduledRuns(workflowId: string, now: Date): Promise<Array<{run: WorkflowRunRow; retryPolicy: WorkflowRow['retryPolicy']}>> {
     return this.db.transaction(async (tx) => {
       const [wf] = await tx.select().from(workflows).where(eq(workflows.id,workflowId)).for('update').limit(1);
       if (!wf || !wf.enabled || wf.paused || wf.triggerType !== 'schedule') return [];
@@ -86,7 +86,7 @@ export class WorkflowEngine {
       const policy: MissedSchedulePolicy = requested === 'run_latest' || requested === 'catch_up' ? requested : 'skip';
       const plan = planScheduledOccurrences(cron,wf.nextRunAt,now,policy);
       if (!plan || !plan.nextRunAt) return [];
-      const created: WorkflowRunRow[] = [];
+      const created: Array<{run: WorkflowRunRow; retryPolicy: WorkflowRow['retryPolicy']}> = [];
       for (const occurrence of plan.due) {
         const scheduledAt = occurrence.toISOString();
         const [run] = await tx.insert(workflowRuns).values({
@@ -99,7 +99,7 @@ export class WorkflowEngine {
           status: 'queued',
           attempt: 0,
         }).onConflictDoNothing({target:[workflowRuns.workflowId,workflowRuns.triggerEventId]}).returning();
-        if (run) created.push(run);
+        if (run) created.push({run,retryPolicy:wf.retryPolicy});
       }
       await tx.update(workflows).set({nextRunAt:plan.nextRunAt}).where(eq(workflows.id,wf.id));
       return created;
