@@ -14,6 +14,7 @@ import {
 } from '@actionbridge/shared';
 import { evaluateConditions } from './conditions.js';
 import { resolveTemplateValue } from './template.js';
+import { planScheduledOccurrences, type MissedSchedulePolicy } from './cron.js';
 
 export type WorkflowRow = typeof workflows.$inferSelect;
 export type WorkflowRunRow = typeof workflowRuns.$inferSelect;
@@ -70,6 +71,39 @@ export class WorkflowEngine {
       if (existing) return { run: existing, deduplicated: true };
     }
     throw new AppError({ code: 'IDEMPOTENCY_CONFLICT', statusCode: 409, safeMessage: 'Run could not be enqueued.' });
+  }
+
+  // Lock the definition, create durable event records and advance the cursor
+  // in one transaction. A failed transaction leaves the old cursor available
+  // for recovery; stable event IDs prevent duplicates after an uncertain commit.
+  async enqueueDueScheduledRuns(workflowId: string, now: Date): Promise<WorkflowRunRow[]> {
+    return this.db.transaction(async (tx) => {
+      const [wf] = await tx.select().from(workflows).where(eq(workflows.id,workflowId)).for('update').limit(1);
+      if (!wf || !wf.enabled || wf.paused || wf.triggerType !== 'schedule') return [];
+      const cron = wf.triggerConfig?.cron;
+      if (typeof cron !== 'string') return [];
+      const requested = wf.triggerConfig?.missedPolicy;
+      const policy: MissedSchedulePolicy = requested === 'run_latest' || requested === 'catch_up' ? requested : 'skip';
+      const plan = planScheduledOccurrences(cron,wf.nextRunAt,now,policy);
+      if (!plan || !plan.nextRunAt) return [];
+      const created: WorkflowRunRow[] = [];
+      for (const occurrence of plan.due) {
+        const scheduledAt = occurrence.toISOString();
+        const [run] = await tx.insert(workflowRuns).values({
+          workflowId: wf.id,
+          userId: wf.userId,
+          triggerSource: 'schedule',
+          triggerEventId: 'schedule:' + wf.id + ':' + scheduledAt.slice(0,16),
+          triggerPayload: { scheduledAt, cron, schedulingDelayMs: Math.max(0,now.getTime()-occurrence.getTime()), missedPolicy: policy },
+          definitionHash: definitionHash(wf),
+          status: 'queued',
+          attempt: 0,
+        }).onConflictDoNothing({target:[workflowRuns.workflowId,workflowRuns.triggerEventId]}).returning();
+        if (run) created.push(run);
+      }
+      await tx.update(workflows).set({nextRunAt:plan.nextRunAt}).where(eq(workflows.id,wf.id));
+      return created;
+    });
   }
 
   async executeRun(runId: string): Promise<WorkflowExecutionResult> {
