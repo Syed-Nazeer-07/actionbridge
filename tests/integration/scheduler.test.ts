@@ -38,7 +38,7 @@ async function exerciseDurableCursor(databaseUrl?: string) {
   const db = bundle.dbHandle.db;
   const engine = bundle.server.ctx.workflowEngine;
   const logger = pino({level:'silent'});
-  const queue = new WorkflowQueueManager({driver:'redis',workflowEngine:engine,logger});
+  const queue = new WorkflowQueueManager({driver:'redis',redisUrl:process.env.ACTIONBRIDGE_TEST_REDIS_URL,workflowEngine:engine,logger});
   const scheduler = new WorkflowScheduler({db,workflowEngine:engine,queueManager:queue,logger});
   let userId: string | undefined;
   try {
@@ -86,6 +86,21 @@ async function exerciseDurableCursor(databaseUrl?: string) {
     const metadata=await fetch(bundle.baseUrl+'/api/workflows/'+workflow.id,{method:'PATCH',headers,body:JSON.stringify({name:'Renamed schedule'})});
     expect(metadata.status).toBe(200);
     expect((await metadata.json() as {workflow:{nextRunAt:string}}).workflow.nextRunAt).toBe(resumedBody.workflow.nextRunAt);
+    // Exercise an actual Redis-backed scheduled run, but only with a newly
+    // authorized definition and a harmless transform in the disposable DB.
+    if (databaseUrl) {
+      const live = await create('* * * * *');
+      expect(live.status).toBe(201);
+      const {workflow: current} = await live.json() as {workflow:{id:string}};
+      const minute = new Date(Math.floor(Date.now()/60_000)*60_000);
+      await db.update(workflows).set({nextRunAt:minute}).where(eq(workflows.id,current.id));
+      const due = await engine.enqueueDueScheduledRuns(current.id,minute);
+      expect(due).toHaveLength(1);
+      await queue.startWorker();
+      await queue.enqueueRun({runId:due[0]!.run.id,workflowId:current.id,userId:user.userId},due[0]!.retryPolicy);
+      await expect.poll(async()=>(await db.select().from(workflowRuns).where(eq(workflowRuns.id,due[0]!.run.id)))[0]?.status,{timeout:15_000}).toBe('succeeded');
+      expect(await engine.enqueueDueScheduledRuns(current.id,minute)).toHaveLength(0);
+    }
   } finally {
     await scheduler.stop();
     if(userId) await db.delete(users).where(eq(users.id,userId));
