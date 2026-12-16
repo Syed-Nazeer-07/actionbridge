@@ -10,10 +10,11 @@ function ConsentBody() {
   const router = useRouter();
   const params = useSearchParams();
   type ConsentInfo = {email:string;clientName:string;clientId:string;redirectUri:string;resource:string;scope:string;endpointName:string};
-  const [info,setInfo] = useState<ConsentInfo|null>(null);
+  const [verified,setVerified] = useState<{query:string;info:ConsentInfo}|null>(null);
   const [error,setError] = useState<string|null>(null);
   const [submitting,setSubmitting] = useState(false);
   const query = params.toString();
+  const info = verified?.query === query ? verified.info : null;
   function consentBody() {
     const q = new URLSearchParams(query);
     return JSON.stringify({
@@ -26,10 +27,10 @@ function ConsentBody() {
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    setInfo(null);
+    setVerified(null);
     setError(null);
     apiFetch<ConsentInfo>('/api/mcp/oauth/consent-info',{method:'POST',body:consentBody(),signal:controller.signal})
-      .then(result=>{if(active)setInfo(result);})
+      .then(result=>{if(active)setVerified({query,info:result});})
       .catch(err=>{
         if(!active) return;
         if(err instanceof ApiClientError && err.status === 401) {
