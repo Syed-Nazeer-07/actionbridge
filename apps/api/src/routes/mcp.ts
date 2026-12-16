@@ -174,7 +174,7 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
 
   app.post('/api/mcp/oauth/consent-info', async (request,reply) => {
     const {auth,data,client,scopes,resource,endpoint} = await validateConsent(request);
-    return reply.send({email:auth.user.email,clientName:client.clientName,clientId:client.clientId,redirectUri:data.redirect_uri,resource,scope:scopes.join(' '),endpointName:endpoint.name});
+    return reply.header('Cache-Control','no-store').send({email:auth.user.email,clientName:client.clientName,clientId:client.clientId,redirectUri:data.redirect_uri,resource,scope:scopes.join(' '),endpointName:endpoint.name});
   });
 
   app.post('/api/mcp/oauth/deny', async (request,reply) => {
@@ -228,7 +228,7 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
         apiBaseUrl: origin,
         tokenTtlHours: Number(ctx.env.MCP_ACCESS_TOKEN_TTL_HOURS ?? '24'),
       });
-      return reply.send(tokens);
+      return reply.header('Cache-Control','no-store').header('Pragma','no-cache').send(tokens);
     } catch (err) {
       return reply.code(400).send({
         error: 'invalid_grant',
