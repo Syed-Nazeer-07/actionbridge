@@ -260,37 +260,30 @@ export async function exchangeMcpAuthorizationCode(
     });
   }
 
-  const consumed = await db
-    .update(mcpOauthCodes)
-    .set({ consumedAt: now })
-    .where(
-      and(
-        eq(mcpOauthCodes.id, record.id),
-        isNull(mcpOauthCodes.consumedAt),
-        gt(mcpOauthCodes.expiresAt, now)
-      )
-    )
-    .returning({ id: mcpOauthCodes.id });
-
-  if (consumed.length === 0) {
-    throw new AppError({
-      code: 'UNAUTHORIZED',
-      statusCode: 400,
-      safeMessage: 'Authorization code has already been consumed.',
-    });
+  const resourceUrl = new URL(record.resource);
+  const issuer = new URL(params.apiBaseUrl).origin;
+  if (resourceUrl.origin !== issuer || resourceUrl.username || resourceUrl.password || record.resource.includes('?') || record.resource.includes('#')) {
+    throw new AppError({code:'UNAUTHORIZED',statusCode:400,safeMessage:'Authorization code resource does not belong to this issuer.'});
   }
 
-  const [endpoint] = await db
-    .select()
-    .from(mcpEndpoints)
-    .where(eq(mcpEndpoints.id, record.endpointId))
-    .limit(1);
+  // Bind the token to an enabled endpoint still owned by the consenting user.
+  const [endpoint] = await db.select().from(mcpEndpoints).where(and(
+    eq(mcpEndpoints.id,record.endpointId),eq(mcpEndpoints.userId,record.userId),eq(mcpEndpoints.enabled,true),
+  )).limit(1);
+  if (!endpoint || (resourceUrl.pathname !== '/mcp' && resourceUrl.pathname !== '/mcp/'+endpoint.slug)) {
+    throw new AppError({code:'UNAUTHORIZED',statusCode:400,safeMessage:'Authorization code endpoint is unavailable.'});
+  }
+
+  const consumed = await db.update(mcpOauthCodes).set({consumedAt:now}).where(and(
+    eq(mcpOauthCodes.id,record.id),isNull(mcpOauthCodes.consumedAt),gt(mcpOauthCodes.expiresAt,now),
+  )).returning({id:mcpOauthCodes.id});
+  if (!consumed.length) {
+    throw new AppError({code:'UNAUTHORIZED',statusCode:400,safeMessage:'Authorization code has already been consumed.'});
+  }
 
   const ttlHours = params.tokenTtlHours ?? 24;
   const expiresAt = new Date(Date.now() + ttlHours * 3600_000);
   const rawToken = generateRandomToken('ab_mcp_', 32);
-  const issuer = params.apiBaseUrl.replace(/\/$/, '');
-
   await db.insert(mcpAccessTokens).values({
     userId: record.userId,
     endpointId: record.endpointId,
