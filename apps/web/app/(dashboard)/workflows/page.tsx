@@ -137,6 +137,11 @@ export default function WorkflowsPage() {
     'manual' | 'schedule' | 'webhook_github' | 'webhook_slack'
   >('manual');
   const [triggerConfigJson, setTriggerConfigJson] = useState('{}');
+  let scheduleConfig: Record<string, unknown> | null = null;
+  try {
+    const value: unknown = JSON.parse(triggerConfigJson);
+    if (value && typeof value === 'object' && !Array.isArray(value)) scheduleConfig = value as Record<string, unknown>;
+  } catch { /* Keep invalid JSON visible for the user to correct. */ }
   const [stepsJson, setStepsJson] = useState(
     JSON.stringify(
       [
@@ -617,6 +622,18 @@ export default function WorkflowsPage() {
                 className="mt-1.5 w-full rounded-xl border border-zinc-300 bg-zinc-950 p-3 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-500 dark:border-zinc-700"
               />
             </div>
+            {triggerType === 'schedule' && <div className="ab-panel space-y-2 p-3">
+              <label htmlFor="missed-schedule-policy" className="block text-xs font-medium">Missed scheduled occurrences (UTC)</label>
+              <select id="missed-schedule-policy" value={String(scheduleConfig?.missedPolicy ?? 'skip')} disabled={!scheduleConfig}
+                onChange={event=>{ if (scheduleConfig) { setTriggerConfigJson(JSON.stringify({...scheduleConfig,missedPolicy:event.target.value},null,2)); setDraftChanged(true); } }}
+                className="w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700">
+                <option value="skip">Skip missed occurrences (default)</option>
+                <option value="run_latest">Run latest missed occurrence</option>
+                <option value="catch_up">Catch up to 10 recent occurrences</option>
+              </select>
+              <p className="text-xs text-[var(--ab-muted-text)]">Cron uses UTC. Recovery is limited to the previous 24 hours and can run late after server sleep. Opt in only if delayed execution is acceptable, including any authorized external writes. Paused or disabled schedules do not backfill when resumed.</p>
+              {!scheduleConfig && <p className="text-xs text-[var(--ab-muted-text)]">Correct the trigger configuration JSON to change this policy.</p>}
+            </div>}
             <WorkflowStepEditor value={stepsJson} onChange={(value) => { setStepsJson(value); setDraftChanged(true); }} trigger={TRIGGER_LABELS[triggerType] ?? triggerType} />
           </div>
 
