@@ -6,7 +6,6 @@ import { z } from 'zod';
 import {
   mcpAccessTokens,
   mcpEndpoints,
-  mcpOauthClients,
   providerConnections,
   toolPolicies,
 } from '@actionbridge/db';
@@ -16,7 +15,7 @@ import {
   createActionBridgeMcpHandler,
   exchangeMcpAuthorizationCode,
   issueMcpAuthorizationCode,
-  isValidRedirectUri,
+  validateRegisteredMcpClient,
   mintPersonalMcpToken,
   normalizeResourceUri,
   registerDynamicOAuthClient,
@@ -27,17 +26,26 @@ import { AppError, hashToken, PROVIDER_IDS } from '@actionbridge/shared';
 import { getAllowedOrigins, requireSession, verifyCsrfRequest } from '../auth.js';
 import type { ApiContext } from '../context.js';
 
-function resolveRequestOrigin(request: FastifyRequest, fallbackBaseUrl: string): string {
-  const host = request.headers.host;
-  if (!host) return fallbackBaseUrl.replace(/\/$/, '');
+function resolveRequestOrigin(request: FastifyRequest, ctx: ApiContext): string {
+  const fallback = new URL(ctx.getApiBaseUrl()).origin;
+  const allowed = new Set([fallback,new URL(ctx.getAppBaseUrl()).origin]);
   const protoHeader = request.headers['x-forwarded-proto'];
-  const proto =
-    typeof protoHeader === 'string'
-      ? protoHeader.split(',')[0]!.trim()
-      : fallbackBaseUrl.startsWith('https://')
-        ? 'https'
-        : 'http';
-  return `${proto}://${host}`;
+  const proto = typeof protoHeader === 'string' ? protoHeader.split(',')[0]!.trim() : new URL(fallback).protocol.slice(0,-1);
+  const candidate = proto + '://' + request.headers.host;
+  return allowed.has(candidate) ? candidate : fallback;
+}
+
+function validateResource(raw: string, ctx: ApiContext): string {
+  let url: URL;
+  try { url = new URL(raw); } catch {
+    throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Invalid MCP resource.'});
+  }
+  const allowed = [new URL(ctx.getApiBaseUrl()).origin,new URL(ctx.getAppBaseUrl()).origin];
+  if (!allowed.includes(url.origin) || url.username || url.password || raw.includes('?') || raw.includes('#') ||
+      !/^\/mcp(?:\/[A-Za-z0-9_-]+)?\/?$/.test(url.pathname)) {
+    throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Resource must identify an ActionBridge MCP endpoint.'});
+  }
+  return normalizeResourceUri(raw);
 }
 
 const createTokenSchema = z.object({
@@ -63,13 +71,13 @@ const patchToolPolicySchema = z.object({
 });
 
 const oauthApproveSchema = z.object({
-  client_id: z.string().min(1),
-  redirect_uri: z.string().url(),
-  code_challenge: z.string().min(10),
+  client_id: z.string().min(1).max(256),
+  redirect_uri: z.string().max(2048).url(),
+  code_challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
   code_challenge_method: z.literal('S256'),
-  resource: z.string().url().optional(),
-  scope: z.string().default('mcp:tools'),
-  state: z.string().optional(),
+  resource: z.string().max(2048).url().optional(),
+  scope: z.string().max(256).default('mcp:tools'),
+  state: z.string().max(2048).optional(),
   endpointId: z.string().uuid().optional(),
 });
 
@@ -92,166 +100,104 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
 
   // --- RFC 9728 Protected Resource Metadata ---
   app.get('/.well-known/oauth-protected-resource', async (request, reply) => {
-    const origin = resolveRequestOrigin(request, ctx.getApiBaseUrl());
+    const origin = resolveRequestOrigin(request, ctx);
     return reply.send(buildProtectedResourceMetadata(origin));
   });
 
   app.get('/.well-known/oauth-protected-resource/mcp', async (request, reply) => {
-    const origin = resolveRequestOrigin(request, ctx.getApiBaseUrl());
+    const origin = resolveRequestOrigin(request, ctx);
     return reply.send(buildProtectedResourceMetadata(origin));
   });
 
   app.get('/.well-known/oauth-protected-resource/mcp/:slug', async (request, reply) => {
-    const origin = resolveRequestOrigin(request, ctx.getApiBaseUrl());
+    const origin = resolveRequestOrigin(request, ctx);
     const { slug } = request.params as { slug: string };
     return reply.send(buildProtectedResourceMetadata(origin, slug));
   });
 
   // --- RFC 8414 Authorization Server Metadata ---
   app.get('/.well-known/oauth-authorization-server', async (request, reply) => {
-    const origin = resolveRequestOrigin(request, ctx.getApiBaseUrl());
+    const origin = resolveRequestOrigin(request, ctx);
     return reply.send(buildAuthorizationServerMetadata(origin));
   });
 
   // --- RFC 7591 Dynamic Client Registration ---
   app.post('/oauth/register', async (request, reply) => {
-    const body = (request.body ?? {}) as {
-      client_name?: string;
-      redirect_uris?: string[];
-      grant_types?: string[];
-      scope?: string;
-    };
-    const registered = await registerDynamicOAuthClient(ctx.db, {
-      client_name: body.client_name,
-      redirect_uris: body.redirect_uris ?? [],
-      grant_types: body.grant_types,
-      scope: body.scope,
-    });
+    const parsed = z.object({
+      client_name:z.string().trim().max(120).optional(),
+      redirect_uris:z.array(z.string().max(2048)).min(1).max(10),
+      grant_types:z.array(z.literal('authorization_code')).length(1).optional(),
+      response_types:z.array(z.literal('code')).length(1).optional(),
+      token_endpoint_auth_method:z.literal('none').optional(),
+      scope:z.string().max(256).optional(),
+    }).safeParse(request.body);
+    if (!parsed.success) throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Invalid public OAuth client registration.'});
+    const registered = await registerDynamicOAuthClient(ctx.db,parsed.data);
     return reply.code(201).send(registered);
   });
 
   // --- OAuth 2.1 Authorization Endpoint (redirects to browser consent screen) ---
   app.get('/oauth/authorize', async (request, reply) => {
-    const q = request.query as Record<string, string | undefined>;
-    if (!q.client_id || !q.redirect_uri || q.response_type !== 'code') {
-      throw new AppError({
-        code: 'VALIDATION_ERROR',
-        statusCode: 400,
-        safeMessage: 'Missing client_id, redirect_uri, or response_type=code.',
-      });
-    }
-
-    if (!isValidRedirectUri(q.redirect_uri)) {
-      throw new AppError({
-        code: 'VALIDATION_ERROR',
-        statusCode: 400,
-        safeMessage: 'Invalid redirect_uri.',
-      });
-    }
-
-    if (q.code_challenge_method !== 'S256' || !q.code_challenge) {
-      throw new AppError({
-        code: 'VALIDATION_ERROR',
-        statusCode: 400,
-        safeMessage: 'PKCE S256 code_challenge is required.',
-      });
-    }
-
-    const [client] = await ctx.db
-      .select()
-      .from(mcpOauthClients)
-      .where(eq(mcpOauthClients.clientId, q.client_id))
-      .limit(1);
-
-    if (client && !client.redirectUris.includes(q.redirect_uri)) {
-      throw new AppError({
-        code: 'VALIDATION_ERROR',
-        statusCode: 400,
-        safeMessage: 'redirect_uri is not registered for this client_id.',
-      });
-    }
-
-    const origin = resolveRequestOrigin(request, ctx.getApiBaseUrl());
+    const parsed = oauthApproveSchema.extend({response_type:z.literal('code')}).safeParse(request.query);
+    if (!parsed.success) throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Invalid OAuth authorization request.'});
+    const q = parsed.data;
+    const {client,scopes} = await validateRegisteredMcpClient(ctx.db,q.client_id,q.redirect_uri,q.scope,q.code_challenge);
+    const origin = resolveRequestOrigin(request,ctx);
+    const resource = validateResource(q.resource ?? origin+'/mcp',ctx);
+    if (new URL(resource).origin !== origin) throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Resource origin must match the authorization server.'});
     const qs = new URLSearchParams({
-      client_id: q.client_id,
-      client_name: client?.clientName ?? 'MCP Client',
-      redirect_uri: q.redirect_uri,
-      code_challenge: q.code_challenge,
-      code_challenge_method: 'S256',
-      resource: q.resource ?? `${origin}/mcp`,
-      scope: q.scope ?? 'mcp:tools',
-      ...(q.state ? { state: q.state } : {}),
+      client_id:q.client_id, client_name:client.clientName, redirect_uri:q.redirect_uri,
+      code_challenge:q.code_challenge, code_challenge_method:'S256', resource,
+      scope:scopes.join(' '), ...(q.state ? {state:q.state}:{}),
     });
-
     return reply.redirect(`${ctx.getAppBaseUrl()}/oauth/consent?${qs.toString()}`);
   });
 
-  // --- Consent approval POST from logged-in user ---
-  app.post('/api/mcp/oauth/approve', async (request, reply) => {
-    const auth = await requireSession(request, ctx.db);
-    verifyCsrfRequest(request, auth.session, allowedOrigins);
-
+  // Every consent decision (including denial) revalidates the registered
+  // client, exact redirect, requested scopes, and account-owned resource.
+  async function validateConsent(request: FastifyRequest) {
+    const auth = await requireSession(request,ctx.db);
+    verifyCsrfRequest(request,auth.session,allowedOrigins);
     const parsed = oauthApproveSchema.safeParse(request.body);
-    if (!parsed.success) {
-      throw new AppError({
-        code: 'VALIDATION_ERROR',
-        statusCode: 400,
-        safeMessage: parsed.error.issues.map((i) => i.message).join('; '),
-      });
+    if (!parsed.success) throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Invalid MCP consent request.'});
+    const data = parsed.data;
+    const {client,scopes} = await validateRegisteredMcpClient(ctx.db,data.client_id,data.redirect_uri,data.scope,data.code_challenge);
+    const resource = validateResource(data.resource ?? resolveRequestOrigin(request,ctx)+'/mcp',ctx);
+    const slug = new URL(resource).pathname.split('/')[2];
+    const endpoints = await ctx.db.select().from(mcpEndpoints).where(eq(mcpEndpoints.userId,auth.user.id));
+    const endpoint = data.endpointId ? endpoints.find(e=>e.id===data.endpointId) : slug ? endpoints.find(e=>e.slug===slug) : endpoints[0];
+    if (!endpoint || !endpoint.enabled || (slug && endpoint.slug!==slug)) {
+      throw new AppError({code:'FORBIDDEN',statusCode:403,safeMessage:'Requested MCP endpoint is not available to this account.'});
     }
+    return {auth,data,client,scopes,resource,endpoint};
+  }
 
-    const [client] = await ctx.db
-      .select()
-      .from(mcpOauthClients)
-      .where(eq(mcpOauthClients.clientId, parsed.data.client_id))
-      .limit(1);
+  app.post('/api/mcp/oauth/consent-info', async (request,reply) => {
+    const {auth,data,client,scopes,resource,endpoint} = await validateConsent(request);
+    return reply.send({email:auth.user.email,clientName:client.clientName,clientId:client.clientId,redirectUri:data.redirect_uri,resource,scope:scopes.join(' '),endpointName:endpoint.name});
+  });
 
-    if (client && !client.redirectUris.includes(parsed.data.redirect_uri)) {
-      throw new AppError({
-        code: 'VALIDATION_ERROR',
-        statusCode: 400,
-        safeMessage: 'redirect_uri is not registered for this client_id.',
-      });
-    }
+  app.post('/api/mcp/oauth/deny', async (request,reply) => {
+    const {data} = await validateConsent(request);
+    const redirect = new URL(data.redirect_uri);
+    redirect.searchParams.delete('code');
+    redirect.searchParams.set('error','access_denied');
+    if (data.state) redirect.searchParams.set('state',data.state);
+    return reply.send({redirectUrl:redirect.toString()});
+  });
 
-    const endpoints = await ctx.db
-      .select()
-      .from(mcpEndpoints)
-      .where(eq(mcpEndpoints.userId, auth.user.id));
-
-    const endpoint = parsed.data.endpointId
-      ? endpoints.find((e) => e.id === parsed.data.endpointId)
-      : endpoints[0];
-
-    if (!endpoint) {
-      throw new AppError({
-        code: 'NOT_FOUND',
-        statusCode: 404,
-        safeMessage: 'No MCP endpoint found for user.',
-      });
-    }
-
-    const origin = resolveRequestOrigin(request, ctx.getApiBaseUrl());
-    const resource = parsed.data.resource ?? `${origin}/mcp`;
-
-    const code = await issueMcpAuthorizationCode(ctx.db, {
-      clientId: parsed.data.client_id,
-      userId: auth.user.id,
-      endpointId: endpoint.id,
-      redirectUri: parsed.data.redirect_uri,
-      codeChallenge: parsed.data.code_challenge,
-      codeChallengeMethod: parsed.data.code_challenge_method,
-      resource,
-      scopes: parsed.data.scope.split(/\s+/).filter(Boolean),
+  app.post('/api/mcp/oauth/approve', async (request,reply) => {
+    const {auth,data,scopes,resource,endpoint} = await validateConsent(request);
+    const code = await issueMcpAuthorizationCode(ctx.db,{
+      clientId:data.client_id,userId:auth.user.id,endpointId:endpoint.id,
+      redirectUri:data.redirect_uri,codeChallenge:data.code_challenge,codeChallengeMethod:data.code_challenge_method,
+      resource,scopes,
     });
-
-    const redirect = new URL(parsed.data.redirect_uri);
-    redirect.searchParams.set('code', code);
-    if (parsed.data.state) {
-      redirect.searchParams.set('state', parsed.data.state);
-    }
-
-    return reply.send({ redirectUrl: redirect.toString(), code });
+    const redirect = new URL(data.redirect_uri);
+    redirect.searchParams.delete('error');
+    redirect.searchParams.set('code',code);
+    if (data.state) redirect.searchParams.set('state',data.state);
+    return reply.header('Cache-Control','no-store').send({redirectUrl:redirect.toString(),code});
   });
 
   // --- OAuth 2.1 Token Exchange ---
@@ -271,14 +217,14 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
       });
     }
 
-    const origin = resolveRequestOrigin(request, ctx.getApiBaseUrl());
+    const origin = resolveRequestOrigin(request, ctx);
     try {
       const tokens = await exchangeMcpAuthorizationCode(ctx.db, {
         code: body.code,
         clientId: body.client_id,
         redirectUri: body.redirect_uri,
         codeVerifier: body.code_verifier,
-        resource: body.resource,
+        resource: body.resource === undefined ? undefined : validateResource(body.resource,ctx),
         apiBaseUrl: origin,
         tokenTtlHours: Number(ctx.env.MCP_ACCESS_TOKEN_TTL_HOURS ?? '24'),
       });
@@ -510,7 +456,7 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
       });
     }
 
-    const origin = resolveRequestOrigin(request, ctx.getApiBaseUrl());
+    const origin = resolveRequestOrigin(request, ctx);
     const { tokenRecord, rawToken } = await mintPersonalMcpToken(ctx.db, {
       userId: auth.user.id,
       endpointId: endpoint.id,
@@ -688,7 +634,7 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
     reply: FastifyReply,
     slug?: string
   ) {
-    const origin = resolveRequestOrigin(request, ctx.getApiBaseUrl());
+    const origin = resolveRequestOrigin(request, ctx);
     const resourceMetadataUrl = slug
       ? `${origin}/.well-known/oauth-protected-resource/mcp/${slug}`
       : `${origin}/.well-known/oauth-protected-resource/mcp`;
