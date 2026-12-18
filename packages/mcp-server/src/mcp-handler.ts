@@ -113,6 +113,7 @@ export function createActionBridgeMcpHandler(options: {
         hasWriteTokenScope || principal.scopes.includes('mcp:read');
 
       for (const tool of options.registry.listTools()) {
+        if (principal.allowedTools !== null && !principal.allowedTools.includes(tool.name)) continue;
         if (
           endpoint.allowedProviders.length > 0 &&
           !endpoint.allowedProviders.includes(tool.provider)
@@ -185,8 +186,6 @@ export function createActionBridgeMcpHandler(options: {
                 source: 'mcp',
                 endpointId: endpoint.id,
                 mcpTokenId: principal.tokenId,
-                mcpTokenAllowedProviders: principal.allowedProviders,
-                mcpTokenScopes: principal.scopes,
               });
 
               return {

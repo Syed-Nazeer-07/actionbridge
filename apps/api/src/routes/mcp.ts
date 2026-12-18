@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, or } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import { OAuthError, OAuthErrorCode } from '@modelcontextprotocol/server';
@@ -49,13 +49,22 @@ function validateResource(raw: string, ctx: ApiContext): string {
   return normalizeResourceUri(raw);
 }
 
+const agentToolList = z.array(z.string().min(1).max(128)).max(250).nullable();
+const agentCallLimit = z.number().int().min(1).max(300).nullable();
 const createTokenSchema = z.object({
   endpointId: z.string().uuid().optional(),
   name: z.string().trim().min(1).max(120),
   scopes: z.array(z.enum(['mcp:read', 'mcp:write', 'mcp:tools'])).default(['mcp:tools']),
   allowedProviders: z.array(z.enum(PROVIDER_IDS)).default([]),
+  allowedTools: agentToolList.default(null),
+  maxCallsPerMinute: agentCallLimit.default(null),
   expiresInDays: z.number().int().min(1).max(365).default(90),
 });
+
+const patchAgentProfileSchema = z.object({
+  allowedTools: agentToolList,
+  maxCallsPerMinute: agentCallLimit,
+}).strict();
 
 const patchEndpointSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
@@ -87,6 +96,13 @@ const CONSENT_TTL_MS = 5 * 60 * 1000;
 
 export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
   const allowedOrigins = getAllowedOrigins(ctx.env);
+  function validateAgentTools(names: string[] | null): string[] | null {
+    if (names === null) return null;
+    if (names.some(name => !ctx.registry.getTool(name))) {
+      throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Agent tool list contains an unknown tool.'});
+    }
+    return [...new Set(names)].sort();
+  }
 
   const mcpHandler = createActionBridgeMcpHandler({
     db: ctx.db,
@@ -454,6 +470,8 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
         audience: mcpAccessTokens.audience,
         scopes: mcpAccessTokens.scopes,
         allowedProviders: mcpAccessTokens.allowedProviders,
+        allowedTools: mcpAccessTokens.allowedTools,
+        maxCallsPerMinute: mcpAccessTokens.maxCallsPerMinute,
         expiresAt: mcpAccessTokens.expiresAt,
         revokedAt: mcpAccessTokens.revokedAt,
         lastUsedAt: mcpAccessTokens.lastUsedAt,
@@ -503,6 +521,8 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
       name: parsed.data.name,
       scopes: parsed.data.scopes,
       allowedProviders: parsed.data.allowedProviders,
+      allowedTools: validateAgentTools(parsed.data.allowedTools),
+      maxCallsPerMinute: parsed.data.maxCallsPerMinute,
       expiresInDays: parsed.data.expiresInDays,
       apiBaseUrl: origin,
     });
@@ -515,11 +535,33 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
         audience: tokenRecord.audience,
         scopes: tokenRecord.scopes,
         allowedProviders: tokenRecord.allowedProviders,
+        allowedTools: tokenRecord.allowedTools,
+        maxCallsPerMinute: tokenRecord.maxCallsPerMinute,
         expiresAt: tokenRecord.expiresAt,
         createdAt: tokenRecord.createdAt,
       },
       plainToken: rawToken,
     });
+  });
+
+  // Owners can tighten or edit the per-credential tool list and call cap.
+  // Scopes, provider restrictions and existing endpoint policy still apply.
+  app.patch('/api/mcp/tokens/:id/profile', async (request,reply) => {
+    const auth = await requireSession(request,ctx.db);
+    verifyCsrfRequest(request,auth.session,allowedOrigins);
+    const {id} = request.params as {id:string};
+    const parsed = patchAgentProfileSchema.safeParse(request.body);
+    if (!z.string().uuid().safeParse(id).success || !parsed.success) {
+      throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Invalid agent profile.'});
+    }
+    const allowedTools = validateAgentTools(parsed.data.allowedTools);
+    const [updated] = await ctx.db.update(mcpAccessTokens).set({
+      allowedTools,maxCallsPerMinute:parsed.data.maxCallsPerMinute,
+    }).where(and(eq(mcpAccessTokens.id,id),eq(mcpAccessTokens.userId,auth.user.id),
+      isNull(mcpAccessTokens.revokedAt),or(isNull(mcpAccessTokens.expiresAt),gt(mcpAccessTokens.expiresAt,new Date())),
+    )).returning({id:mcpAccessTokens.id,allowedTools:mcpAccessTokens.allowedTools,maxCallsPerMinute:mcpAccessTokens.maxCallsPerMinute});
+    if (!updated) throw new AppError({code:'NOT_FOUND',statusCode:404,safeMessage:'Active credential not found.'});
+    return reply.header('Cache-Control','no-store').send({profile:updated});
   });
 
   app.delete('/api/mcp/tokens/:id', async (request, reply) => {

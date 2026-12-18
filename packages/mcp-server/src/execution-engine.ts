@@ -6,6 +6,7 @@ import {
   executionLogs,
   idempotencyKeys,
   mcpEndpoints,
+  mcpAccessTokens,
   providerConnections,
   toolPolicies,
   type AppDatabase,
@@ -38,8 +39,6 @@ export interface ExecuteToolParams {
   source: ExecutionSource;
   endpointId?: string;
   mcpTokenId?: string;
-  mcpTokenAllowedProviders?: ProviderId[];
-  mcpTokenScopes?: string[];
   workflowRunId?: string;
   correlationId?: string;
   skipApprovalGate?: boolean;
@@ -225,40 +224,48 @@ export class ToolExecutionEngine {
         endpoint = defaultEp;
       }
 
-      // 2. Token-level provider and scope permissions (for MCP)
-      if (
-        params.mcpTokenAllowedProviders &&
-        params.mcpTokenAllowedProviders.length > 0 &&
-        !params.mcpTokenAllowedProviders.includes(tool.provider)
-      ) {
-        throw new AppError({
-          code: 'FORBIDDEN',
-          statusCode: 403,
-          safeMessage: `MCP token does not permit access to provider "${tool.provider}".`,
+      // 2. Re-read the credential rather than trusting a cached principal.
+      // Serialize only the short per-token rate window update, never provider I/O.
+      if (params.source === 'mcp') {
+        if (!params.mcpTokenId || !params.endpointId) {
+          throw new AppError({code:'FORBIDDEN',statusCode:403,safeMessage:'An authenticated MCP credential is required.'});
+        }
+        const tokenId = params.mcpTokenId;
+        const endpointId = params.endpointId;
+        await this.db.transaction(async (tx) => {
+          const [credential] = await tx.select().from(mcpAccessTokens).where(and(
+            eq(mcpAccessTokens.id,tokenId),eq(mcpAccessTokens.userId,params.userId),
+            eq(mcpAccessTokens.endpointId,endpointId),
+          )).for('update').limit(1);
+          const now = new Date();
+          if (!credential || credential.revokedAt || (credential.expiresAt && credential.expiresAt <= now)) {
+            throw new AppError({code:'FORBIDDEN',statusCode:403,safeMessage:'MCP credential is unavailable or expired.'});
+          }
+          if (credential.allowedProviders.length && !credential.allowedProviders.includes(tool.provider)) {
+            throw new AppError({code:'FORBIDDEN',statusCode:403,safeMessage:'Provider is not permitted for this MCP credential.'});
+          }
+          if (credential.allowedTools !== null && !credential.allowedTools.includes(tool.name)) {
+            throw new AppError({code:'FORBIDDEN',statusCode:403,safeMessage:'Tool is not permitted for this MCP credential.'});
+          }
+          const hasWrite = credential.scopes.includes('mcp:tools') || credential.scopes.includes('mcp:write');
+          const hasRead = hasWrite || credential.scopes.includes('mcp:read');
+          if (tool.actionType === 'read' ? !hasRead : !hasWrite) {
+            throw new AppError({code:'FORBIDDEN_SCOPE',statusCode:403,safeMessage:'MCP credential lacks the required scope.'});
+          }
+          if (credential.maxCallsPerMinute !== null) {
+            const oldStart = credential.rateWindowStartedAt;
+            const active = oldStart !== null && now.getTime() - oldStart.getTime() < 60_000;
+            const count = active ? credential.rateWindowCount : 0;
+            if (count >= credential.maxCallsPerMinute) {
+              const retry = Math.max(1, Math.ceil((oldStart!.getTime() + 60_000 - now.getTime()) / 1000));
+              throw new AppError({code:'RATE_LIMITED',statusCode:429,safeMessage:'Agent credential call limit reached.',retryable:true,retryAfterSeconds:retry});
+            }
+            await tx.update(mcpAccessTokens).set({
+              rateWindowStartedAt: active ? oldStart : now,
+              rateWindowCount: count + 1,
+            }).where(eq(mcpAccessTokens.id,tokenId));
+          }
         });
-      }
-
-      if (params.mcpTokenScopes && params.mcpTokenScopes.length > 0) {
-        const hasWriteScope =
-          params.mcpTokenScopes.includes('mcp:tools') ||
-          params.mcpTokenScopes.includes('mcp:write');
-        const hasReadScope =
-          hasWriteScope || params.mcpTokenScopes.includes('mcp:read');
-
-        if (tool.actionType === 'read' && !hasReadScope) {
-          throw new AppError({
-            code: 'FORBIDDEN_SCOPE',
-            statusCode: 403,
-            safeMessage: 'MCP token lacks mcp:read or mcp:tools scope.',
-          });
-        }
-        if (tool.actionType !== 'read' && !hasWriteScope) {
-          throw new AppError({
-            code: 'FORBIDDEN_SCOPE',
-            statusCode: 403,
-            safeMessage: 'MCP token is read-only (mcp:read) and cannot invoke write tools.',
-          });
-        }
       }
 
       // 3. Tool policy lookup
@@ -286,11 +293,6 @@ export class ToolExecutionEngine {
       const maxPerMinute = policy?.maxCallsPerMinute ?? 30;
       const rate = this.rateLimiter.checkAndRecord(params.userId, tool.name, maxPerMinute);
       if (!rate.allowed) {
-        await writeLog({
-          status: 'rate_limited',
-          errorCode: 'RATE_LIMITED',
-          safeErrorMessage: `Rate limit exceeded (${maxPerMinute} calls/min) for ${tool.name}.`,
-        });
         throw new AppError({
           code: 'RATE_LIMITED',
           statusCode: 429,
@@ -382,6 +384,11 @@ export class ToolExecutionEngine {
               statusCode: 403,
               safeMessage: 'Approval record not found for your account.',
             });
+          }
+
+          if (existingApproval.mcpTokenId !== (params.mcpTokenId ?? null) ||
+              (params.source === 'mcp' && existingApproval.endpointId !== params.endpointId)) {
+            throw new AppError({code:'APPROVAL_INVALID',statusCode:403,safeMessage:'Approval belongs to a different credential or endpoint.'});
           }
 
           if (existingApproval.toolName !== tool.name) {
@@ -588,10 +595,6 @@ export class ToolExecutionEngine {
       if (err instanceof AppError && err.code === 'APPROVAL_REQUIRED') {
         throw err;
       }
-      if (err instanceof AppError && err.code === 'RATE_LIMITED') {
-        throw err;
-      }
-
       const appErr =
         err instanceof AppError
           ? err
@@ -603,6 +606,7 @@ export class ToolExecutionEngine {
             });
 
       const status: ExecutionLogStatus =
+        appErr.code === 'RATE_LIMITED' ? 'rate_limited' :
         appErr.code === 'FORBIDDEN' ||
         appErr.code === 'FORBIDDEN_SCOPE' ||
         appErr.code === 'APPROVAL_INVALID'
