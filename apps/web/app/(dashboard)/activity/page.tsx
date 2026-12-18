@@ -11,6 +11,8 @@ import { apiFetch } from '@/lib/api';
 interface ExecutionLogItem {
   id: string;
   source: string;
+  agentId: string | null;
+  agentName: string | null;
   provider: string;
   toolName: string;
   actionType: string;
@@ -23,6 +25,11 @@ interface ExecutionLogItem {
   approvalId: string | null;
   correlationId: string;
   createdAt: string;
+}
+
+function executionMetadata(log:ExecutionLogItem) {
+  const {provider,toolName,source,agentId,agentName,status,durationMs,errorCode,correlationId,createdAt}=log;
+  return {provider,toolName,source,agentId:agentId??null,agentName:agentName??null,status,durationMs,errorCode,correlationId,createdAt};
 }
 
 const STATUS_BADGE: Record<string, string> = {
@@ -41,6 +48,8 @@ export default function ActivityPage() {
   const [provider, setProvider] = useState('all');
   const [status, setStatus] = useState('all');
   const [source, setSource] = useState('all');
+  const [agentId,setAgentId] = useState('all');
+  const [agents,setAgents] = useState<Array<{id:string;name:string;revokedAt:string|null}>>([]);
   const [query, setQuery] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -48,11 +57,12 @@ export default function ActivityPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const request = useRef<AbortController | null>(null);
-  const hasFilters = provider !== 'all' || status !== 'all' || source !== 'all' || query.trim() !== '';
+  const hasFilters = provider !== 'all' || status !== 'all' || source !== 'all' || agentId !== 'all' || query.trim() !== '';
   const search = new URLSearchParams({
     provider,
     status,
     source,
+    agentId,
     limit: '75',
     ...(query.trim() ? { q: query.trim() } : {}),
   }).toString();
@@ -68,9 +78,10 @@ export default function ActivityPage() {
       setLoading(!isRefresh);
       setLoadError(null);
       try {
-        const res = await apiFetch<{ logs: ExecutionLogItem[] }>(`/api/activity?${search}`, { signal: controller.signal });
+        const res = await apiFetch<{ logs: ExecutionLogItem[]; agents: Array<{id:string;name:string;revokedAt:string|null}> }>(`/api/activity?${search}`, { signal: controller.signal });
         if (!controller.signal.aborted) {
           setResult({ search, logs: res.logs });
+          setAgents(res.agents ?? []);
           if (!hasFilters) saveSnapshot(res.logs);
         }
       } catch (error) {
@@ -98,6 +109,7 @@ export default function ActivityPage() {
     setProvider('all');
     setStatus('all');
     setSource('all');
+    setAgentId('all');
     setQuery('');
   };
 
@@ -116,15 +128,22 @@ export default function ActivityPage() {
     : null;
 
   const copyExecution = async (log: ExecutionLogItem) => {
-    const { provider, toolName, source, status, durationMs, errorCode, correlationId, createdAt } = log;
     try {
-      await navigator.clipboard.writeText(JSON.stringify({
-        provider, toolName, source, status, durationMs, errorCode, correlationId, createdAt,
-      }, null, 2));
+      await navigator.clipboard.writeText(JSON.stringify(executionMetadata(log), null, 2));
       toast.success('Execution metadata copied.');
     } catch {
       toast.error('Could not copy execution metadata.');
     }
+  };
+
+  const exportLoaded = () => {
+    if (!currentLogs?.length) return;
+    const record = {schemaVersion:1,exportedAt:new Date().toISOString(),scope:'loaded filtered events',events:currentLogs.map(executionMetadata)};
+    const url = URL.createObjectURL(new Blob([JSON.stringify(record,null,2)],{type:'application/json'}));
+    const link = document.createElement('a');
+    link.href=url;link.download='actionbridge-activity-metadata.json';
+    document.body.appendChild(link);link.click();link.remove();
+    window.setTimeout(()=>URL.revokeObjectURL(url),1000);
   };
 
   return (
@@ -137,7 +156,9 @@ export default function ActivityPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" disabled={loading||refreshing||!currentLogs?.length} onClick={exportLoaded}
+            className="rounded-xl border border-zinc-200 px-3.5 py-2 text-xs font-medium hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-800 dark:hover:bg-zinc-800">Export loaded metadata</button>
           <button
             type="button"
             disabled={loading || refreshing}
@@ -165,7 +186,7 @@ export default function ActivityPage() {
             aria-label="Search execution logs"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search tool name, error code, or correlation ID..."
+            placeholder="Search tools, agents, errors or IDs..."
             className="w-full rounded-xl border border-zinc-200 bg-zinc-50/70 py-2 pr-3 pl-8 text-xs outline-none focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 dark:border-zinc-700 dark:bg-zinc-950 dark:focus:bg-zinc-950"
           />
         </div>
@@ -208,6 +229,13 @@ export default function ActivityPage() {
           <option value="mcp">mcp</option>
           <option value="explorer">explorer</option>
           <option value="workflow">workflow</option>
+        </select>
+
+        <select aria-label="Filter by agent credential" value={agentId} onChange={e=>setAgentId(e.target.value)}
+          className="max-w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs outline-none focus:border-indigo-500 dark:border-zinc-700 dark:bg-zinc-950">
+          <option value="all">All agent credentials</option>
+          {agents.map(agent=><option key={agent.id} value={agent.id}>{agent.name}{agent.revokedAt?' (revoked)':''}</option>)}
+          {agentId!=='all'&&!agents.some(agent=>agent.id===agentId)&&<option value={agentId}>Selected credential</option>}
         </select>
 
         {hasFilters && (
@@ -270,6 +298,11 @@ export default function ActivityPage() {
                       <span className="rounded-md bg-zinc-100 px-2 py-0.5 font-mono text-[11px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">
                         {log.source}
                       </span>
+                      {log.source === 'mcp' && (
+                        <span className="max-w-60 truncate rounded-md border border-zinc-200 px-2 py-0.5 text-[11px] dark:border-zinc-700">
+                          {log.agentName ?? 'Unknown credential'}
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-3 font-mono text-[11px] text-zinc-500">
@@ -291,6 +324,7 @@ export default function ActivityPage() {
                     <div id={`execution-${log.id}`} className="mt-3 min-w-0 space-y-3 border-t border-zinc-100 pt-3 dark:border-zinc-800">
                       <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-zinc-500">
                         <span>Correlation: {log.correlationId}</span>
+                        {log.agentId && <button type="button" onClick={()=>{setAgentId(log.agentId!);setSource('mcp');setExpandedId(null);}} className="rounded border border-zinc-200 px-1.5 py-0.5 text-xs dark:border-zinc-700">Filter this agent</button>}
                         <button
                           type="button"
                           onClick={() => copyCorrelation(log.correlationId)}
