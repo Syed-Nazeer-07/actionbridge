@@ -1,6 +1,6 @@
 import { pino } from 'pino';
 import { createDatabase, runMigrations, verifyMigrations } from '@actionbridge/db';
-import { ToolExecutionEngine } from '@actionbridge/mcp-server';
+import { ToolExecutionEngine } from '@actionbridge/mcp-server/execution-engine';
 import { createDefaultProviderRegistry } from '@actionbridge/providers';
 import { WorkflowEngine } from '@actionbridge/workflows';
 import { WorkflowQueueManager } from './queue.js';

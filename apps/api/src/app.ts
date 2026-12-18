@@ -5,7 +5,7 @@ import rateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { Redis } from 'ioredis';
 import { createDatabase, runMigrations, type DatabaseHandle } from '@actionbridge/db';
-import { ToolExecutionEngine } from '@actionbridge/mcp-server';
+import { ToolExecutionEngine } from '@actionbridge/mcp-server/execution-engine';
 import { createDefaultProviderRegistry, TokenManager } from '@actionbridge/providers';
 import { parseKeyringFromEnv, toSafeErrorPayload } from '@actionbridge/shared';
 import { WorkflowEngine } from '@actionbridge/workflows';
