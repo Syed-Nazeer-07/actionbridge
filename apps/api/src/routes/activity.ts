@@ -1,6 +1,8 @@
 import { and, desc, eq, ilike, or } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { executionLogs } from '@actionbridge/db';
+import { executionLogs, mcpAccessTokens } from '@actionbridge/db';
+import { AppError } from '@actionbridge/shared';
+import { z } from 'zod';
 import { requireSession } from '../auth.js';
 import type { ApiContext } from '../context.js';
 
@@ -12,6 +14,7 @@ export async function registerActivityRoutes(app: FastifyInstance, ctx: ApiConte
       status?: string;
       source?: string;
       toolName?: string;
+      agentId?: string;
       view?: 'summary';
       q?: string;
       limit?: string;
@@ -29,6 +32,12 @@ export async function registerActivityRoutes(app: FastifyInstance, ctx: ApiConte
     if (query.source && query.source !== 'all') {
       conditions.push(eq(executionLogs.source, query.source as any));
     }
+    if (query.agentId && query.agentId !== 'all') {
+      if (!z.string().uuid().safeParse(query.agentId).success) {
+        throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Invalid agent credential filter.'});
+      }
+      conditions.push(eq(mcpAccessTokens.id,query.agentId));
+    }
     if (query.toolName && query.toolName.trim()) {
       conditions.push(eq(executionLogs.toolName, query.toolName.trim()));
     }
@@ -38,19 +47,24 @@ export async function registerActivityRoutes(app: FastifyInstance, ctx: ApiConte
         or(
           ilike(executionLogs.toolName, pattern),
           ilike(executionLogs.safeErrorMessage, pattern),
+          ilike(executionLogs.errorCode, pattern),
+          ilike(mcpAccessTokens.name, pattern),
           ilike(executionLogs.correlationId, pattern)
         )!
       );
     }
 
-    const limit = Math.min(100, Math.max(1, Number(query.limit ?? 50)));
-    const offset = Math.max(0, Number(query.offset ?? 0));
+    const pagination = z.object({limit:z.coerce.number().int().min(1).max(100).default(50),offset:z.coerce.number().int().min(0).max(10000).default(0)}).safeParse({limit:query.limit,offset:query.offset});
+    if (!pagination.success) throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Invalid activity pagination.'});
+    const {limit,offset}=pagination.data;
 
     const rows = await ctx.db
       .select({
         id: executionLogs.id,
         source: executionLogs.source,
         endpointId: executionLogs.endpointId,
+        agentId: mcpAccessTokens.id,
+        agentName: mcpAccessTokens.name,
         workflowRunId: executionLogs.workflowRunId,
         provider: executionLogs.provider,
         toolName: executionLogs.toolName,
@@ -68,11 +82,17 @@ export async function registerActivityRoutes(app: FastifyInstance, ctx: ApiConte
         createdAt: executionLogs.createdAt,
       })
       .from(executionLogs)
+      .leftJoin(mcpAccessTokens,and(eq(mcpAccessTokens.id,executionLogs.mcpTokenId),eq(mcpAccessTokens.userId,executionLogs.userId)))
       .where(and(...conditions))
-      .orderBy(desc(executionLogs.createdAt))
+      .orderBy(desc(executionLogs.createdAt),desc(executionLogs.id))
       .limit(limit)
       .offset(offset);
 
-    return reply.send({ logs: rows, limit, offset });
+    // Reuse credential identities, not token prefixes or secrets. Revoked
+    // credentials remain available for historical activity filtering.
+    const agents = await ctx.db.select({id:mcpAccessTokens.id,name:mcpAccessTokens.name,revokedAt:mcpAccessTokens.revokedAt})
+      .from(mcpAccessTokens).where(eq(mcpAccessTokens.userId,auth.user.id)).orderBy(desc(mcpAccessTokens.createdAt)).limit(200);
+
+    return reply.header('Cache-Control','no-store').send({ logs: rows, agents, limit, offset });
   });
 }
