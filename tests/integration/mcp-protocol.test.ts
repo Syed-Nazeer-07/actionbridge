@@ -293,6 +293,18 @@ describe('MCP Protocol v2 (Streamable HTTP), OAuth 2.1 Discovery, Tool Filtering
       );
       expect(approveActionRes.status).toBe(200);
 
+      // A different credential belonging to the same owner cannot reuse this approval.
+      const secondAgentRes = await fetch(`${bundle.baseUrl}/api/mcp/tokens`, {
+        method:'POST',headers:consentHeaders,body:JSON.stringify({name:'Another agent',scopes:['mcp:tools'],allowedProviders:['github']}),
+      });
+      expect(secondAgentRes.status).toBe(201);
+      const secondAgent = await secondAgentRes.json() as {token:{id:string}};
+      await expect(bundle.server.ctx.toolEngine.executeTool({
+        userId:user.userId,endpointId:user.endpointId,source:'mcp',mcpTokenId:secondAgent.token.id,
+        toolName:'github_create_issue',rawArguments:{owner:'acme',repo:'demo',title:'Bug report from MCP',body:'Detailed description',_approvalId:approvalId},
+      })).rejects.toMatchObject({code:'APPROVAL_INVALID'});
+      expect(createdIssueCount).toBe(0);
+
       // Tampering arguments with valid approvalId MUST fail!
       const tamperedCall = await client.callTool({
         name: 'github_create_issue',
