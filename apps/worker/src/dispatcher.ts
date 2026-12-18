@@ -1,10 +1,10 @@
 import { and, asc, eq, gt, inArray, isNull, lt, or } from 'drizzle-orm';
-import { workflowRuns, workflows, type AppDatabase } from '@actionbridge/db';
+import { workflowRuns, workflowStepRuns, workflows, type AppDatabase } from '@actionbridge/db';
 import type { Logger } from 'pino';
 import type { WorkflowJobPayload } from './queue.js';
 
 interface DispatchQueue {
-  getJobState(runId: string): Promise<string | undefined>;
+  getJobState(runId: string, generation?: number): Promise<string | undefined>;
   enqueueRun(payload: WorkflowJobPayload, options?: { maxAttempts?: number; backoffMs?: number; backoffType?: 'fixed' | 'exponential' }): Promise<void>;
 }
 
@@ -53,7 +53,7 @@ export class DurableWorkflowDispatcher {
     this.reviewCursor = rows.length === 100 ? rows[99]?.id : undefined;
     for (const run of rows) {
       try {
-        const state = await this.queue.getJobState(run.id);
+        const state = await this.queue.getJobState(run.id,run.dispatchGeneration);
         if (state && state !== 'unknown' && state !== 'completed' && state !== 'failed') continue;
         // An old heartbeat plus a missing/terminal queue job is evidence of
         // uncertainty, not proof that an external action did not occur.
@@ -67,8 +67,23 @@ export class DurableWorkflowDispatcher {
     }
   }
 
+  private async expirePendingApprovals():Promise<void> {
+    const now = new Date();
+    const expired = await this.db.select({runId:workflowRuns.id,stepId:workflowStepRuns.id}).from(workflowRuns)
+      .innerJoin(workflowStepRuns,eq(workflowStepRuns.workflowRunId,workflowRuns.id))
+      .where(and(eq(workflowRuns.status,'awaiting_approval'),eq(workflowStepRuns.status,'awaiting_approval'),lt(workflowStepRuns.approvalExpiresAt,now))).limit(100);
+    for (const row of expired) await this.db.transaction(async tx=>{
+      const [run]=await tx.select({id:workflowRuns.id,status:workflowRuns.status}).from(workflowRuns).where(eq(workflowRuns.id,row.runId)).for('update').limit(1);
+      if (!run || run.status!=='awaiting_approval') return;
+      const [step]=await tx.update(workflowStepRuns).set({status:'approval_expired',approvalDecidedAt:now,finishedAt:now,errorMessage:'Workflow approval expired.'})
+        .where(and(eq(workflowStepRuns.id,row.stepId),eq(workflowStepRuns.status,'awaiting_approval'),lt(workflowStepRuns.approvalExpiresAt,now))).returning({id:workflowStepRuns.id});
+      if (step) await tx.update(workflowRuns).set({status:'failed',finishedAt:now,errorMessage:'Workflow approval expired.'}).where(eq(workflowRuns.id,run.id));
+    });
+  }
+
   private async scan(): Promise<number> {
     await this.quarantineInterrupted();
+    await this.expirePendingApprovals();
     const candidates = await this.db.select({ run: workflowRuns, policy: workflows.retryPolicy })
       .from(workflowRuns)
       .innerJoin(workflows, and(eq(workflowRuns.workflowId, workflows.id), eq(workflowRuns.userId, workflows.userId)))
@@ -79,7 +94,7 @@ export class DurableWorkflowDispatcher {
     let count = 0;
     for (const { run, policy } of candidates) {
       try {
-        const state = await this.queue.getJobState(run.id);
+        const state = await this.queue.getJobState(run.id,run.dispatchGeneration);
         if (state === 'completed' || state === 'failed') {
           // Do not replay a terminal queue job: its external outcome may be ambiguous.
           await this.db.update(workflowRuns).set({
@@ -89,7 +104,7 @@ export class DurableWorkflowDispatcher {
           continue;
         }
         if (state && state !== 'unknown') continue;
-        const remaining = policy.maxAttempts - run.attempt;
+        const remaining = policy.maxAttempts + run.dispatchGeneration - run.attempt;
         if (remaining <= 0) {
           await this.db.update(workflowRuns).set({
             status: 'failed', finishedAt: new Date(), errorMessage: 'Workflow retry budget exhausted.',
@@ -98,7 +113,7 @@ export class DurableWorkflowDispatcher {
         }
         // Missing queued jobs can safely be recovered. Retrying jobs have already
         // recorded an explicitly retryable failure; preserve the remaining budget.
-        await this.queue.enqueueRun({ runId: run.id, workflowId: run.workflowId, userId: run.userId }, {
+        await this.queue.enqueueRun({ runId: run.id, dispatchGeneration:run.dispatchGeneration, workflowId: run.workflowId, userId: run.userId }, {
           maxAttempts: remaining, backoffMs: policy.backoffMs, backoffType: policy.backoffType,
         });
         count += 1;

@@ -60,6 +60,11 @@ interface WorkflowRunItem {
     attempt: number;
     durationMs: number | null;
     errorMessage: string | null;
+    approvalSummary?: string | null;
+    approvalExpiresAt?: string | null;
+    approvalDecidedAt?: string | null;
+    approvalConsumedAt?: string | null;
+    inputSnapshot?: Record<string,unknown>;
   }>;
 }
 
@@ -165,6 +170,7 @@ export default function WorkflowsPage() {
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
   const [reviewConfirmed, setReviewConfirmed] = useState<Record<string, boolean>>({});
   const [reconcilingId, setReconcilingId] = useState<string | null>(null);
+  const [decidingApproval,setDecidingApproval] = useState<string|null>(null);
 
   const loadWorkflows = async (signal?: AbortSignal) => {
     const result = await apiFetch<{ workflows: WorkflowItem[] }>('/api/workflows', { signal });
@@ -352,6 +358,19 @@ export default function WorkflowsPage() {
       setError(msg);
       toast.error(msg);
     }
+  };
+
+  const decideRunApproval = async (workflowId:string,runId:string,stepId:string,decision:'approve'|'deny')=>{
+    if (decidingApproval) return;
+    if (decision==='approve' && !window.confirm('Approve this exact write once and resume the workflow? An external action may not be reversible.')) return;
+    if (decision==='deny' && !window.confirm('Decline this write and stop the remaining workflow? Previously completed actions are not undone.')) return;
+    setDecidingApproval(runId);
+    try {
+      const {run}=await apiFetch<{run:WorkflowRunItem}>(`/api/workflows/${workflowId}/runs/${runId}/approval`,{method:'POST',body:JSON.stringify({stepId,decision})});
+      toast.info(run.status==='failed'?(run.errorMessage??'Run stopped.'):run.status==='succeeded'?'Run completed.':'Approval recorded. Follow execution history.');
+      await loadRuns(workflowId,true);
+    } catch(err) {toast.error(err instanceof Error?err.message:'Could not record workflow approval.');}
+    finally {setDecidingApproval(null);}
   };
 
   const reconcileRun = async (workflowId: string, runId: string) => {
@@ -857,6 +876,21 @@ export default function WorkflowsPage() {
                               </div>
                             )}
 
+                            {run.status === 'awaiting_approval' && run.steps.filter(step=>step.status==='awaiting_approval').map(step=>(
+                              <div key={step.stepId} className="mt-3 space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
+                                <p className="font-semibold">Approval required · {step.stepId}</p>
+                                <p>{step.approvalSummary ?? 'Review the resolved action before resuming.'}</p>
+                                <p className="text-xs font-medium">Expires: {step.approvalExpiresAt?new Date(step.approvalExpiresAt).toLocaleString():'Unavailable'}</p>
+                                <details open><summary className="cursor-pointer font-medium">Resolved inputs (redacted)</summary>
+                                  <pre className="mt-2 max-h-48 overflow-auto rounded-lg bg-white p-3 text-xs dark:bg-zinc-950">{JSON.stringify(step.inputSnapshot??{},null,2)}</pre>
+                                </details>
+                                <p className="text-xs">Approval authorizes this exact write once. Declining stops remaining steps; previously completed actions are not undone.</p>
+                                <div className="flex flex-wrap gap-2">
+                                  <button type="button" disabled={decidingApproval!==null} onClick={()=>void decideRunApproval(wf.id,run.id,step.stepId,'approve')} className="rounded-lg bg-zinc-900 px-3 py-2 font-semibold text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900">Approve and resume</button>
+                                  <button type="button" disabled={decidingApproval!==null} onClick={()=>void decideRunApproval(wf.id,run.id,step.stepId,'deny')} className="rounded-lg border border-amber-400 px-3 py-2 font-medium disabled:opacity-50">Decline and stop</button>
+                                </div>
+                              </div>
+                            ))}
                             {run.status === 'needs_review' && (
                               <div className="mt-3 space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-950 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
                                 <p className="font-semibold">External effects need review</p>

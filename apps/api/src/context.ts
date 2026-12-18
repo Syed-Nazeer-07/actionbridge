@@ -29,6 +29,7 @@ export interface ApiContext {
     runId: string;
     workflowId: string;
     userId: string;
+    dispatchGeneration?: number;
     maxAttempts?: number;
     backoffMs?: number;
   }) => Promise<void>;

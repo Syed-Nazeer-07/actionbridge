@@ -103,6 +103,24 @@ export class ToolExecutionEngine {
     this.rateLimiter = options.rateLimiter ?? new InMemoryToolRateLimiter();
   }
 
+  // Side-effect-free, schema-validated preview for a persisted workflow write gate.
+  prepareWorkflowApproval(params: {toolName:string;expectedProvider:ProviderId;rawArguments:Record<string,unknown>}): {
+    argumentsHash:string;preview:Record<string,unknown>;summary:string;
+  } {
+    const tool = this.registry.getTool(params.toolName);
+    if (!tool || tool.provider !== params.expectedProvider || tool.actionType !== 'write') {
+      throw new AppError({code:'FORBIDDEN',statusCode:403,safeMessage:'Only registered non-destructive writes can use run approval.'});
+    }
+    const parsed = tool.inputSchema.safeParse(params.rawArguments);
+    if (!parsed.success) throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Workflow approval input is invalid.'});
+    const args = parsed.data as Record<string,unknown>;
+    return {
+      argumentsHash:hashArguments({toolName:tool.name,provider:tool.provider,arguments:args}),
+      preview:summarizeForLog(args),
+      summary:redactString(tool.summarizeAction(args)).slice(0,500),
+    };
+  }
+
   async executeTool(params: ExecuteToolParams): Promise<ExecuteToolResult> {
     const startedAt = Date.now();
     const correlationId = params.correlationId ?? randomUUID();

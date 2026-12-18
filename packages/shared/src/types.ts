@@ -37,7 +37,7 @@ export type WorkflowTriggerType =
   | 'webhook_github'
   | 'webhook_slack';
 
-export type WorkflowRunStatus = 'queued' | 'running' | 'retrying' | 'succeeded' | 'failed' | 'needs_review' | 'reconciled';
+export type WorkflowRunStatus = 'queued' | 'running' | 'retrying' | 'awaiting_approval' | 'succeeded' | 'failed' | 'needs_review' | 'reconciled';
 
 export type WorkflowStepType = 'action' | 'transform' | 'condition';
 
@@ -54,6 +54,7 @@ export interface WorkflowActionStep {
   provider: ProviderId;
   toolName: string;
   allowAutomatedWrite?: boolean;
+  requireRunApproval?: boolean;
   inputMapping: Record<string, unknown>;
 }
 
