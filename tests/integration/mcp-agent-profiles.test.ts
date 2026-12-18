@@ -58,7 +58,7 @@ describe('Individual MCP agent credentials', () => {
       await bundle.dbHandle.db.update(mcpAccessTokens).set({rateWindowStartedAt:new Date(Date.now()-61_000)}).where(eq(mcpAccessTokens.id,limited.token.id));
       expect((await execute(limited.token.id)).ok).toBe(true);
       expect(reads).toBe(3);
-      const revoked=await fetch(base+'/api/mcp/tokens/'+limited.token.id,{method:'DELETE',headers:headers()});
+      const revoked=await fetch(base+'/api/mcp/tokens/'+limited.token.id,{method:'DELETE',headers:{Cookie:owner.cookie,'X-CSRF-Token':owner.csrfToken}});
       expect(revoked.status).toBe(200);
       expect((await edit(limited.token.id,null,null)).status).toBe(404);
       await expect(execute(limited.token.id)).rejects.toMatchObject({code:'FORBIDDEN'});
