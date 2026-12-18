@@ -47,13 +47,27 @@ describe('MCP OAuth consent and client validation', () => {
       expect((await authorize(valid)).status).toBe(302);
       const info=await post('consent-info',{...valid,client_name:'Spoofed name'});
       expect(info.status).toBe(200);
-      expect(await info.json()).toMatchObject({clientName:'Registered test client',scope:'mcp:read',redirectUri:redirect,resource:base+'/mcp'});
-      const denied=await post('deny',valid);
+      const detail = await info.json() as {consentProof:string};
+      expect(detail).toMatchObject({clientName:'Registered test client',scope:'mcp:read',redirectUri:redirect,resource:base+'/mcp'});
+      expect(detail.consentProof).toMatch(/^\d{13}\.[A-Za-z0-9_-]{43}$/);
+      const reviewed = {...valid,consentProof:detail.consentProof};
+      for (const decision of ['approve','deny']) {
+        expect((await post(decision,valid)).status).toBe(409);
+        expect((await post(decision,{...reviewed,state:'changed-state'})).status).toBe(409);
+        expect((await post(decision,{...reviewed,code_challenge:computeCodeChallengeS256(generateCodeVerifier())})).status).toBe(409);
+        expect((await post(decision,{...reviewed,consentProof:'1000000000000.'+detail.consentProof.split('.')[1]})).status).toBe(409);
+        const crossSession = await fetch(base+'/api/mcp/oauth/'+decision,{
+          method:'POST',headers:{'Content-Type':'application/json',Cookie:other.cookie,'X-CSRF-Token':other.csrfToken},
+          body:JSON.stringify(reviewed),
+        });
+        expect(crossSession.status).toBe(409);
+      }
+      const denied=await post('deny',reviewed);
       expect(denied.status).toBe(200);
       const deniedUrl=new URL((await denied.json() as {redirectUrl:string}).redirectUrl);
       expect(deniedUrl.searchParams.get('error')).toBe('access_denied');
       expect(deniedUrl.searchParams.has('code')).toBe(false);
-      const approved=await post('approve',valid);
+      const approved=await post('approve',reviewed);
       expect(approved.status).toBe(200);
       const {code}=await approved.json() as {code:string};
       const exchange=()=>fetch(base+'/oauth/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'authorization_code',code,client_id,redirect_uri:redirect,code_verifier:verifier,resource:base+'/mcp'})});

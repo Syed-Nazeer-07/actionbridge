@@ -9,19 +9,19 @@ import { ApiClientError, apiFetch } from '@/lib/api';
 function ConsentBody() {
   const router = useRouter();
   const params = useSearchParams();
-  type ConsentInfo = {email:string;clientName:string;clientId:string;redirectUri:string;resource:string;scope:string;endpointName:string};
+  type ConsentInfo = {email:string;clientName:string;clientId:string;redirectUri:string;resource:string;scope:string;endpointName:string;consentProof:string};
   const [verified,setVerified] = useState<{query:string;info:ConsentInfo}|null>(null);
   const [error,setError] = useState<string|null>(null);
   const [submitting,setSubmitting] = useState(false);
   const query = params.toString();
   const info = verified?.query === query ? verified.info : null;
-  function consentBody() {
+  function consentBody(consentProof?:string) {
     const q = new URLSearchParams(query);
     return JSON.stringify({
       client_id:q.get('client_id') || '', redirect_uri:q.get('redirect_uri') || '',
       code_challenge:q.get('code_challenge') || '', code_challenge_method:q.get('code_challenge_method') || '',
       resource:q.get('resource') || undefined, scope:q.get('scope') || undefined,
-      state:q.get('state') || undefined,
+      state:q.get('state') || undefined, consentProof,
     });
   }
   useEffect(() => {
@@ -46,10 +46,13 @@ function ConsentBody() {
     setSubmitting(true);
     try {
       const res = await apiFetch<{redirectUrl:string}>(approve ? '/api/mcp/oauth/approve' : '/api/mcp/oauth/deny',{
-        method:'POST', body:consentBody(),
+        method:'POST', body:consentBody(info.consentProof),
       });
       window.location.assign(res.redirectUrl);
     } catch(err) {
+      if (err instanceof ApiClientError && (err.status === 409 || err.status === 401 || err.status === 403)) {
+        setVerified(null);
+      }
       setError(err instanceof ApiClientError ? err.message : 'Authorization decision failed.');
       setSubmitting(false);
     }
@@ -108,6 +111,11 @@ function ConsentBody() {
           {error && (
             <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
               {error}
+              {!info && (
+                <button type="button" onClick={() => window.location.reload()} className="mt-2 block font-semibold underline underline-offset-2">
+                  Reload and review
+                </button>
+              )}
             </div>
           )}
 

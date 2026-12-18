@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { toNodeHandler } from '@modelcontextprotocol/node';
@@ -22,8 +23,8 @@ import {
   verifyMcpBearerToken,
 } from '@actionbridge/mcp-server';
 import { hasRequiredScopes } from '@actionbridge/providers';
-import { AppError, hashToken, PROVIDER_IDS } from '@actionbridge/shared';
-import { getAllowedOrigins, requireSession, verifyCsrfRequest } from '../auth.js';
+import { AppError, constantTimeEqualStrings, hashToken, PROVIDER_IDS } from '@actionbridge/shared';
+import { getAllowedOrigins, requireSession, SESSION_COOKIE_NAME, verifyCsrfRequest } from '../auth.js';
 import type { ApiContext } from '../context.js';
 
 function resolveRequestOrigin(request: FastifyRequest, ctx: ApiContext): string {
@@ -79,7 +80,10 @@ const oauthApproveSchema = z.object({
   scope: z.string().max(256).default('mcp:tools'),
   state: z.string().max(2048).optional(),
   endpointId: z.string().uuid().optional(),
+  consentProof: z.string().max(128).optional(),
 });
+
+const CONSENT_TTL_MS = 5 * 60 * 1000;
 
 export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
   const allowedOrigins = getAllowedOrigins(ctx.env);
@@ -172,22 +176,58 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
     return {auth,data,client,scopes,resource,endpoint};
   }
 
+  type ValidatedConsent = Awaited<ReturnType<typeof validateConsent>>;
+
+  // Sign only the validated request, using the high-entropy HttpOnly session
+  // cookie as a per-session key. A proof cannot move between sessions or
+  // authorize another client, redirect, challenge, resource, scope or endpoint.
+  function consentDigest(request: FastifyRequest, consent: ValidatedConsent, expiresAt: number): string {
+    const secret = request.cookies?.[SESSION_COOKIE_NAME];
+    if (!secret) throw new AppError({code:'UNAUTHORIZED',statusCode:401,safeMessage:'Authentication required.'});
+    const {auth,data,client,scopes,resource,endpoint} = consent;
+    const payload = JSON.stringify([
+      'actionbridge-mcp-consent-v1', expiresAt, auth.session.id, auth.user.id,
+      auth.user.email, client.clientId, client.clientName, data.redirect_uri,
+      data.code_challenge, data.code_challenge_method, resource,
+      [...scopes].sort(), data.state ?? '', endpoint.id, endpoint.name,
+    ]);
+    return createHmac('sha256', secret).update(payload).digest('base64url');
+  }
+
+  function requireConsentProof(request: FastifyRequest, consent: ValidatedConsent): void {
+    const proof = consent.data.consentProof ?? '';
+    const match = /^(\d{13})\.([A-Za-z0-9_-]{43})$/.exec(proof);
+    const expiresAt = match ? Number(match[1]) : 0;
+    const now = Date.now();
+    if (!match || expiresAt <= now || expiresAt > now + CONSENT_TTL_MS ||
+        !constantTimeEqualStrings(match[2]!, consentDigest(request, consent, expiresAt))) {
+      throw new AppError({code:'VALIDATION_ERROR',statusCode:409,safeMessage:'Consent expired or changed. Reload and review the authorization request again.'});
+    }
+  }
+
   app.post('/api/mcp/oauth/consent-info', async (request,reply) => {
-    const {auth,data,client,scopes,resource,endpoint} = await validateConsent(request);
-    return reply.header('Cache-Control','no-store').send({email:auth.user.email,clientName:client.clientName,clientId:client.clientId,redirectUri:data.redirect_uri,resource,scope:scopes.join(' '),endpointName:endpoint.name});
+    const consent = await validateConsent(request);
+    const {auth,data,client,scopes,resource,endpoint} = consent;
+    const expiresAt = Math.min(Date.now() + CONSENT_TTL_MS, auth.session.expiresAt.getTime());
+    const consentProof = expiresAt + '.' + consentDigest(request, consent, expiresAt);
+    return reply.header('Cache-Control','no-store').send({email:auth.user.email,clientName:client.clientName,clientId:client.clientId,redirectUri:data.redirect_uri,resource,scope:scopes.join(' '),endpointName:endpoint.name,consentProof});
   });
 
   app.post('/api/mcp/oauth/deny', async (request,reply) => {
-    const {data} = await validateConsent(request);
+    const consent = await validateConsent(request);
+    requireConsentProof(request, consent);
+    const {data} = consent;
     const redirect = new URL(data.redirect_uri);
     redirect.searchParams.delete('code');
     redirect.searchParams.set('error','access_denied');
     if (data.state) redirect.searchParams.set('state',data.state);
-    return reply.send({redirectUrl:redirect.toString()});
+    return reply.header('Cache-Control','no-store').send({redirectUrl:redirect.toString()});
   });
 
   app.post('/api/mcp/oauth/approve', async (request,reply) => {
-    const {auth,data,scopes,resource,endpoint} = await validateConsent(request);
+    const consent = await validateConsent(request);
+    requireConsentProof(request, consent);
+    const {auth,data,scopes,resource,endpoint} = consent;
     const code = await issueMcpAuthorizationCode(ctx.db,{
       clientId:data.client_id,userId:auth.user.id,endpointId:endpoint.id,
       redirectUri:data.redirect_uri,codeChallenge:data.code_challenge,codeChallengeMethod:data.code_challenge_method,

@@ -152,22 +152,31 @@ describe('MCP Protocol v2 (Streamable HTTP), OAuth 2.1 Discovery, Tool Filtering
       expect(authInitRes.status).toBe(302);
       expect(authInitRes.headers.get('location')).toContain('/oauth/consent');
 
+      const consentRequest = {
+        client_id: clientReg.client_id,
+        redirect_uri: 'http://127.0.0.1:49999/callback',
+        code_challenge: codeChallenge,
+        code_challenge_method: 'S256',
+        resource: prm.resource,
+        scope: 'mcp:tools',
+        state: 'xyz123',
+      };
+      const consentHeaders = {
+        'Content-Type': 'application/json',
+        Cookie: user.cookie,
+        'X-CSRF-Token': user.csrfToken,
+      };
+      const consentInfoRes = await fetch(`${bundle.baseUrl}/api/mcp/oauth/consent-info`, {
+        method: 'POST',
+        headers: consentHeaders,
+        body: JSON.stringify(consentRequest),
+      });
+      expect(consentInfoRes.status).toBe(200);
+      const { consentProof } = (await consentInfoRes.json()) as { consentProof: string };
       const approveOAuthRes = await fetch(`${bundle.baseUrl}/api/mcp/oauth/approve`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Cookie: user.cookie,
-          'X-CSRF-Token': user.csrfToken,
-        },
-        body: JSON.stringify({
-          client_id: clientReg.client_id,
-          redirect_uri: 'http://127.0.0.1:49999/callback',
-          code_challenge: codeChallenge,
-          code_challenge_method: 'S256',
-          resource: prm.resource,
-          scope: 'mcp:tools',
-          state: 'xyz123',
-        }),
+        headers: consentHeaders,
+        body: JSON.stringify({ ...consentRequest, consentProof }),
       });
       expect(approveOAuthRes.status).toBe(200);
       const { code } = (await approveOAuthRes.json()) as { code: string };
