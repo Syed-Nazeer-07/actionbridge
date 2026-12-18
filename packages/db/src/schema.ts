@@ -325,6 +325,19 @@ export const workflows = pgTable(
   (table) => [index('workflows_user_idx').on(table.userId)]
 );
 
+// Separate ingress credential; not included in workflow JSON or provider tokens.
+export const githubWebhookSubscriptions = pgTable('github_webhook_subscriptions', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  workflowId: uuid('workflow_id').notNull().unique().references(()=>workflows.id,{onDelete:'cascade'}),
+  userId: uuid('user_id').notNull().references(()=>users.id,{onDelete:'cascade'}),
+  repositoryId: text('repository_id').notNull(),
+  repositoryName: text('repository_name').notNull(),
+  encryptedSecret: text('encrypted_secret').notNull(),
+  encryptionKeyVersion: integer('encryption_key_version').notNull(),
+  createdAt: timestamp('created_at',{withTimezone:true}).defaultNow().notNull(),
+  lastVerifiedAt: timestamp('last_verified_at',{withTimezone:true}),
+}, table=>[index('github_webhook_subscriptions_user_idx').on(table.userId)]);
+
 export const workflowRuns = pgTable(
   'workflow_runs',
   {

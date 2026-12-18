@@ -1,4 +1,4 @@
-import { eq, ne } from 'drizzle-orm';
+import { and, eq, ne } from 'drizzle-orm';
 import {
   decryptSecret,
   encryptSecret,
@@ -6,7 +6,7 @@ import {
   type KeyringConfig,
 } from '@actionbridge/shared';
 import type { AppDatabase } from './client.js';
-import { providerConnections } from './schema.js';
+import { githubWebhookSubscriptions, providerConnections } from './schema.js';
 
 export function buildConnectionAad(userId: string, provider: string): string {
   return `provider_connection:${userId}:${provider}`;
@@ -56,4 +56,22 @@ export async function rotateEncryptedConnections(
   }
 
   return { rotatedCount, targetKeyVersion: keyring.activeVersion };
+}
+
+export function buildGitHubWebhookAad(userId:string,workflowId:string,subscriptionId:string):string {
+  return `github_webhook:${userId}:${workflowId}:${subscriptionId}`;
+}
+
+export async function rotateEncryptedGitHubWebhooks(db:AppDatabase,keyring:KeyringConfig=parseKeyringFromEnv()):Promise<{rotatedCount:number;targetKeyVersion:number}> {
+  const rows=await db.select().from(githubWebhookSubscriptions).where(ne(githubWebhookSubscriptions.encryptionKeyVersion,keyring.activeVersion));
+  let rotatedCount=0;
+  for(const row of rows){
+    const aad=buildGitHubWebhookAad(row.userId,row.workflowId,row.id);
+    const next=encryptSecret(decryptSecret(row.encryptedSecret,aad,keyring),aad,keyring);
+    // Compare the old ciphertext so a concurrent revocation/rotation cannot be overwritten.
+    const changed=await db.update(githubWebhookSubscriptions).set({encryptedSecret:next.ciphertext,encryptionKeyVersion:next.keyVersion})
+      .where(and(eq(githubWebhookSubscriptions.id,row.id),eq(githubWebhookSubscriptions.encryptedSecret,row.encryptedSecret))).returning({id:githubWebhookSubscriptions.id});
+    rotatedCount+=changed.length;
+  }
+  return {rotatedCount,targetKeyVersion:keyring.activeVersion};
 }
