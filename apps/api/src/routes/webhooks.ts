@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { workflows } from '@actionbridge/db';
 import { AppError } from '@actionbridge/shared';
 import type { ApiContext } from '../context.js';
+import { matchesWebhookFilter, webhookResourceId } from '../webhook-source.js';
 
 // A provider signature authenticates the sender, not the ActionBridge tenant.
 // Only trusted deployment configuration may bind an external resource to an owner.
@@ -18,8 +19,7 @@ function resolveWebhookOwner(rawBindings: string | undefined, resourceId: unknow
       Object.values(bindings).some((value) => typeof value !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value))) {
     throw new AppError({ code: 'CONFIG_ERROR', statusCode: 503, safeMessage: 'Invalid webhook routing configuration.' });
   }
-  const id = typeof resourceId === 'string' ? resourceId :
-    typeof resourceId === 'number' && Number.isSafeInteger(resourceId) && resourceId > 0 ? String(resourceId) : '';
+  const id = webhookResourceId(resourceId);
   const routes = bindings as Record<string, string>;
   if (!id || !Object.hasOwn(routes, id)) {
     throw new AppError({ code: 'FORBIDDEN', statusCode: 403, safeMessage: 'Webhook source is not authorized.' });
@@ -104,6 +104,7 @@ export async function registerWebhookRoutes(app: FastifyInstance, ctx: ApiContex
       for (const wf of matching) {
         const expectedEvent = wf.triggerConfig?.event;
         const expectedAction = wf.triggerConfig?.action;
+        if (!matchesWebhookFilter(wf.triggerConfig?.repositoryId, repository.id)) continue;
         if (expectedEvent && expectedEvent !== eventName) continue;
         if (expectedAction && expectedAction !== action) continue;
 
@@ -200,6 +201,7 @@ export async function registerWebhookRoutes(app: FastifyInstance, ctx: ApiContex
       const triggeredRunIds: string[] = [];
       for (const wf of matching) {
         const expectedType = wf.triggerConfig?.eventType;
+        if (!matchesWebhookFilter(wf.triggerConfig?.teamId,payload.team_id) || !matchesWebhookFilter(wf.triggerConfig?.channelId,eventObj.channel)) continue;
         if (expectedType && expectedType !== eventType) continue;
 
         const { run, deduplicated } = await ctx.workflowEngine.enqueueRun({
