@@ -653,7 +653,7 @@ export default function WorkflowsPage() {
                   <option value="registered">Registered GitHub Issues webhook</option>
                 </select>
                 <p className="mt-1 text-xs text-[var(--ab-muted-text)]">Registered sources require GitHub administrator access. Save the workflow, then use Manage webhook to generate its signing credential.</p>
-              </div>
+              </div>}
               {(triggerType === 'webhook_github' ? [{key:'repositoryId',label:'GitHub repository ID',placeholder:'123456789'}] : [{key:'teamId',label:'Slack workspace ID',placeholder:'T12345678'},{key:'channelId',label:'Slack channel ID (optional)',placeholder:'C12345678'}]).map(field=><div key={field.key}>
                 <label htmlFor={'workflow-source-'+field.key} className="block text-xs font-medium">{field.label}</label>
                 <input id={'workflow-source-'+field.key} value={String(scheduleConfig?.[field.key]??'')} disabled={!scheduleConfig}
