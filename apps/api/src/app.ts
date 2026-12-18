@@ -100,7 +100,7 @@ export async function createApiServer(
     getApiBaseUrl: () =>
       (dynamicPortBaseUrl ?? env.API_BASE_URL ?? 'http://127.0.0.1:4000').replace(/\/$/, ''),
     getAppBaseUrl: () => (env.APP_BASE_URL ?? 'http://127.0.0.1:3000').replace(/\/$/, ''),
-    dispatchWorkflowRun: async ({ runId, maxAttempts, backoffMs }) => {
+    dispatchWorkflowRun: async ({ runId, dispatchGeneration, maxAttempts, backoffMs }) => {
       // The persisted workflow run is the durable dispatch record. Redis mode
       // never runs provider actions in the API process. The worker polls the DB.
       if (queueDriver === 'redis') return;
@@ -109,7 +109,7 @@ export async function createApiServer(
       const attempts = maxAttempts ?? 3;
       const baseDelay = Math.min(backoffMs ?? 50, 250);
       for (let i = 1; i <= attempts; i++) {
-        const res = await workflowEngine.executeRun(runId);
+        const res = await workflowEngine.executeRun(runId, dispatchGeneration ?? 0);
         if (res.status !== 'retrying') return;
         await new Promise((resolve) => setTimeout(resolve, baseDelay * 2 ** (i - 1)));
       }

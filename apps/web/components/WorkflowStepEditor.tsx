@@ -28,7 +28,7 @@ function parseSteps(value: string): Step[] | null {
 
 function makeStep(type: string): Step {
   const id = 'step_' + crypto.randomUUID().replaceAll('-', '_');
-  if (type === 'action') return { id, name: 'Provider action', type, provider: '', toolName: '', inputMapping: {}, allowAutomatedWrite: false };
+  if (type === 'action') return { id, name: 'Provider action', type, provider: '', toolName: '', inputMapping: {}, allowAutomatedWrite: false, requireRunApproval: false };
   if (type === 'condition') return { id, name: 'Check condition', type, rules: [{ path: 'trigger.note', operator: 'exists' }], matchMode: 'all', onFalse: 'halt' };
   return { id, name: 'Transform data', type: 'transform', outputTemplate: { message: '{{trigger.note}}' } };
 }
@@ -186,7 +186,7 @@ export function WorkflowStepEditor({ value, onChange, trigger = 'Manual trigger'
                   <label className="block text-xs font-medium">Provider tool
                     <select aria-label={'Step ' + (index + 1) + ' tool'} className={field + ' mt-1'} value={String(step.toolName ?? '')} onChange={(event) => {
                       const tool = tools.find((item) => item.name === event.target.value);
-                      update(index, { toolName: tool?.name ?? '', provider: tool?.provider ?? '', inputMapping: {}, allowAutomatedWrite: false });
+                      update(index, { toolName: tool?.name ?? '', provider: tool?.provider ?? '', inputMapping: {}, allowAutomatedWrite: false, requireRunApproval:false });
                     }}>
                       <option value="">Select a tool</option>
                       {!selected && typeof step.toolName === 'string' && step.toolName && <option value={step.toolName}>{step.toolName} (unavailable)</option>}
@@ -195,7 +195,17 @@ export function WorkflowStepEditor({ value, onChange, trigger = 'Manual trigger'
                   </label>
                   {catalogError && <p className="text-xs text-rose-600">Tool catalog unavailable. Advanced JSON remains available.</p>}
                   {selected && (!selected.connected || !selected.scopesSatisfied) && <p className="text-xs text-amber-700 dark:text-amber-300">Connect the provider and grant required scopes before running this step.</p>}
-                  {selected?.actionType === 'write' && <label className="flex items-start gap-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-950 dark:bg-amber-950/40 dark:text-amber-100"><input type="checkbox" checked={step.allowAutomatedWrite === true} onChange={(event) => update(index, { allowAutomatedWrite: event.target.checked })} /> Allow this write automatically on future runs. Review the destination and input mapping first.</label>}
+                  {selected?.actionType === 'write' && <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-100">
+                    <label className="flex flex-col gap-1 font-medium">Write authorization
+                      <select aria-label={'Step '+(index+1)+' write authorization'} className={field} value={step.requireRunApproval===true?'each_run':step.allowAutomatedWrite===true?'automatic':'not_authorized'}
+                        onChange={event=>update(index,{requireRunApproval:event.target.value==='each_run',allowAutomatedWrite:event.target.value==='automatic'})}>
+                        <option value="not_authorized">Choose authorization</option>
+                        <option value="each_run">Ask for approval on each run</option>
+                        <option value="automatic">Allow automatic writes</option>
+                      </select>
+                    </label>
+                    <p>{step.requireRunApproval===true?'The run pauses before this write until you review and approve its resolved inputs.':step.allowAutomatedWrite===true?'This write may modify external resources on future runs without per-run confirmation. Review its destination and mapping.':'A write requires an explicit authorization mode before saving.'}</p>
+                  </div>}
                 </div>}
                 {action && <MappingFields key={String(step.id ?? index)} label="Input mapping" mapping={step.inputMapping} tool={selected} previousSteps={steps.slice(0, index)} onChange={(inputMapping) => update(index, { inputMapping, allowAutomatedWrite: false })} />}
                 {step.type === 'transform' && <MappingFields key={String(step.id ?? index)} label="Output mapping" mapping={step.outputTemplate} previousSteps={steps.slice(0, index)} onChange={(outputTemplate) => update(index, { outputTemplate })} />}

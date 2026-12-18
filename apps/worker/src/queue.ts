@@ -7,8 +7,13 @@ export const WORKFLOW_QUEUE_NAME = 'actionbridge-workflow-runs';
 
 export interface WorkflowJobPayload {
   runId: string;
+  dispatchGeneration?: number;
   workflowId: string;
   userId: string;
+}
+
+function jobIdForRun(runId:string,generation=0):string {
+  return generation > 0 ? `${runId}-resume-${generation}` : runId;
 }
 
 export interface QueueHealthStatus {
@@ -60,7 +65,7 @@ export class WorkflowQueueManager {
     this.worker = new Worker<WorkflowJobPayload>(
       WORKFLOW_QUEUE_NAME,
       async (job: Job<WorkflowJobPayload>) => {
-        const res = await this.workflowEngine.executeRun(job.data.runId);
+        const res = await this.workflowEngine.executeRun(job.data.runId, job.data.dispatchGeneration ?? 0);
         if (res.status === 'retrying') {
           throw new Error(res.errorMessage || 'Workflow run marked for retry');
         }
@@ -95,7 +100,7 @@ export class WorkflowQueueManager {
       const maxAttempts = options?.maxAttempts ?? 3;
       const baseBackoff = options?.backoffMs ?? 50;
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        const res = await this.workflowEngine.executeRun(payload.runId);
+        const res = await this.workflowEngine.executeRun(payload.runId, payload.dispatchGeneration ?? 0);
         if (res.status !== 'retrying') {
           return;
         }
@@ -106,7 +111,7 @@ export class WorkflowQueueManager {
 
     if (!this.queue) throw new Error('Redis workflow queue is not initialized.');
     await this.queue.add('execute-workflow-run', payload, {
-      jobId: payload.runId,
+      jobId: jobIdForRun(payload.runId,payload.dispatchGeneration),
       attempts: options?.maxAttempts ?? 3,
       backoff: {
         type: options?.backoffType ?? 'exponential',
@@ -121,9 +126,9 @@ export class WorkflowQueueManager {
     return this.driver === 'redis';
   }
 
-  async getJobState(runId: string): Promise<string | undefined> {
+  async getJobState(runId: string, generation=0): Promise<string | undefined> {
     if (!this.queue) throw new Error('Redis workflow queue is not initialized.');
-    const job = await this.queue.getJob(runId);
+    const job = await this.queue.getJob(jobIdForRun(runId,generation));
     if (!job) return undefined;
     return job.getState();
   }

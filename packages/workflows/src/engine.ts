@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, gt } from 'drizzle-orm';
 import {
   workflows,
   workflowRuns,
@@ -22,7 +22,7 @@ export type WorkflowRunRow = typeof workflowRuns.$inferSelect;
 export interface WorkflowExecutionResult {
   runId: string;
   workflowId: string;
-  status: 'succeeded' | 'retrying' | 'failed' | 'needs_review' | 'reconciled';
+  status: 'succeeded' | 'retrying' | 'failed' | 'needs_review' | 'reconciled' | 'awaiting_approval' | 'superseded';
   attempt: number;
   errorMessage?: string;
   stepOutputs: Record<string, unknown>;
@@ -106,7 +106,36 @@ export class WorkflowEngine {
     });
   }
 
-  async executeRun(runId: string): Promise<WorkflowExecutionResult> {
+  // Approve/decline only the currently waiting step on an owned run. The
+  // committed run status and generation jointly authorize a new dispatch.
+  async decideRunApproval(params:{runId:string;workflowId:string;userId:string;stepId:string;decision:'approve'|'deny'}):Promise<WorkflowRunRow> {
+    return this.db.transaction(async tx=>{
+      const [run] = await tx.select().from(workflowRuns).where(and(
+        eq(workflowRuns.id,params.runId),eq(workflowRuns.workflowId,params.workflowId),eq(workflowRuns.userId,params.userId)
+      )).for('update').limit(1);
+      if (!run) throw new AppError({code:'NOT_FOUND',statusCode:404,safeMessage:'Workflow run not found.'});
+      if (run.status !== 'awaiting_approval') throw new AppError({code:'IDEMPOTENCY_CONFLICT',statusCode:409,safeMessage:'This run is not waiting for approval.'});
+      const [step] = await tx.select().from(workflowStepRuns).where(and(eq(workflowStepRuns.workflowRunId,run.id),eq(workflowStepRuns.stepId,params.stepId),eq(workflowStepRuns.status,'awaiting_approval'))).for('update').limit(1);
+      if (!step || !step.approvalExpiresAt || !step.approvalHash) throw new AppError({code:'IDEMPOTENCY_CONFLICT',statusCode:409,safeMessage:'The requested approval is not pending.'});
+      const [workflow] = await tx.select().from(workflows).where(and(eq(workflows.id,run.workflowId),eq(workflows.userId,run.userId))).limit(1);
+      const now = new Date();
+      const expired = step.approvalExpiresAt <= now;
+      const changed = !workflow || !workflow.enabled || workflow.paused || definitionHash(workflow) !== run.definitionHash;
+      const approved = params.decision === 'approve' && !expired && !changed;
+      const message = expired ? 'Workflow approval expired.' : params.decision==='deny' ? 'Workflow approval declined.' : 'Workflow authorization changed; start a new run.';
+      await tx.update(workflowStepRuns).set({
+        status:approved?'approval_granted':expired?'approval_expired':'approval_denied',
+        approvalDecidedAt:now,errorMessage:approved?null:message,finishedAt:approved?null:now,
+      }).where(eq(workflowStepRuns.id,step.id));
+      const [updated] = await tx.update(workflowRuns).set({
+        status:approved?'queued':'failed',dispatchGeneration:run.dispatchGeneration+(approved?1:0),
+        errorMessage:approved?null:message,finishedAt:approved?null:now,heartbeatAt:null,
+      }).where(eq(workflowRuns.id,run.id)).returning();
+      return updated!;
+    });
+  }
+
+  async executeRun(runId: string, dispatchGeneration=0): Promise<WorkflowExecutionResult> {
     const [run] = await this.db
       .select()
       .from(workflowRuns)
@@ -135,6 +164,12 @@ export class WorkflowEngine {
       });
     }
 
+    if (run.dispatchGeneration !== dispatchGeneration) {
+      return {runId:run.id,workflowId:workflow.id,status:'superseded',attempt:run.attempt,stepOutputs:{}};
+    }
+    if (run.status === 'awaiting_approval') {
+      return {runId:run.id,workflowId:workflow.id,status:'awaiting_approval',attempt:run.attempt,stepOutputs:{}};
+    }
     if (run.status === 'succeeded' || run.status === 'failed' || run.status === 'needs_review' || run.status === 'reconciled') {
       return { runId: run.id, workflowId: workflow.id, status: run.status, attempt: run.attempt, errorMessage: run.errorMessage ?? undefined, stepOutputs: {} };
     }
@@ -149,7 +184,7 @@ export class WorkflowEngine {
     }
 
     const nextAttempt = run.attempt + 1;
-    const maxAttempts = workflow.retryPolicy?.maxAttempts ?? 3;
+    const maxAttempts = (workflow.retryPolicy?.maxAttempts ?? 3) + run.dispatchGeneration;
     if (nextAttempt > maxAttempts) {
       const message = 'Workflow retry budget exhausted.';
       await this.db.update(workflowRuns).set({ status: 'failed', finishedAt: new Date(), errorMessage: message })
@@ -166,7 +201,7 @@ export class WorkflowEngine {
         heartbeatAt: new Date(),
         errorMessage: null,
       })
-      .where(and(eq(workflowRuns.id, run.id), eq(workflowRuns.status, run.status), eq(workflowRuns.attempt, run.attempt)))
+      .where(and(eq(workflowRuns.id, run.id), eq(workflowRuns.status, run.status), eq(workflowRuns.attempt, run.attempt),eq(workflowRuns.dispatchGeneration,dispatchGeneration)))
       .returning({ id: workflowRuns.id });
     if (!claimed.length) {
       throw new AppError({ code: 'IDEMPOTENCY_CONFLICT', statusCode: 409, safeMessage: 'Another worker already claimed this run.' });
@@ -238,6 +273,7 @@ export class WorkflowEngine {
         steps: stepOutputs,
       };
 
+      let approvedWriteStarted = false;
       try {
         if (step.type === 'transform') {
           const resolved = resolveTemplateValue(step.outputTemplate, context) as Record<
@@ -307,6 +343,45 @@ export class WorkflowEngine {
           throw new AppError({ code: 'FORBIDDEN', statusCode: 403, safeMessage: 'Workflow authorization changed; remaining actions are blocked.' });
         }
         await refreshClaim();
+        if (step.requireRunApproval === true) {
+          if (step.allowAutomatedWrite === true) throw new AppError({code:'FORBIDDEN',statusCode:403,safeMessage:'Conflicting workflow write approval modes.'});
+          const approval = this.toolEngine.prepareWorkflowApproval({toolName:step.toolName,expectedProvider:step.provider,rawArguments:resolvedInput});
+          if (priorStep?.approvalConsumedAt) {
+            approvedWriteStarted = true;
+            throw new AppError({code:'IDEMPOTENCY_CONFLICT',statusCode:409,safeMessage:'A previously consumed approval cannot be replayed.'});
+          }
+          if (priorStep?.approvalHash) {
+            if (priorStep.status !== 'approval_granted' || priorStep.approvalHash !== approval.argumentsHash ||
+                !priorStep.approvalExpiresAt || priorStep.approvalExpiresAt <= new Date()) {
+              throw new AppError({code:'APPROVAL_INVALID',statusCode:403,safeMessage:'Workflow approval expired, changed or is not granted. No action was executed.'});
+            }
+            // One-use authorization, separate from automated retry semantics.
+            const [consumed] = await this.db.update(workflowStepRuns).set({
+              approvalConsumedAt:new Date(),status:'executing',
+            }).where(and(eq(workflowStepRuns.id,priorStep.id),eq(workflowStepRuns.status,'approval_granted'),gt(workflowStepRuns.approvalExpiresAt,new Date()))).returning({id:workflowStepRuns.id});
+            if (!consumed) throw new AppError({code:'APPROVAL_INVALID',statusCode:403,safeMessage:'Workflow approval was already consumed or expired.'});
+            approvedWriteStarted = true;
+          } else {
+            // This transaction freezes the exact preview and marks the durable
+            // run waiting. No provider request is made before it commits.
+            const expiresAt = new Date(Date.now()+10*60_000);
+            await this.db.transaction(async tx=>{
+              const [waiting] = await tx.update(workflowRuns).set({
+                status:'awaiting_approval',errorMessage:'Waiting for human approval.',heartbeatAt:null,
+              }).where(and(eq(workflowRuns.id,run.id),eq(workflowRuns.status,'running'),eq(workflowRuns.attempt,nextAttempt),eq(workflowRuns.dispatchGeneration,dispatchGeneration))).returning({id:workflowRuns.id});
+              if (!waiting) throw new AppError({code:'IDEMPOTENCY_CONFLICT',statusCode:409,safeMessage:'Workflow claim is no longer active.'});
+              await tx.insert(workflowStepRuns).values({
+                workflowRunId:run.id,stepId:step.id,stepIndex:index,stepType:'action',status:'awaiting_approval',
+                attempt:(priorStep?.attempt??0)+1,idempotencyKey,inputSnapshot:approval.preview,
+                approvalHash:approval.argumentsHash,approvalSummary:approval.summary,approvalExpiresAt:expiresAt,
+              }).onConflictDoUpdate({target:[workflowStepRuns.workflowRunId,workflowStepRuns.stepId],set:{
+                status:'awaiting_approval',inputSnapshot:approval.preview,approvalHash:approval.argumentsHash,approvalSummary:approval.summary,approvalExpiresAt:expiresAt,finishedAt:null,errorMessage:null,
+              }});
+            });
+            return {runId:run.id,workflowId:workflow.id,status:'awaiting_approval',attempt:nextAttempt,stepOutputs};
+          }
+        }
+        await refreshClaim();
         const result = await this.toolEngine.executeTool({
           userId: workflow.userId,
           toolName: step.toolName,
@@ -317,7 +392,7 @@ export class WorkflowEngine {
           },
           source: 'workflow',
           workflowRunId: run.id,
-          workflowWriteAuthorized: step.allowAutomatedWrite === true,
+          workflowWriteAuthorized: step.allowAutomatedWrite === true || approvedWriteStarted,
         });
 
         await refreshClaim();
@@ -339,7 +414,7 @@ export class WorkflowEngine {
       } catch (err) {
         const message = err instanceof AppError ? err.safeMessage : err instanceof Error ? err.message : String(err);
         const retryable = err instanceof AppError ? err.retryable : true;
-        const canRetry = retryable && nextAttempt < maxAttempts;
+        const canRetry = !approvedWriteStarted && retryable && nextAttempt < maxAttempts;
 
         await this.upsertStepRun({
           workflowRunId: run.id,
@@ -354,13 +429,13 @@ export class WorkflowEngine {
           durationMs: Date.now() - stepStarted,
         });
 
-        const finalStatus = canRetry ? 'retrying' : 'failed';
+        const finalStatus = approvedWriteStarted ? 'needs_review' : canRetry ? 'retrying' : 'failed';
         await this.db
           .update(workflowRuns)
           .set({
             status: finalStatus,
-            finishedAt: finalStatus === 'failed' ? new Date() : null,
-            errorMessage: message,
+            finishedAt: finalStatus === 'retrying' ? null : new Date(),
+            errorMessage: approvedWriteStarted ? 'Approved write was interrupted or failed after authorization. Review provider effects before starting a new run.' : message,
           })
           .where(and(eq(workflowRuns.id, run.id), eq(workflowRuns.status, 'running'), eq(workflowRuns.attempt, nextAttempt)));
 

@@ -28,6 +28,7 @@ const workflowStepSchema = z.discriminatedUnion('type', [
     provider: z.enum(PROVIDER_IDS),
     toolName: z.string().min(1),
     allowAutomatedWrite: z.boolean().optional(),
+    requireRunApproval: z.boolean().optional(),
     inputMapping: z.record(z.string(), z.unknown()).default({}),
   }),
   z.object({
@@ -92,8 +93,9 @@ function validateSteps(steps: z.infer<typeof workflowStepSchema>[], ctx: ApiCont
     if (!tool || tool.provider !== step.provider) {
       throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: `Unknown or mismatched provider tool in step "${step.id}".` });
     }
-    if (tool.actionType === 'destructive' || (!preview && tool.actionType === 'write' && step.allowAutomatedWrite !== true)) {
-      throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Destructive tools are not available in workflows; write steps require explicit allowAutomatedWrite: true.' });
+    if (tool.actionType === 'destructive' || (step.requireRunApproval === true && (tool.actionType !== 'write' || step.allowAutomatedWrite === true)) ||
+        (!preview && tool.actionType === 'write' && step.allowAutomatedWrite !== true && step.requireRunApproval !== true)) {
+      throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Destructive tools are unavailable. Each write requires exactly one explicit mode: automated write or approval on every run.'});
     }
     if (Object.hasOwn(step.inputMapping, '_approvalId') || Object.hasOwn(step.inputMapping, '_idempotencyKey')) {
       throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Workflow action mappings cannot set internal execution metadata.' });
@@ -373,8 +375,26 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
 
     return reply.send({
       run: latestRun ?? run,
-      steps: stepRuns,
+      steps: stepRuns.map(({approvalHash,...visible})=>visible),
     });
+  });
+
+  app.post('/api/workflows/:id/runs/:runId/approval', async (request,reply)=>{
+    const auth = await requireSession(request,ctx.db);
+    verifyCsrfRequest(request,auth.session,allowedOrigins);
+    const params=z.object({id:z.uuid(),runId:z.uuid()}).safeParse(request.params);
+    const body=z.object({stepId:z.string().min(1).max(64),decision:z.enum(['approve','deny'])}).strict().safeParse(request.body);
+    if (!params.success || !body.success) throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Invalid workflow approval decision.'});
+    const run = await ctx.workflowEngine.decideRunApproval({
+      runId:params.data.runId,workflowId:params.data.id,userId:auth.user.id,stepId:body.data.stepId,decision:body.data.decision,
+    });
+    if (run.status === 'queued') {
+      const [wf]=await ctx.db.select({retryPolicy:workflows.retryPolicy}).from(workflows).where(and(eq(workflows.id,run.workflowId),eq(workflows.userId,auth.user.id))).limit(1);
+      await ctx.dispatchWorkflowRun({runId:run.id,workflowId:run.workflowId,userId:auth.user.id,dispatchGeneration:run.dispatchGeneration,
+        maxAttempts:Math.max(1,(wf?.retryPolicy.maxAttempts??3)+run.dispatchGeneration-run.attempt),backoffMs:wf?.retryPolicy.backoffMs});
+    }
+    const [latest]=await ctx.db.select().from(workflowRuns).where(and(eq(workflowRuns.id,run.id),eq(workflowRuns.userId,auth.user.id))).limit(1);
+    return reply.header('Cache-Control','no-store').send({run:latest??run});
   });
 
   app.post('/api/workflows/:id/runs/:runId/reconcile', async (request, reply) => {
@@ -415,7 +435,7 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
           .where(eq(workflowStepRuns.workflowRunId, run.id));
         return {
           ...run,
-          steps: steps.sort((a, b) => a.stepIndex - b.stepIndex),
+          steps: steps.sort((a, b) => a.stepIndex - b.stepIndex).map(({approvalHash,...visible})=>visible),
         };
       })
     );
