@@ -32,7 +32,7 @@ describe('Registered GitHub Issues webhook',()=>{
       const id=await workflow(await create()),otherId=await workflow(await create(other)),mismatchId=await workflow(await create(owner,{sourceMode:'registered',event:'issues',repositoryId:'999'}));
       const register=(workflowId:string,user=owner)=>fetch(bundle.baseUrl+'/api/workflows/'+workflowId+'/github-webhook',{method:'POST',headers:headers(user),body:JSON.stringify({repository:'acme/project'})});
       const view=(workflowId:string,user=owner)=>fetch(bundle.baseUrl+'/api/workflows/'+workflowId+'/github-webhook',{headers:{Cookie:user.cookie}});
-      const revoke=(workflowId:string,user=owner)=>fetch(bundle.baseUrl+'/api/workflows/'+workflowId+'/github-webhook',{method:'DELETE',headers:headers(user)});
+      const revoke=(workflowId:string,user=owner)=>fetch(bundle.baseUrl+'/api/workflows/'+workflowId+'/github-webhook',{method:'DELETE',headers:{Cookie:user.cookie,'X-CSRF-Token':user.csrfToken}});
       expect((await register(id,other)).status).toBe(404);
       expect((await register(otherId,other)).status).toBe(403);
       expect((await register(mismatchId)).status).toBe(403);
