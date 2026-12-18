@@ -26,7 +26,7 @@ The `api` container automatically applies PostgreSQL migrations (`npm run db:mig
 ActionBridge supports zero-downtime keyring rotation:
 
 1. Add the new version to `ENCRYPTION_MASTER_KEYS="1:<oldHex>,2:<newHex>"` and set `ENCRYPTION_ACTIVE_KEY_VERSION=2`.
-2. Run `rotateEncryptedConnections(db, keyring)` from `@actionbridge/db` to re-encrypt existing `provider_connections` rows to `v2`.
+2. Run `rotateEncryptedConnections(db, keyring)` and `rotateEncryptedGitHubWebhooks(db, keyring)` from `@actionbridge/db` to re-encrypt both provider and registered webhook credentials to `v2` before removing old keys.
 3. Once verified, remove key version `1` from `ENCRYPTION_MASTER_KEYS`.
 
 ## 4. Monitoring & Health Endpoints
@@ -101,3 +101,17 @@ Catch-up is opt-in and may execute authorized writes later than originally expec
 ### Per-workflow signed webhook source filters
 
 A deployment's `GITHUB_WEBHOOK_OWNER_BINDINGS` maps stable repository IDs to ActionBridge users, and `SLACK_WEBHOOK_OWNER_BINDINGS` maps stable team IDs to users. The signed incoming resource must first match that trusted binding. In the workflow editor, an optional GitHub repository ID (`triggerConfig.repositoryId`, a decimal string), Slack team ID (`teamId`), and Slack channel ID (`channelId`) further narrow the applicable workflows. Existing `event`, `action`, and `eventType` filters still apply. A channel filter compares the top-level signed Slack event's channel; events without that channel field are not eligible. Missing source filters preserve legacy owner-scoped routing. Filters never create or expand an owner binding; external provider setup and ownership verification still require an authorized operator. Use exact IDs rather than display names.
+
+### Registered GitHub Issues webhooks
+
+For a dedicated self-service endpoint, choose the Registered GitHub Issues source mode in the workflow editor and save. In Manage webhook, enter the repository's exact owner/name. ActionBridge checks the connected user's GitHub repository administration permission using GitHub's authenticated [repository API](https://docs.github.com/en/rest/repos/repos#get-a-repository), binds the returned stable repository ID, and creates a unique endpoint with an encrypted random signing secret. The user must manually configure the repository webhook with the generated URL and one-time secret, JSON content type, and Issues events only. See [GitHub signature validation](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries).
+
+Each delivery is checked against the raw body signature, bound repository ID, current workflow source and live repository administration permission. Redirects are not followed. Non-Issues events are ignored, missing/invalid signatures or lost privileges fail closed, and identical signed payloads deduplicate even if the unsigned delivery header changes. Registered workflows are excluded from the legacy operator-managed GitHub ingress. Revoke the endpoint to reject subsequent deliveries. Revocation does not cancel previously queued or in-flight runs. If the repository is renamed, re-register it; the original name and stable ID must both verify. The generated signing secret is not returned by status/list endpoints. If it is lost, revoke the endpoint and generate another. An inactive source mode prevents the existing endpoint from dispatching; revoke old endpoints before reusing a workflow for a different source.
+
+This is deliberately limited to GitHub Issues events; Slack still requires the operator-managed signed and owner-bound route. The GitHub administrator lookup is an additional external request per signed event, so availability and GitHub API quota can affect delivery. Use GitHub's delivery history to redeliver failed deliveries after recovery. A free sleeping host can delay or miss provider delivery attempts. This is not a guarantee of external exactly-once delivery. Migration 0008 must be applied to the configured private schema before deploying the updated API.
+
+### Deferred MCP transport and dependency audit
+
+Dashboard, metadata, and health API module evaluation no longer eagerly imports the MCP SDK; valid MCP protocol requests initialize the shared transport once, before socket hijacking. The worker imports only the execution engine. The first MCP call pays the deferred initialization cost. OAuth token errors preserve the SDK error class through lazy import. CI verifies the static import boundary using Node 24's module-resolution hooks and retains protocol integration tests. Hosted startup measurements, not module count alone, determine actual speed improvement.
+
+CI now records npm advisory reports for the production dependency tree and all dependencies, plus a lockfile license inventory. The private CI artifact contains the package names, advisory URLs, ranges, suggested fixes, and license metadata; it does not include credentials or dependency registry URLs. Missing license metadata requires manual review. CI fails if a known advisory appears in either scope or the report cannot be generated. Targeted npm overrides replace vulnerable cross-spawn and the old esbuild nested under @esbuild-kit/core-utils; migration generation was verified with the patched tooling. A clean npm audit is advisory coverage, not a security certification.

@@ -1,8 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { and, desc, eq, gt, isNull, or } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { toNodeHandler } from '@modelcontextprotocol/node';
-import { OAuthError, OAuthErrorCode } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import {
   mcpAccessTokens,
@@ -13,7 +11,6 @@ import {
 import {
   buildAuthorizationServerMetadata,
   buildProtectedResourceMetadata,
-  createActionBridgeMcpHandler,
   exchangeMcpAuthorizationCode,
   issueMcpAuthorizationCode,
   validateRegisteredMcpClient,
@@ -21,7 +18,7 @@ import {
   normalizeResourceUri,
   registerDynamicOAuthClient,
   verifyMcpBearerToken,
-} from '@actionbridge/mcp-server';
+} from '@actionbridge/mcp-server/oauth-provider';
 import { hasRequiredScopes } from '@actionbridge/providers';
 import { AppError, constantTimeEqualStrings, hashToken, PROVIDER_IDS } from '@actionbridge/shared';
 import { getAllowedOrigins, requireSession, SESSION_COOKIE_NAME, verifyCsrfRequest } from '../auth.js';
@@ -104,19 +101,21 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
     return [...new Set(names)].sort();
   }
 
-  const mcpHandler = createActionBridgeMcpHandler({
-    db: ctx.db,
-    registry: ctx.registry,
-    engine: ctx.toolEngine,
-    onError: (err) => {
-      app.log.error({ err }, 'MCP handler error');
-    },
-  });
-  const nodeMcpHandler = toNodeHandler(mcpHandler, {
-    onerror: (err) => {
-      app.log.error({ err }, 'MCP Node adapter error');
-    },
-  });
+  // The dashboard, OAuth discovery, and health endpoints never need the MCP
+  // transport implementation. Share one initialization promise on the first
+  // valid protocol request; retry initialization if loading fails.
+  let transportPromise:Promise<ReturnType<typeof import('@modelcontextprotocol/node').toNodeHandler>>|undefined;
+  function getNodeMcpHandler(){
+    transportPromise??=Promise.all([
+      import('@actionbridge/mcp-server/mcp-handler'),
+      import('@modelcontextprotocol/node'),
+    ]).then(([{createActionBridgeMcpHandler},{toNodeHandler}])=>{
+      const handler=createActionBridgeMcpHandler({db:ctx.db,registry:ctx.registry,engine:ctx.toolEngine,
+        onError:err=>app.log.error({err},'MCP handler error')});
+      return toNodeHandler(handler,{onerror:err=>app.log.error({err},'MCP Node adapter error')});
+    }).catch(err=>{transportPromise=undefined;throw err;});
+    return transportPromise;
+  }
 
   // --- RFC 9728 Protected Resource Metadata ---
   app.get('/.well-known/oauth-protected-resource', async (request, reply) => {
@@ -767,8 +766,8 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
           });
         }
       } else {
-        const errorCode =
-          err instanceof OAuthError ? err.code : OAuthErrorCode.InvalidToken;
+        const {OAuthError,OAuthErrorCode}=await import('@modelcontextprotocol/server');
+        const errorCode = err instanceof OAuthError ? err.code : OAuthErrorCode.InvalidToken;
         reply
           .code(401)
           .header(
@@ -803,6 +802,9 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
       }
     }
 
+    // Resolve the deferred transport before hijacking; a failed import can
+    // still be handled by Fastify's normal error response.
+    const nodeMcpHandler=await getNodeMcpHandler();
     // Preserve CORS / security headers set by Fastify hooks before hijacking the socket
     const fastifyHeaders = reply.getHeaders();
     for (const [k, v] of Object.entries(fastifyHeaders)) {

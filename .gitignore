@@ -21,3 +21,4 @@ data/
 .vercel/
 .vscode/
 .idea/
+/dependency-audit.json

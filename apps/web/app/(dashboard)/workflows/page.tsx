@@ -17,6 +17,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
 import { PageSkeleton } from '@/components/Skeleton';
+import { GitHubWebhookSetup } from '@/components/GitHubWebhookSetup';
 import { WorkflowStepEditor } from '@/components/WorkflowStepEditor';
 import { useToast } from '@/components/ToastProvider';
 import { ApiClientError, apiFetch } from '@/lib/api';
@@ -602,8 +603,8 @@ export default function WorkflowsPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-medium">Trigger Type</label>
-              <select
+              <label htmlFor="workflow-trigger-type" className="block text-xs font-medium">Trigger Type</label>
+              <select id="workflow-trigger-type"
                 value={triggerType}
                 onChange={(e) =>
                   setTriggerType(
@@ -643,13 +644,23 @@ export default function WorkflowsPage() {
             </div>
             {(triggerType === 'webhook_github' || triggerType === 'webhook_slack') && <div className="ab-panel space-y-3 p-3">
               <p className="text-xs font-medium">Restrict incoming events to a source</p>
+              {triggerType==='webhook_github'&&<div>
+                <label htmlFor="github-source-mode" className="block text-xs font-medium">GitHub source</label>
+                <select id="github-source-mode" value={String(scheduleConfig?.sourceMode??'operator')} disabled={!scheduleConfig}
+                  onChange={event=>{if(!scheduleConfig)return;const next:Record<string,unknown>={...scheduleConfig,sourceMode:event.target.value};if(event.target.value==='registered')next.event='issues';setTriggerConfigJson(JSON.stringify(next,null,2));setDraftChanged(true);}}
+                  className="mt-1 w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700">
+                  <option value="operator">Operator-managed GitHub webhook</option>
+                  <option value="registered">Registered GitHub Issues webhook</option>
+                </select>
+                <p className="mt-1 text-xs text-[var(--ab-muted-text)]">Registered sources require GitHub administrator access. Save the workflow, then use Manage webhook to generate its signing credential.</p>
+              </div>}
               {(triggerType === 'webhook_github' ? [{key:'repositoryId',label:'GitHub repository ID',placeholder:'123456789'}] : [{key:'teamId',label:'Slack workspace ID',placeholder:'T12345678'},{key:'channelId',label:'Slack channel ID (optional)',placeholder:'C12345678'}]).map(field=><div key={field.key}>
                 <label htmlFor={'workflow-source-'+field.key} className="block text-xs font-medium">{field.label}</label>
                 <input id={'workflow-source-'+field.key} value={String(scheduleConfig?.[field.key]??'')} disabled={!scheduleConfig}
                   onChange={event=>{if(!scheduleConfig)return;const next={...scheduleConfig};const value=event.target.value.trim();if(value)next[field.key]=value;else delete next[field.key];setTriggerConfigJson(JSON.stringify(next,null,2));setDraftChanged(true);}}
                   placeholder={field.placeholder} className="mt-1 w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700" />
               </div>)}
-              <p className="text-xs text-[var(--ab-muted-text)]">Blank IDs match any source already assigned to your account by the operator. These filters narrow routing; they do not register or authorize new sources.</p>
+              <p className="text-xs text-[var(--ab-muted-text)]">Blank IDs match the selected registered repository or, in operator mode, sources assigned to your account. Filters do not authorize new sources.</p>
             </div>}
             {triggerType === 'schedule' && <div className="ab-panel space-y-2 p-3">
               <label htmlFor="missed-schedule-policy" className="block text-xs font-medium">Missed scheduled occurrences (UTC)</label>
@@ -811,6 +822,7 @@ export default function WorkflowsPage() {
                 </div>
 
                 {runPayloadId === wf.id && <section aria-label="Manual run payload" className="ab-panel mt-4 space-y-3 p-4"><label className="block text-xs font-medium">Trigger payload<textarea aria-label="Trigger payload" rows={4} value={manualPayload} onChange={(e) => setManualPayload(e.target.value)} className="mt-2 w-full rounded-lg bg-zinc-950 p-3 font-mono text-xs text-white" /></label><p className="text-xs text-[var(--ab-muted-text)]">This is a real execution, not a preview. The supplied JSON becomes trigger data.</p><div className="flex gap-2"><button type="button" className="ab-primary-button" onClick={() => runCustom(wf)} disabled={runningId !== null}>Execute with payload</button><button type="button" className="ab-secondary-button" onClick={() => setRunPayloadId(null)}>Cancel run</button></div></section>}
+                {wf.triggerType==='webhook_github'&&<GitHubWebhookSetup workflowId={wf.id} registeredMode={wf.triggerConfig.sourceMode==='registered'}/>}
                 {/* Visual Step Pipeline Diagram */}
                 <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-zinc-100 bg-zinc-50/80 px-3.5 py-2.5 dark:border-zinc-800/80 dark:bg-zinc-950/60">
                   <div className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">

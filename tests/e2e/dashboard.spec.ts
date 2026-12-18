@@ -852,3 +852,40 @@ test('measure hard loads and warm navigation across every workspace route', asyn
   await testInfo.attach('workspace-performance.json',{body:report,contentType:'application/json'});
   console.log('WORKSPACE_BENCHMARK '+JSON.stringify(results));
 });
+
+test('registered GitHub webhook setup displays a one-time secret and supports revocation',async({page})=>{
+  await page.goto('/auth?mode=signup');
+  await page.locator('#reg-name').fill('Webhook Operator');
+  await page.locator('#reg-email').fill(`webhook-setup-${Date.now()}@actionbridge.dev`);
+  await page.locator('#reg-password').fill('E2EStrongPassword123!');
+  await page.getByRole('button',{name:'Create account'}).click();
+  await expect(page).toHaveURL(/\/overview/);
+  let active=false,registered=0,revoked=0;
+  const subscription={id:'01ab3e88-238b-404e-8f9c-d399b12349cd',workflowId:'workflow',repositoryId:'12345',repositoryName:'acme/project',url:'https://example.com/api/webhooks/github/01ab3e88-238b-404e-8f9c-d399b12349cd',createdAt:new Date().toISOString(),lastVerifiedAt:new Date().toISOString()};
+  const plainToken='a'.repeat(64);
+  await page.route('**/api/workflows/*/github-webhook',route=>{
+    const method=route.request().method();
+    if(method==='POST'){expect(route.request().postDataJSON()).toEqual({repository:'acme/project'});active=true;registered++;return route.fulfill({status:201,json:{subscription,plainToken}});}
+    if(method==='DELETE'){active=false;revoked++;return route.fulfill({json:{ok:true}});}
+    return route.fulfill({json:{subscription:active?subscription:null}});
+  });
+  await page.getByRole('navigation',{name:'Primary Navigation'}).getByRole('link',{name:'Workflows',exact:true}).click();
+  await page.getByRole('button',{name:'New Workflow'}).click();
+  await page.getByLabel('Workflow Name').fill('Registered GitHub');
+  await page.getByLabel('Trigger Type').selectOption('webhook_github');
+  await page.getByLabel('GitHub source',{exact:true}).selectOption('registered');
+  await page.getByRole('button',{name:'Save Workflow'}).click();
+  await page.getByRole('button',{name:'Manage webhook'}).click();
+  await page.getByLabel('GitHub repository (owner/name)').fill('acme/project');
+  await page.getByRole('button',{name:'Verify repository and generate webhook'}).click();
+  await expect(page.getByLabel('Signing secret',{exact:false})).toHaveValue(plainToken);
+  await expect(page.getByLabel('Payload URL')).toHaveValue(subscription.url);
+  await page.getByRole('button',{name:'Close setup'}).click();
+  await page.getByRole('button',{name:'Manage webhook'}).click();
+  await expect(page.getByLabel('Payload URL')).toBeVisible();
+  await expect(page.getByLabel('Signing secret',{exact:false})).toHaveCount(0);
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Revoke endpoint'}).click();
+  await expect(page.getByRole('button',{name:'Verify repository and generate webhook'})).toBeVisible();
+  expect(registered).toBe(1);expect(revoked).toBe(1);
+});

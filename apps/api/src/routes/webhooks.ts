@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { workflows } from '@actionbridge/db';
 import { AppError } from '@actionbridge/shared';
 import type { ApiContext } from '../context.js';
+import { registerGitHubSubscriptionIngress,registerGitHubSubscriptionManagementRoutes } from '../github-webhook-subscriptions.js';
 import { matchesWebhookFilter, webhookResourceId } from '../webhook-source.js';
 
 // A provider signature authenticates the sender, not the ActionBridge tenant.
@@ -28,6 +29,7 @@ function resolveWebhookOwner(rawBindings: string | undefined, resourceId: unknow
 }
 
 export async function registerWebhookRoutes(app: FastifyInstance, ctx: ApiContext) {
+  await registerGitHubSubscriptionManagementRoutes(app,ctx);
   await app.register(async function webhookScope(scoped) {
     scoped.removeAllContentTypeParsers();
     scoped.addContentTypeParser(
@@ -37,6 +39,8 @@ export async function registerWebhookRoutes(app: FastifyInstance, ctx: ApiContex
         done(null, body);
       }
     );
+
+    registerGitHubSubscriptionIngress(scoped,ctx);
 
     scoped.post('/api/webhooks/github', async (request, reply) => {
       const secret = ctx.env.GITHUB_WEBHOOK_SECRET?.trim() || '';
@@ -102,6 +106,7 @@ export async function registerWebhookRoutes(app: FastifyInstance, ctx: ApiContex
 
       const triggeredRunIds: string[] = [];
       for (const wf of matching) {
+        if(wf.triggerConfig?.sourceMode==='registered') continue;
         const expectedEvent = wf.triggerConfig?.event;
         const expectedAction = wf.triggerConfig?.action;
         if (!matchesWebhookFilter(wf.triggerConfig?.repositoryId, repository.id)) continue;

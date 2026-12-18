@@ -1,11 +1,5 @@
 import { and, eq, gt, isNull } from 'drizzle-orm';
-import {
-  OAuthError,
-  OAuthErrorCode,
-  type AuthInfo,
-  type OAuthMetadata,
-  type OAuthProtectedResourceMetadata,
-} from '@modelcontextprotocol/server';
+import type { AuthInfo,OAuthMetadata,OAuthProtectedResourceMetadata } from '@modelcontextprotocol/server';
 import {
   mcpAccessTokens,
   mcpEndpoints,
@@ -355,6 +349,13 @@ export async function mintPersonalMcpToken(
   };
 }
 
+// Keep the SDK's error identity for protocol consumers, but do not load its
+// transport graph merely to serve a dashboard, discovery or health request.
+async function invalidMcpToken(message:string):Promise<never>{
+  const {OAuthError,OAuthErrorCode}=await import('@modelcontextprotocol/server');
+  throw new OAuthError(OAuthErrorCode.InvalidToken,message);
+}
+
 export async function verifyMcpBearerToken(
   db: AppDatabase,
   rawToken: string,
@@ -369,26 +370,23 @@ export async function verifyMcpBearerToken(
     .limit(1);
 
   if (!row || row.revokedAt) {
-    throw new OAuthError(OAuthErrorCode.InvalidToken, 'MCP access token is invalid or revoked.');
+    return invalidMcpToken('MCP access token is invalid or revoked.');
   }
 
   const now = new Date();
   if (row.expiresAt && row.expiresAt <= now) {
-    throw new OAuthError(OAuthErrorCode.InvalidToken, 'MCP access token has expired.');
+    return invalidMcpToken('MCP access token has expired.');
   }
 
   const normalizedExpectedIssuer = expectedIssuer.replace(/\/$/, '');
   if (row.issuer.replace(/\/$/, '') !== normalizedExpectedIssuer) {
-    throw new OAuthError(OAuthErrorCode.InvalidToken, 'MCP token issuer mismatch.');
+    return invalidMcpToken('MCP token issuer mismatch.');
   }
 
   const tokenAudience = normalizeResourceUri(row.audience);
   const normalizedAllowed = expectedAudienceUrls.map((u) => normalizeResourceUri(u));
   if (!normalizedAllowed.includes(tokenAudience)) {
-    throw new OAuthError(
-      OAuthErrorCode.InvalidToken,
-      `MCP token audience "${tokenAudience}" does not match target resource.`
-    );
+    return invalidMcpToken(`MCP token audience "${tokenAudience}" does not match target resource.`);
   }
 
   await db

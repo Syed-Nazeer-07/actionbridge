@@ -21,6 +21,8 @@ export function validateWebhookSource(triggerType:string,config:Record<string,un
     if (config[field]!==undefined && (typeof config[field]!=='string' || !pattern.test(config[field] as string))) fail(field);
   };
   if (triggerType==='webhook_github') {
+    if(config.sourceMode!==undefined&&config.sourceMode!=='operator'&&config.sourceMode!=='registered') fail('sourceMode');
+    if(config.sourceMode==='registered'&&config.event!=='issues') fail('registered source requires event=issues');
     check('repositoryId',/^[1-9][0-9]{0,19}$/);
     check('event',/^[a-z0-9_]{1,64}$/);
     check('action',/^[a-z0-9_]{1,64}$/);

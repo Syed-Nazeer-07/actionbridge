@@ -9,6 +9,18 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./execution-engine": {
+      "types": "./dist/execution-engine.d.ts",
+      "import": "./dist/execution-engine.js"
+    },
+    "./oauth-provider": {
+      "types": "./dist/oauth-provider.d.ts",
+      "import": "./dist/oauth-provider.js"
+    },
+    "./mcp-handler": {
+      "types": "./dist/mcp-handler.d.ts",
+      "import": "./dist/mcp-handler.js"
     }
   },
   "scripts": {
