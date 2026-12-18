@@ -869,7 +869,7 @@ test('registered GitHub webhook setup displays a one-time secret and supports re
     if(method==='DELETE'){active=false;revoked++;return route.fulfill({json:{ok:true}});}
     return route.fulfill({json:{subscription:active?subscription:null}});
   });
-  await page.getByRole('link',{name:'Workflows'}).click();
+  await page.getByRole('navigation',{name:'Primary Navigation'}).getByRole('link',{name:'Workflows',exact:true}).click();
   await page.getByRole('button',{name:'New Workflow'}).click();
   await page.getByLabel('Workflow Name').fill('Registered GitHub');
   await page.getByLabel('Trigger Type').selectOption('webhook_github');

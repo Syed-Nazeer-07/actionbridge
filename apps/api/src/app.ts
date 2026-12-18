@@ -240,8 +240,10 @@ export async function createApiServer(
       FST_ERR_CTP_BODY_TOO_LARGE: { status: 413, message: 'Request body is too large.' },
       FST_ERR_VALIDATION: { status: 400, message: 'Request validation failed.' },
     };
-    const parser = !(err instanceof AppError) && Object.hasOwn(parserErrors, err.code)
-      ? parserErrors[err.code] : undefined;
+    const errorCode = typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string'
+      ? err.code : undefined;
+    const parser = !(err instanceof AppError) && errorCode && Object.hasOwn(parserErrors, errorCode)
+      ? parserErrors[errorCode] : undefined;
     const safe = toSafeErrorPayload(parser
       ? new AppError({ code: 'VALIDATION_ERROR', statusCode: parser.status, safeMessage: parser.message })
       : err);
