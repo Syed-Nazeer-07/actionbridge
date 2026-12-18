@@ -7,7 +7,7 @@ import { Redis } from 'ioredis';
 import { createDatabase, runMigrations, type DatabaseHandle } from '@actionbridge/db';
 import { ToolExecutionEngine } from '@actionbridge/mcp-server/execution-engine';
 import { createDefaultProviderRegistry, TokenManager } from '@actionbridge/providers';
-import { parseKeyringFromEnv, toSafeErrorPayload } from '@actionbridge/shared';
+import { AppError, parseKeyringFromEnv, toSafeErrorPayload } from '@actionbridge/shared';
 import { WorkflowEngine } from '@actionbridge/workflows';
 import { getAllowedOrigins } from './auth.js';
 import type { ApiContext, QueueCheckResult } from './context.js';
@@ -215,6 +215,13 @@ export async function createApiServer(
     global: true,
     max: 300,
     timeWindow: '1 minute',
+    errorResponseBuilder: (_request, limit) => new AppError({
+      code: limit.ban ? 'FORBIDDEN' : 'RATE_LIMITED',
+      statusCode: limit.statusCode,
+      safeMessage: limit.ban ? 'Request blocked.' : 'Too many requests. Try again later.',
+      retryable: !limit.ban,
+      retryAfterSeconds: Math.max(1, Math.ceil(limit.ttl / 1000)),
+    }),
   });
 
   app.addHook('onResponse', async (request, reply) => {
@@ -223,7 +230,21 @@ export async function createApiServer(
   });
 
   app.setErrorHandler((err, request, reply) => {
-    const safe = toSafeErrorPayload(err);
+    // Parser errors are client failures, not internal errors. Do not return
+    // parser diagnostics: malformed JSON may contain submitted credentials.
+    const parserErrors: Record<string, { status: number; message: string }> = {
+      FST_ERR_CTP_INVALID_JSON_BODY: { status: 400, message: 'Request body must be valid JSON.' },
+      FST_ERR_CTP_EMPTY_JSON_BODY: { status: 400, message: 'A JSON request body is required.' },
+      FST_ERR_CTP_INVALID_CONTENT_LENGTH: { status: 400, message: 'Invalid request content length.' },
+      FST_ERR_CTP_INVALID_MEDIA_TYPE: { status: 415, message: 'Unsupported request content type.' },
+      FST_ERR_CTP_BODY_TOO_LARGE: { status: 413, message: 'Request body is too large.' },
+      FST_ERR_VALIDATION: { status: 400, message: 'Request validation failed.' },
+    };
+    const parser = !(err instanceof AppError) && Object.hasOwn(parserErrors, err.code)
+      ? parserErrors[err.code] : undefined;
+    const safe = toSafeErrorPayload(parser
+      ? new AppError({ code: 'VALIDATION_ERROR', statusCode: parser.status, safeMessage: parser.message })
+      : err);
     if (safe.statusCode >= 500) {
       request.log.error({ err }, 'Unhandled API error');
     }
