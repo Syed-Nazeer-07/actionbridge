@@ -1,6 +1,6 @@
 import { and, count, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { actionApprovals, mcpAccessTokens, mcpEndpoints, providerConnections, workflows } from '@actionbridge/db';
+import { actionApprovals, mcpAccessTokens, mcpEndpoints, providerConnections, workflowRuns, workflowStepRuns, workflows } from '@actionbridge/db';
 import { hasRequiredScopes } from '@actionbridge/providers';
 import { requireSession } from '../auth.js';
 import type { ApiContext } from '../context.js';
@@ -8,18 +8,20 @@ import type { ApiContext } from '../context.js';
 export async function registerWorkspaceRoutes(app: FastifyInstance, ctx: ApiContext) {
   app.get('/api/workspace/status', async (request, reply) => {
     const { user } = await requireSession(request, ctx.db);
-    const [endpoints, approvals] = await Promise.all([
+    const [endpoints, approvals, workflowApprovals] = await Promise.all([
       ctx.db.select({ enabled: mcpEndpoints.enabled }).from(mcpEndpoints)
         .where(eq(mcpEndpoints.userId, user.id)).limit(1),
       ctx.db.select({ count: count() }).from(actionApprovals).where(and(
         eq(actionApprovals.userId, user.id), eq(actionApprovals.status, 'pending'),
         gt(actionApprovals.expiresAt, new Date()),
       )),
+      ctx.db.select({count:count()}).from(workflowRuns).innerJoin(workflowStepRuns,eq(workflowRuns.id,workflowStepRuns.workflowRunId))
+        .where(and(eq(workflowRuns.userId,user.id),eq(workflowRuns.status,'awaiting_approval'),eq(workflowStepRuns.status,'awaiting_approval'),gt(workflowStepRuns.approvalExpiresAt,new Date()))),
     ]);
     const endpoint = endpoints[0];
     return reply.header('Cache-Control', 'private, no-store').send({
       endpoint: endpoint ? { enabled: endpoint.enabled, url: `${ctx.getApiBaseUrl()}/mcp` } : null,
-      pendingApprovals: approvals[0]?.count ?? 0,
+      pendingApprovals: (approvals[0]?.count ?? 0) + (workflowApprovals[0]?.count ?? 0),
     });
   });
 
