@@ -2,7 +2,7 @@
 
 For supported write tools, the workflow editor offers either explicit automated authorization or an approval for every run. Destructive tools remain unavailable in workflows.
 
-- A run pauses before a gated write and stores a redacted preview of validated, resolved parameters. The owner can inspect that preview in run history, approve and resume, or decline and stop the run.
+- A run pauses before a gated write and stores a redacted preview of validated, resolved parameters. The owner can inspect that preview in run history or the central Approvals inbox, approve and resume, or decline and stop the run. The workspace pending-approval counter includes active workflow approvals.
 - Approval expires ten minutes after the checkpoint; expiry or denial fails the run without dispatching the gated write.
 - Approval binds the tool, provider and canonical validated arguments to the current workflow definition. An edited definition, changed arguments, expired approval or duplicate decision cannot authorize a different write.
 - The approval is consumed before the provider call. If execution becomes uncertain after consumption, the run requires review rather than automatically replaying the write.

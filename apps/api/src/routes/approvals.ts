@@ -1,7 +1,7 @@
 import { and, desc, eq, gt, inArray, lte } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { actionApprovals } from '@actionbridge/db';
+import { actionApprovals, workflowRuns, workflowStepRuns, workflows } from '@actionbridge/db';
 import { AppError } from '@actionbridge/shared';
 import { getAllowedOrigins, requireSession, verifyCsrfRequest } from '../auth.js';
 import type { ApiContext } from '../context.js';
@@ -22,7 +22,17 @@ export async function registerApprovalRoutes(app: FastifyInstance, ctx: ApiConte
     const rows = await ctx.db.select().from(actionApprovals)
       .where(and(owner, query.data.status !== 'all' ? eq(actionApprovals.status, query.data.status) : undefined))
       .orderBy(desc(actionApprovals.createdAt)).limit(100);
-    return reply.send({ approvals: rows });
+    const workflowApprovals = query.data.status === 'pending' || query.data.status === 'all' ? await ctx.db.select({
+      id:workflowStepRuns.id,runId:workflowRuns.id,workflowId:workflows.id,workflowName:workflows.name,
+      stepId:workflowStepRuns.stepId,summary:workflowStepRuns.approvalSummary,
+      argumentsPreview:workflowStepRuns.inputSnapshot,expiresAt:workflowStepRuns.approvalExpiresAt,
+    }).from(workflowStepRuns)
+      .innerJoin(workflowRuns,eq(workflowStepRuns.workflowRunId,workflowRuns.id))
+      .innerJoin(workflows,and(eq(workflowRuns.workflowId,workflows.id),eq(workflowRuns.userId,workflows.userId)))
+      .where(and(eq(workflowRuns.userId,auth.user.id),eq(workflowRuns.status,'awaiting_approval'),
+        eq(workflowStepRuns.status,'awaiting_approval'),gt(workflowStepRuns.approvalExpiresAt,new Date())))
+      .orderBy(workflowStepRuns.approvalExpiresAt).limit(100) : [];
+    return reply.header('Cache-Control','private, no-store').send({ approvals: rows, workflowApprovals });
   });
 
   for (const decision of ['approve', 'deny'] as const) {

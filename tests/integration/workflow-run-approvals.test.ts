@@ -46,6 +46,23 @@ describe('Workflow per-run write approval',()=>{
       expect(first.steps.find(x=>x.stepId==='first')).toMatchObject({status:'awaiting_approval',inputSnapshot:{channelId:'C123',text:'review this'}});
       expect(first.steps.find(x=>x.stepId==='first')).not.toHaveProperty('approvalHash');
       expect(posts).toHaveLength(0);
+      const inbox=async(user=owner)=>{
+        const response=await fetch(base+'/api/approvals?status=pending',{headers:{Cookie:user.cookie}});
+        expect(response.status).toBe(200);
+        return (await response.json() as {workflowApprovals:Array<Record<string,unknown>>}).workflowApprovals;
+      };
+      const count=async(user=owner)=>{
+        const response=await fetch(base+'/api/workspace/status',{headers:{Cookie:user.cookie}});
+        expect(response.status).toBe(200);
+        return (await response.json() as {pendingApprovals:number}).pendingApprovals;
+      };
+      const pending=await inbox();
+      expect(pending).toHaveLength(1);
+      expect(pending[0]).toMatchObject({workflowId:workflow.id,runId:first.run.id,stepId:'first',argumentsPreview:{channelId:'C123',text:'review this'}});
+      expect(pending[0]).not.toHaveProperty('approvalHash');
+      expect(await inbox(other)).toEqual([]);
+      expect(await count()).toBe(1);
+      expect(await count(other)).toBe(0);
       expect((await decide(first.run.id,'first','approve',other)).status).toBe(404);
       expect((await decide(first.run.id,'second','approve')).status).toBe(409);
       const race=await Promise.all([decide(first.run.id,'first','approve'),decide(first.run.id,'first','approve')]);
@@ -56,6 +73,8 @@ describe('Workflow per-run write approval',()=>{
       expect((await decide(first.run.id,'second','approve')).status).toBe(200);
       expect((await read(first.run.id))).toMatchObject({status:'succeeded',dispatchGeneration:2,attempt:3});
       expect(posts.map(p=>p.text)).toEqual(['review this','second']);
+      expect(await inbox()).toEqual([]);
+      expect(await count()).toBe(0);
       const finished=await bundle.dbHandle.db.select().from(workflowStepRuns).where(eq(workflowStepRuns.workflowRunId,first.run.id));
       expect(finished.find(s=>s.stepId==='format')?.attempt).toBe(1);
       expect(finished.find(s=>s.stepId==='first')?.approvalConsumedAt).toBeTruthy();

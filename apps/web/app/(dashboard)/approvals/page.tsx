@@ -21,6 +21,11 @@ interface ApprovalItem {
   createdAt: string;
 }
 
+interface WorkflowApprovalItem {
+  id:string;runId:string;workflowId:string;workflowName:string;stepId:string;
+  summary:string|null;argumentsPreview:Record<string,unknown>;expiresAt:string;
+}
+
 const STATUS_OPTIONS = ['pending', 'approved', 'consumed', 'denied', 'expired', 'all'] as const;
 
 const STATUS_BADGE: Record<string, string> = {
@@ -56,9 +61,11 @@ export default function ApprovalsPage() {
   const { toast } = useToast();
   const [statusFilter, setStatusFilter] = useState<string>('pending');
   const [snapshot, saveSnapshot] = useWorkspaceSnapshot<ApprovalItem[]>(`approvals:${statusFilter}`);
-  const [result, setResult] = useState<{ status: string; approvals: ApprovalItem[] } | null>(null);
+  const [result, setResult] = useState<{ status: string; approvals: ApprovalItem[]; workflowApprovals:WorkflowApprovalItem[] } | null>(null);
   const currentApprovals = result?.status === statusFilter ? result.approvals : snapshot;
   const approvals = currentApprovals ?? [];
+  const workflowApprovals = result?.status===statusFilter ? result.workflowApprovals : [];
+  const showWorkflowApprovals=statusFilter==='pending'||statusFilter==='all';
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -71,6 +78,8 @@ export default function ApprovalsPage() {
   const [query, setQuery] = useState('');
   const visible = approvals.filter((item) => [item.toolName, item.provider, item.summary, item.id].some((value) => value.toLowerCase().includes(query.trim().toLowerCase())));
 
+  const visibleWorkflow = workflowApprovals.filter(item=>[item.workflowName,item.stepId,item.runId,item.summary??''].some(value=>value.toLowerCase().includes(query.trim().toLowerCase())));
+
   const loadApprovals = useCallback(async (isRefresh = false) => {
     request.current?.abort();
     const controller = new AbortController();
@@ -79,11 +88,11 @@ export default function ApprovalsPage() {
     setLoading(!isRefresh);
     setError(null);
     try {
-      const res = await apiFetch<{ approvals: ApprovalItem[] }>(
+      const res = await apiFetch<{ approvals: ApprovalItem[]; workflowApprovals:WorkflowApprovalItem[] }>(
         `/api/approvals?status=${encodeURIComponent(statusFilter)}`, { signal: controller.signal }
       );
       if (!controller.signal.aborted) {
-        setResult({ status: statusFilter, approvals: res.approvals });
+        setResult({ status: statusFilter, approvals: res.approvals, workflowApprovals:res.workflowApprovals??[] });
         saveSnapshot(res.approvals);
       }
     } catch (err) {
@@ -101,7 +110,7 @@ export default function ApprovalsPage() {
     return () => request.current?.abort();
   }, [loadApprovals]);
 
-  const hasPending = useMemo(() => approvals.some((a) => a.status === 'pending' || a.status === 'approved'), [approvals]);
+  const hasPending = useMemo(() => workflowApprovals.length>0 || approvals.some((a) => a.status === 'pending' || a.status === 'approved'), [approvals,workflowApprovals]);
 
   useEffect(() => {
     if (!hasPending) return;
@@ -138,6 +147,23 @@ export default function ApprovalsPage() {
     }
   };
 
+  const decideWorkflow = async(item:WorkflowApprovalItem,decision:'approve'|'deny') => {
+    if(decisionPending.current||loading||refreshing||error||result?.status!==statusFilter||Date.parse(item.expiresAt)<=Date.now())return;
+    if(decision==='approve'&&!reviewed[item.id])return;
+    if(decision==='deny'&&!window.confirm('Decline this write and stop remaining workflow steps? Previously completed actions are not undone.'))return;
+    decisionPending.current=true;setDecidingId(item.id);setError(null);
+    try {
+      const {run}=await apiFetch<{run:{status:string;errorMessage?:string|null}}>(`/api/workflows/${item.workflowId}/runs/${item.runId}/approval`,{method:'POST',body:JSON.stringify({stepId:item.stepId,decision})});
+      if(decision==='approve'&&run.status==='failed')toast.error(run.errorMessage??'Run stopped without completing the approved write.');
+      else if(decision==='approve')toast.success('Approval recorded. The workflow can resume.');
+      else toast.success('Workflow stopped.');
+      await loadApprovals(true);
+    }catch(err){
+      const message=err instanceof ApiClientError?err.message:'Unable to update workflow approval.';
+      await loadApprovals(true);setError(message);toast.error(message);
+    }finally{decisionPending.current=false;setDecidingId(null);}
+  };
+
   const copyArguments = async (item: ApprovalItem) => {
     try {
       await navigator.clipboard.writeText(JSON.stringify(item.argumentsPreview, null, 2));
@@ -153,7 +179,7 @@ export default function ApprovalsPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Action Approvals</h1>
           <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-            Review sensitive requests. Approval alone does not execute an action.
+            Review agent requests and paused workflow writes. Agent approval requires client execution; workflow approval resumes the run.
           </p>
         </div>
 
@@ -199,9 +225,27 @@ export default function ApprovalsPage() {
       )}
 
       <section className="ab-panel flex flex-wrap items-center justify-between gap-3 p-4">
-        <div><p className="ab-eyebrow">Review queue</p><p className="mt-1 text-sm font-semibold">{currentApprovals ? `${approvals.length} loaded · ${visible.length} matching` : '—'}</p><p className="text-xs text-zinc-500">Up to 100 records in the selected status.</p></div>
-        <label className="w-full text-xs font-medium sm:w-72">Search loaded approvals<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tool, provider or request ID" className="mt-1 w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700" /></label>
+        <div><p className="ab-eyebrow">Review queue</p><p className="mt-1 text-sm font-semibold">{currentApprovals ? `${approvals.length + workflowApprovals.length} loaded · ${visible.length + visibleWorkflow.length} matching` : '—'}</p><p className="text-xs text-zinc-500">Up to 100 agent requests in the selected status and 100 pending workflow writes.</p></div>
+        <label className="w-full text-xs font-medium sm:w-72">Search loaded approvals<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tool, workflow or request ID" className="mt-1 w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700" /></label>
       </section>
+      {showWorkflowApprovals && visibleWorkflow.length>0 && <section className="space-y-3">
+        <h2 className="text-base font-semibold">Paused workflow writes</h2>
+        {visibleWorkflow.map(item=>{
+          const countdown=formatTimeRemaining(item.expiresAt,nowMs);
+          const unavailable=decidingId!==null||loading||refreshing||error!==null||result?.status!==statusFilter||Date.parse(item.expiresAt)<=nowMs;
+          return <article key={item.id} className="ab-panel space-y-3 p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div><p className="font-semibold">{item.workflowName}</p><p className="text-xs text-zinc-500">Step: {item.stepId} · Run {item.runId.slice(0,8)}</p></div>
+              <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-700 dark:text-amber-300">{countdown.label}</span>
+            </div>
+            <p className="text-sm">{item.summary??'Review this resolved write before resuming.'}</p>
+            <details open className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-800"><summary className="cursor-pointer text-xs font-semibold">Resolved arguments (redacted)</summary><pre className="mt-2 max-h-48 overflow-auto text-xs">{JSON.stringify(item.argumentsPreview,null,2)}</pre></details>
+            <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={reviewed[item.id]??false} onChange={event=>setReviewed(prev=>({...prev,[item.id]:event.target.checked}))}/> I reviewed the action and authorize this exact write once. Approval resumes the workflow; declining stops remaining steps without undoing earlier actions.</label>
+            <div className="flex flex-wrap gap-2"><button type="button" disabled={unavailable} onClick={()=>void decideWorkflow(item,'deny')} className="rounded-xl border border-zinc-300 px-3.5 py-2 text-xs font-medium disabled:opacity-50 dark:border-zinc-700">Decline and stop</button><button type="button" disabled={unavailable||!reviewed[item.id]} onClick={()=>void decideWorkflow(item,'approve')} className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">Approve and resume</button></div>
+          </article>;
+        })}
+      </section>}
+      {visibleWorkflow.length>0 && <h2 className="text-base font-semibold">Agent action requests</h2>}
       {loading && !currentApprovals ? (
         <PageSkeleton rows={3} />
       ) : error && !currentApprovals ? null : visible.length === 0 ? (
@@ -209,9 +253,9 @@ export default function ApprovalsPage() {
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
             <ShieldCheck className="h-6 w-6" />
           </div>
-          <div className="mt-3 text-sm font-semibold">{query.trim() ? 'No matching approvals' : 'No ' + (statusFilter === 'all' ? '' : statusFilter + ' ') + 'approvals'}</div>
+          <div className="mt-3 text-sm font-semibold">{query.trim() ? 'No matching approvals' : 'No ' + (statusFilter === 'all' ? '' : statusFilter + ' ') + 'agent approvals'}</div>
           <p className="mx-auto mt-1 max-w-md text-xs text-zinc-500 dark:text-zinc-400">
-            Requests requiring approval appear here with a redacted argument preview. Review the original request if any details are hidden.
+            Agent requests requiring approval appear here with a redacted argument preview. Review the original request if any details are hidden.
           </p>
         </div>
       ) : (

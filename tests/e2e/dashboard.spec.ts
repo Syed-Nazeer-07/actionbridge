@@ -345,6 +345,35 @@ test('an expired approval decision reloads the queue and leaves no actionable re
   expect(decisions).toBe(1);
 });
 
+
+test('workflow approval inbox requires explicit review and resumes one run',async({page})=>{
+  await page.goto('/auth?mode=signup');
+  await page.locator('#reg-name').fill('Workflow Reviewer');
+  await page.locator('#reg-email').fill(`workflow-approval-${Date.now()}@actionbridge.dev`);
+  await page.locator('#reg-password').fill('E2EStrongPassword123!');
+  await page.getByRole('button',{name:'Create account'}).click();
+  await expect(page).toHaveURL(/\/overview/);
+  const workflowId='09632d69-bc97-48a7-a4f1-009c8f5587d2',runId='560c800d-7d46-4faf-a69a-488774ddbf4e',id='7ad91073-9edf-4f66-a21c-63ab57c75956';
+  let decisions=0;
+  await page.route('**/api/approvals?status=pending',route=>route.fulfill({json:{
+    approvals:[],workflowApprovals:decisions?[]:[{id,workflowId,runId,workflowName:'Daily notification',stepId:'send',summary:'Send a Slack message',argumentsPreview:{channelId:'C123',text:'Review me'},expiresAt:new Date(Date.now()+60000).toISOString()}],
+  }}));
+  await page.route(`**/api/workflows/${workflowId}/runs/${runId}/approval`,route=>{
+    expect(route.request().postDataJSON()).toEqual({stepId:'send',decision:'approve'});
+    decisions++;
+    return route.fulfill({json:{run:{status:'queued'}}});
+  });
+  await page.getByRole('link',{name:'Approvals'}).click();
+  await expect(page.getByRole('heading',{name:'Paused workflow writes'})).toBeVisible();
+  await expect(page.getByText('Daily notification',{exact:true})).toBeVisible();
+  const approve=page.getByRole('button',{name:'Approve and resume'});
+  await expect(approve).toBeDisabled();
+  await page.getByRole('checkbox',{name:/I reviewed the action/}).check();
+  await approve.click();
+  await expect(approve).toHaveCount(0);
+  expect(decisions).toBe(1);
+});
+
 test('public pages fit mobile viewports and theme navigation remains usable', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto('/');
