@@ -68,13 +68,15 @@ export function buildAuthorizationServerMetadata(apiBaseUrl: string): OAuthMetad
     response_types_supported: ['code'],
     grant_types_supported: ['authorization_code'],
     code_challenge_methods_supported: ['S256'],
-    token_endpoint_auth_methods_supported: ['none', 'client_secret_post'],
+    token_endpoint_auth_methods_supported: ['none'],
   };
 }
 
 export function isValidRedirectUri(uri: string): boolean {
   try {
+    if (typeof uri !== 'string' || uri.length > 2048 || /[\u0000-\u0020\u007f]/.test(uri)) return false;
     const parsed = new URL(uri);
+    if (parsed.username || parsed.password || uri.includes('#')) return false;
     if (parsed.protocol === 'https:') return true;
     if (
       parsed.protocol === 'http:' &&
@@ -90,6 +92,26 @@ export function isValidRedirectUri(uri: string): boolean {
   }
 }
 
+export function validateMcpScopes(scope: string, registered?: string[]): string[] {
+  if (typeof scope !== 'string' || scope.length > 256) throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Invalid MCP scopes.'});
+  const scopes = [...new Set(scope.trim().split(/\s+/).filter(Boolean))];
+  if (!scopes.length || scopes.some(s => !MCP_SUPPORTED_SCOPES.some(allowed => allowed === s) || (registered && !registered.includes(s)))) {
+    throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Requested MCP scopes are not registered or supported.'});
+  }
+  return scopes;
+}
+
+export async function validateRegisteredMcpClient(db: AppDatabase, clientId: string, redirectUri: string, scope: string, challenge: string) {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(challenge) || !isValidRedirectUri(redirectUri)) {
+    throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Invalid redirect URI or S256 PKCE challenge.'});
+  }
+  const [client] = await db.select().from(mcpOauthClients).where(eq(mcpOauthClients.clientId,clientId)).limit(1);
+  if (!client || client.clientSecretHash || !client.grantTypes.includes('authorization_code') || !client.redirectUris.includes(redirectUri)) {
+    throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Client is not registered for this redirect URI and authorization flow.'});
+  }
+  return { client, scopes: validateMcpScopes(scope,client.scopes) };
+}
+
 export async function registerDynamicOAuthClient(
   db: AppDatabase,
   input: {
@@ -99,7 +121,7 @@ export async function registerDynamicOAuthClient(
     scope?: string;
   }
 ) {
-  if (!Array.isArray(input.redirect_uris) || input.redirect_uris.length === 0) {
+  if (!Array.isArray(input.redirect_uris) || input.redirect_uris.length === 0 || input.redirect_uris.length > 10) {
     throw new AppError({
       code: 'VALIDATION_ERROR',
       statusCode: 400,
@@ -112,14 +134,17 @@ export async function registerDynamicOAuthClient(
       throw new AppError({
         code: 'VALIDATION_ERROR',
         statusCode: 400,
-        safeMessage: `Invalid redirect_uri "${uri}". Must be HTTPS or localhost HTTP.`,
+        safeMessage: 'Invalid redirect URI. Use HTTPS or loopback HTTP without credentials or fragments.',
       });
     }
   }
 
   const clientId = generateRandomToken('ab_client_', 16);
   const clientName = input.client_name?.trim() || 'MCP OAuth Client';
-  const scopes = (input.scope ?? 'mcp:tools').split(/\s+/).filter(Boolean);
+  const scopes = validateMcpScopes(input.scope ?? 'mcp:tools');
+  if (input.grant_types && (input.grant_types.length !== 1 || input.grant_types[0] !== 'authorization_code')) {
+    throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Only authorization_code registration is supported.'});
+  }
 
   await db.insert(mcpOauthClients).values({
     clientId,
@@ -154,7 +179,7 @@ export async function issueMcpAuthorizationCode(
     scopes: string[];
   }
 ): Promise<string> {
-  if (params.codeChallengeMethod !== 'S256' || !params.codeChallenge) {
+  if (params.codeChallengeMethod !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(params.codeChallenge)) {
     throw new AppError({
       code: 'VALIDATION_ERROR',
       statusCode: 400,
@@ -162,6 +187,7 @@ export async function issueMcpAuthorizationCode(
     });
   }
 
+  await validateRegisteredMcpClient(db,params.clientId,params.redirectUri,params.scopes.join(' '),params.codeChallenge);
   const code = generateRandomToken('ab_code_', 24);
   await db.insert(mcpOauthCodes).values({
     codeHash: hashToken(code),
@@ -216,7 +242,7 @@ export async function exchangeMcpAuthorizationCode(
     });
   }
 
-  if (!verifyCodeChallengeS256(params.codeVerifier, record.codeChallenge)) {
+  if (!/^[A-Za-z0-9._~-]{43,128}$/.test(params.codeVerifier) || !verifyCodeChallengeS256(params.codeVerifier, record.codeChallenge)) {
     throw new AppError({
       code: 'UNAUTHORIZED',
       statusCode: 400,
@@ -224,6 +250,7 @@ export async function exchangeMcpAuthorizationCode(
     });
   }
 
+  await validateRegisteredMcpClient(db, record.clientId, record.redirectUri, record.scopes.join(' '), record.codeChallenge);
   const expectedAudience = normalizeResourceUri(params.resource ?? record.resource);
   if (expectedAudience !== normalizeResourceUri(record.resource)) {
     throw new AppError({
@@ -233,37 +260,30 @@ export async function exchangeMcpAuthorizationCode(
     });
   }
 
-  const consumed = await db
-    .update(mcpOauthCodes)
-    .set({ consumedAt: now })
-    .where(
-      and(
-        eq(mcpOauthCodes.id, record.id),
-        isNull(mcpOauthCodes.consumedAt),
-        gt(mcpOauthCodes.expiresAt, now)
-      )
-    )
-    .returning({ id: mcpOauthCodes.id });
-
-  if (consumed.length === 0) {
-    throw new AppError({
-      code: 'UNAUTHORIZED',
-      statusCode: 400,
-      safeMessage: 'Authorization code has already been consumed.',
-    });
+  const resourceUrl = new URL(record.resource);
+  const issuer = new URL(params.apiBaseUrl).origin;
+  if (resourceUrl.origin !== issuer || resourceUrl.username || resourceUrl.password || record.resource.includes('?') || record.resource.includes('#')) {
+    throw new AppError({code:'UNAUTHORIZED',statusCode:400,safeMessage:'Authorization code resource does not belong to this issuer.'});
   }
 
-  const [endpoint] = await db
-    .select()
-    .from(mcpEndpoints)
-    .where(eq(mcpEndpoints.id, record.endpointId))
-    .limit(1);
+  // Bind the token to an enabled endpoint still owned by the consenting user.
+  const [endpoint] = await db.select().from(mcpEndpoints).where(and(
+    eq(mcpEndpoints.id,record.endpointId),eq(mcpEndpoints.userId,record.userId),eq(mcpEndpoints.enabled,true),
+  )).limit(1);
+  if (!endpoint || (resourceUrl.pathname !== '/mcp' && resourceUrl.pathname !== '/mcp/'+endpoint.slug)) {
+    throw new AppError({code:'UNAUTHORIZED',statusCode:400,safeMessage:'Authorization code endpoint is unavailable.'});
+  }
+
+  const consumed = await db.update(mcpOauthCodes).set({consumedAt:now}).where(and(
+    eq(mcpOauthCodes.id,record.id),isNull(mcpOauthCodes.consumedAt),gt(mcpOauthCodes.expiresAt,now),
+  )).returning({id:mcpOauthCodes.id});
+  if (!consumed.length) {
+    throw new AppError({code:'UNAUTHORIZED',statusCode:400,safeMessage:'Authorization code has already been consumed.'});
+  }
 
   const ttlHours = params.tokenTtlHours ?? 24;
   const expiresAt = new Date(Date.now() + ttlHours * 3600_000);
   const rawToken = generateRandomToken('ab_mcp_', 32);
-  const issuer = params.apiBaseUrl.replace(/\/$/, '');
-
   await db.insert(mcpAccessTokens).values({
     userId: record.userId,
     endpointId: record.endpointId,

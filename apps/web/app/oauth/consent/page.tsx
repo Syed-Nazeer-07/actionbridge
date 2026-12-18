@@ -9,98 +9,89 @@ import { ApiClientError, apiFetch } from '@/lib/api';
 function ConsentBody() {
   const router = useRouter();
   const params = useSearchParams();
-  const [userEmail, setUserEmail] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-
-  const clientId = params.get('client_id') || '';
-  const clientName = params.get('client_name') || 'MCP Client';
-  const redirectUri = params.get('redirect_uri') || '';
-  const codeChallenge = params.get('code_challenge') || '';
-  const codeChallengeMethod = params.get('code_challenge_method') || 'S256';
-  const resource = params.get('resource') || '';
-  const scope = params.get('scope') || 'mcp:tools';
-  const state = params.get('state') || undefined;
-
+  type ConsentInfo = {email:string;clientName:string;clientId:string;redirectUri:string;resource:string;scope:string;endpointName:string};
+  const [verified,setVerified] = useState<{query:string;info:ConsentInfo}|null>(null);
+  const [error,setError] = useState<string|null>(null);
+  const [submitting,setSubmitting] = useState(false);
+  const query = params.toString();
+  const info = verified?.query === query ? verified.info : null;
+  function consentBody() {
+    const q = new URLSearchParams(query);
+    return JSON.stringify({
+      client_id:q.get('client_id') || '', redirect_uri:q.get('redirect_uri') || '',
+      code_challenge:q.get('code_challenge') || '', code_challenge_method:q.get('code_challenge_method') || '',
+      resource:q.get('resource') || undefined, scope:q.get('scope') || undefined,
+      state:q.get('state') || undefined,
+    });
+  }
   useEffect(() => {
-    apiFetch<{ user: { email: string } }>('/api/auth/me')
-      .then((res) => setUserEmail(res.user.email))
-      .catch(() => {
-        const current = `/oauth/consent?${params.toString()}`;
-        router.replace(`/login?next=${encodeURIComponent(current)}`);
+    let active = true;
+    const controller = new AbortController();
+    setVerified(null);
+    setError(null);
+    apiFetch<ConsentInfo>('/api/mcp/oauth/consent-info',{method:'POST',body:consentBody(),signal:controller.signal})
+      .then(result=>{if(active)setVerified({query,info:result});})
+      .catch(err=>{
+        if(!active) return;
+        if(err instanceof ApiClientError && err.status === 401) {
+          router.replace('/auth?mode=signin&next='+encodeURIComponent('/oauth/consent?'+query));
+        } else setError(err instanceof ApiClientError ? err.message : 'Unable to validate authorization request.');
       });
-  }, [params, router]);
+    return ()=>{active=false;controller.abort();};
+  },[query,router]);
 
-  const handleApprove = async () => {
+  async function decide(approve:boolean) {
+    if (!info || submitting) return;
     setError(null);
     setSubmitting(true);
     try {
-      const res = await apiFetch<{ redirectUrl: string }>('/api/mcp/oauth/approve', {
-        method: 'POST',
-        body: JSON.stringify({
-          client_id: clientId,
-          redirect_uri: redirectUri,
-          code_challenge: codeChallenge,
-          code_challenge_method: codeChallengeMethod,
-          resource,
-          scope,
-          state,
-        }),
+      const res = await apiFetch<{redirectUrl:string}>(approve ? '/api/mcp/oauth/approve' : '/api/mcp/oauth/deny',{
+        method:'POST', body:consentBody(),
       });
       window.location.assign(res.redirectUrl);
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Authorization approval failed.');
+    } catch(err) {
+      setError(err instanceof ApiClientError ? err.message : 'Authorization decision failed.');
       setSubmitting(false);
     }
-  };
-
-  const handleDeny = () => {
-    if (redirectUri) {
-      const target = new URL(redirectUri);
-      target.searchParams.set('error', 'access_denied');
-      if (state) target.searchParams.set('state', state);
-      window.location.assign(target.toString());
-    } else {
-      router.replace('/overview');
-    }
-  };
+  }
 
   return (
     <div className="bg-grid-subtle flex min-h-screen items-center justify-center bg-zinc-50 px-4 dark:bg-[#09090b]">
       <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-[#111114]">
-        <div className="h-1 w-full bg-gradient-to-r from-indigo-500 to-violet-500" />
+        <div className="h-1 w-full bg-zinc-700" />
         <div className="p-8">
           <div className="flex items-center gap-3">
             <ActionBridgeLogo className="h-9 w-9 shadow-xs" />
             <div>
               <h1 className="text-lg font-semibold">Authorize MCP Client</h1>
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                Signed in as {userEmail ?? '...'}
+                Signed in as {info?.email ?? '—'}
               </p>
             </div>
           </div>
 
           <div className="mt-6 rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-sm dark:border-zinc-800 dark:bg-zinc-950/70">
-            <div className="font-semibold">{clientName}</div>
+            <div className="font-semibold">{info?.clientName ?? 'Authorization request'}</div>
             <div className="mt-1 font-mono text-xs text-zinc-500 dark:text-zinc-400">
-              Client ID: {clientId}
+              Client ID: {info?.clientId ?? '—'}
             </div>
             <div className="mt-3 space-y-1.5 text-xs">
+              <div>Endpoint: {info?.endpointName ?? '—'}</div>
               <div>
                 <span className="font-medium text-zinc-700 dark:text-zinc-300">Resource URI: </span>
-                <span className="font-mono">{resource}</span>
+                <span className="font-mono">{info?.resource ?? '—'}</span>
               </div>
               <div>
                 <span className="font-medium text-zinc-700 dark:text-zinc-300">
                   Requested Scopes:{' '}
                 </span>
                 <span className="rounded bg-indigo-500/10 px-1.5 py-0.5 font-mono text-indigo-600 dark:text-indigo-300">
-                  {scope}
+                  {info?.scope ?? '—'}
                 </span>
               </div>
               <div>
                 <span className="font-medium text-zinc-700 dark:text-zinc-300">Redirect URI: </span>
-                <span className="font-mono break-all text-zinc-500">{redirectUri}</span>
+                <span className="font-mono break-all text-zinc-500">{info?.redirectUri ?? '—'}</span>
               </div>
             </div>
           </div>
@@ -108,7 +99,7 @@ function ConsentBody() {
           <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
             <span>
-              This token grants access only to tools enabled on your ActionBridge MCP endpoint.
+              Client names are self-declared, not verified endorsements. Review the destination and permissions carefully. This token grants access only to tools enabled on your ActionBridge MCP endpoint.
               Third-party provider OAuth credentials remain encrypted and are never exposed to the
               client.
             </span>
@@ -123,16 +114,17 @@ function ConsentBody() {
           <div className="mt-6 flex gap-3">
             <button
               type="button"
-              onClick={handleDeny}
+              onClick={() => info ? void decide(false) : router.replace("/overview")}
+              disabled={submitting}
               className="flex-1 rounded-lg border border-zinc-300 py-2.5 text-sm font-medium hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
             >
-              Deny
+              {info ? 'Deny' : 'Return to workspace'}
             </button>
             <button
               type="button"
-              disabled={submitting || !userEmail}
-              onClick={handleApprove}
-              className="flex-1 rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+              disabled={submitting || !info}
+              onClick={() => void decide(true)}
+              className="flex-1 rounded-lg bg-zinc-800 py-2.5 text-sm font-semibold text-white hover:bg-zinc-700 disabled:opacity-50"
             >
               {submitting ? 'Authorizing...' : 'Approve Access'}
             </button>
