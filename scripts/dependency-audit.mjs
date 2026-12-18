@@ -25,6 +25,5 @@ const packages=Object.entries(lock.packages??{}).filter(([name])=>name.includes(
 const unknownLicense=packages.filter(x=>!x.license).length;
 console.log('LICENSE INVENTORY: '+packages.length+' locked package entries; '+unknownLicense+' missing license metadata. Manual review required.');
 writeFileSync('dependency-audit.json',JSON.stringify({runtime,full,licenseInventory:packages,unknownLicense},null,2)+'\n');
-// Advisory findings are visible in verification logs and release artifacts.
-// Report mode allows a remediation PR to establish a baseline; a measured
-// vulnerability is not a security pass. Tool/report failure above is fatal.
+// Fail closed on any known advisory in either dependency scope.
+if(runtime.counts.total>0||full.counts.total>0){console.error('Known npm advisories remain; see the report.');process.exitCode=1;}
