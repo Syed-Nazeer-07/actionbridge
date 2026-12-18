@@ -13,6 +13,7 @@ import {
 } from '@actionbridge/workflows';
 import { getAllowedOrigins, requireSession, verifyCsrfRequest } from '../auth.js';
 import type { ApiContext } from '../context.js';
+import { validateWebhookSource } from '../webhook-source.js';
 
 const conditionRuleSchema = z.object({
   path: z.string().min(1),
@@ -204,6 +205,7 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
     }
 
     validateSteps(parsed.data.steps, ctx);
+    validateWebhookSource(parsed.data.triggerType,parsed.data.triggerConfig);
 
     let nextRunAt: Date | null = null;
     if (parsed.data.triggerType === 'schedule') {
@@ -261,6 +263,7 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
 
     const nextTriggerType = parsed.data.triggerType ?? existing.triggerType;
     const nextTriggerConfig = parsed.data.triggerConfig ?? existing.triggerConfig;
+    if (parsed.data.triggerType !== undefined || parsed.data.triggerConfig !== undefined) validateWebhookSource(nextTriggerType,nextTriggerConfig);
     // Reset the cursor only on changes that authorize a new execution
     // definition or resume the schedule. Metadata-only patches must not
     // overwrite a cursor advanced concurrently by the worker.

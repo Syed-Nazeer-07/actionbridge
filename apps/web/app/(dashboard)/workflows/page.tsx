@@ -641,6 +641,16 @@ export default function WorkflowsPage() {
                 className="mt-1.5 w-full rounded-xl border border-zinc-300 bg-zinc-950 p-3 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-500 dark:border-zinc-700"
               />
             </div>
+            {(triggerType === 'webhook_github' || triggerType === 'webhook_slack') && <div className="ab-panel space-y-3 p-3">
+              <p className="text-xs font-medium">Restrict incoming events to a source</p>
+              {(triggerType === 'webhook_github' ? [{key:'repositoryId',label:'GitHub repository ID',placeholder:'123456789'}] : [{key:'teamId',label:'Slack workspace ID',placeholder:'T12345678'},{key:'channelId',label:'Slack channel ID (optional)',placeholder:'C12345678'}]).map(field=><div key={field.key}>
+                <label htmlFor={'workflow-source-'+field.key} className="block text-xs font-medium">{field.label}</label>
+                <input id={'workflow-source-'+field.key} value={String(scheduleConfig?.[field.key]??'')} disabled={!scheduleConfig}
+                  onChange={event=>{if(!scheduleConfig)return;const next={...scheduleConfig};const value=event.target.value.trim();if(value)next[field.key]=value;else delete next[field.key];setTriggerConfigJson(JSON.stringify(next,null,2));setDraftChanged(true);}}
+                  placeholder={field.placeholder} className="mt-1 w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700" />
+              </div>)}
+              <p className="text-xs text-[var(--ab-muted-text)]">Blank IDs match any source already assigned to your account by the operator. These filters narrow routing; they do not register or authorize new sources.</p>
+            </div>}
             {triggerType === 'schedule' && <div className="ab-panel space-y-2 p-3">
               <label htmlFor="missed-schedule-policy" className="block text-xs font-medium">Missed scheduled occurrences (UTC)</label>
               <select id="missed-schedule-policy" value={String(scheduleConfig?.missedPolicy ?? 'skip')} disabled={!scheduleConfig}
