@@ -131,14 +131,16 @@ export async function verifyMigrations(handle: DatabaseHandle): Promise<void> {
 export async function runMigrations(handle: DatabaseHandle, { requireLedger = false } = {}): Promise<string[]> {
   // Hosted mode must already have the private schema and its migration ledger.
   // The normal production restart path only reads that ledger.
-  if (!requireLedger) {
-    await handle.executeRawSql(`
+  if (requireLedger) {
+    await verifyMigrations(handle);
+    return [];
+  }
+  await handle.executeRawSql(`
       CREATE TABLE IF NOT EXISTS "_actionbridge_migrations" (
         "name" text PRIMARY KEY NOT NULL,
         "applied_at" timestamptz DEFAULT now() NOT NULL
       );
     `);
-  }
   const alreadyApplied = await appliedMigrations(handle);
   const applied: string[] = [];
   for (const file of migrationFiles()) {

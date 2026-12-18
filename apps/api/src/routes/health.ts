@@ -1,12 +1,32 @@
 import type { FastifyInstance } from 'fastify';
 import type { ApiContext } from '../context.js';
 
+// Public operational endpoints expose only explicitly selected status fields,
+// never exception text, connection details or arbitrary adapter output.
+async function publicDatabaseHealth(ctx: ApiContext) {
+  try {
+    const result = await ctx.dbHandle.healthCheck();
+    return { ok: result.ok, dialect: result.dialect, latencyMs: result.latencyMs };
+  } catch {
+    return { ok: false, dialect: ctx.dbHandle.dialect, latencyMs: 0 };
+  }
+}
+
+async function publicQueueHealth(ctx: ApiContext) {
+  try {
+    const result = await ctx.checkQueueHealth();
+    return { driver: result.driver, ok: result.ok, latencyMs: result.latencyMs };
+  } catch {
+    return { driver: ctx.env.QUEUE_DRIVER === 'memory' ? 'memory' : 'redis', ok: false };
+  }
+}
+
 export async function registerHealthRoutes(app: FastifyInstance, ctx: ApiContext) {
   app.get('/health', async (_request, reply) => {
-    const [db, queue] = await Promise.all([ctx.dbHandle.healthCheck(), ctx.checkQueueHealth()]);
-    const ok = db.ok && (queue.driver === 'memory' || queue.ok);
+    const [db, queue] = await Promise.all([publicDatabaseHealth(ctx), publicQueueHealth(ctx)]);
+    const ok = db.ok && queue.ok;
 
-    return reply.code(ok ? 200 : 503).send({
+    return reply.header('Cache-Control', 'no-store').code(ok ? 200 : 503).send({
       status: ok ? 'ok' : 'degraded',
       service: 'actionbridge-api',
       timestamp: new Date().toISOString(),
@@ -19,12 +39,13 @@ export async function registerHealthRoutes(app: FastifyInstance, ctx: ApiContext
   });
 
   app.get('/ready', async (_request, reply) => {
-    const db = await ctx.dbHandle.healthCheck();
-    return reply.code(db.ok ? 200 : 503).send({ ready: db.ok, database: db });
+    const db = await publicDatabaseHealth(ctx);
+    return reply.header('Cache-Control', 'no-store').code(db.ok ? 200 : 503).send({ ready: db.ok, database: db });
   });
 
   app.get('/metrics', async (_request, reply) => {
     return reply
+      .header('Cache-Control', 'no-store')
       .header('Content-Type', 'text/plain; version=0.0.4; charset=utf-8')
       .send(ctx.metrics.renderPrometheus());
   });
