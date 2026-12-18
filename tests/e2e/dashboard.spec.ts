@@ -78,6 +78,14 @@ test.describe('ActionBridge Dashboard E2E', () => {
     await page.getByRole('button', { name: 'Dismiss secret' }).click();
     await expect(page.getByText('New MCP Access Token (shown once)')).toBeHidden();
 
+    // Edit the newly minted credential independently of endpoint permissions.
+    await page.getByRole('button', { name: 'Edit agent policy Playwright MCP Client' }).click();
+    const agentProfile = page.getByRole('form', { name: 'Edit agent permission profile' });
+    await agentProfile.getByLabel('Agent tool access').selectOption('selected');
+    await agentProfile.getByLabel('Agent calls per minute').fill('12');
+    await agentProfile.getByRole('button', { name: 'Save agent policy' }).click();
+    await expect(page.getByRole('row', { name: /Playwright MCP Client/ }).getByText(/0 selected tools · 12\/min/)).toBeVisible();
+
     // Toggle github_create_issue policy on
     const createIssueCheckbox = page.getByLabel('Enable github_create_issue');
     await createIssueCheckbox.check();

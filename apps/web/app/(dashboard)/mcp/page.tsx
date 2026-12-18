@@ -37,6 +37,8 @@ interface McpToken {
   audience: string;
   scopes: string[];
   allowedProviders: string[];
+  allowedTools: string[] | null;
+  maxCallsPerMinute: number | null;
   expiresAt: string | null;
   revokedAt: string | null;
   lastUsedAt: string | null;
@@ -92,6 +94,10 @@ export default function McpServerPage() {
   const [revealedToken, setRevealedToken] = useState<string | null>(null);
   const [tokenDays, setTokenDays] = useState(30);
   const [tokenProviders, setTokenProviders] = useState<string[]>([...ALL_PROVIDERS]);
+  const [newAllowedTools, setNewAllowedTools] = useState<string[] | null>(null);
+  const [newCallLimit, setNewCallLimit] = useState<number | null>(60);
+  const [profile, setProfile] = useState<{id:string;name:string;allowedTools:string[]|null;maxCallsPerMinute:number|null}|null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
   const tokenMutation = useRef(false);
   const policyMutation = useRef(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
@@ -195,6 +201,8 @@ export default function McpServerPage() {
           name: newTokenName.trim(),
           scopes: [newTokenScope],
           allowedProviders: tokenProviders,
+          allowedTools: newAllowedTools,
+          maxCallsPerMinute: newCallLimit,
           expiresInDays: tokenDays,
         }),
       });
@@ -208,6 +216,27 @@ export default function McpServerPage() {
       setError(msg);
       toast.error(msg);
     } finally { tokenMutation.current = false; setCreatingToken(false); }
+  };
+
+  const saveProfile = async () => {
+    if (!profile || tokenMutation.current || !tokensReady || !toolsReady) return;
+    tokenMutation.current = true;
+    setSavingProfile(true);
+    setError(null);
+    try {
+      await apiFetch(`/api/mcp/tokens/${profile.id}/profile`, {
+        method:'PATCH',
+        body: JSON.stringify({allowedTools:profile.allowedTools,maxCallsPerMinute:profile.maxCallsPerMinute}),
+      });
+      setTokens(current => current.map(tok => tok.id === profile.id ? {...tok,allowedTools:profile.allowedTools,maxCallsPerMinute:profile.maxCallsPerMinute} : tok));
+      setProfile(null);
+      toast.success('Agent credential policy updated.');
+      await loadTokens().catch(() => setError('Could not refresh access tokens.'));
+    } catch (err) {
+      const msg = err instanceof ApiClientError ? err.message : 'Could not save profile.';
+      setError(msg);
+      toast.error(msg);
+    } finally {tokenMutation.current=false;setSavingProfile(false);}
   };
 
   const revokeToken = async (id: string) => {
@@ -292,6 +321,39 @@ export default function McpServerPage() {
     return true;
   });
 
+
+  const profileFields = (
+    allowedTools:string[]|null, setAllowedTools:(value:string[]|null)=>void,
+    callLimit:number|null, setCallLimit:(value:number|null)=>void,
+    eligibleTools:McpToolPolicy[], disabled:boolean
+  ) => (
+    <div className="space-y-3">
+      <label className="flex flex-wrap items-center gap-2 text-xs font-medium">
+        Tool access
+        <select aria-label="Agent tool access" value={allowedTools === null ? 'inherit' : 'selected'}
+          disabled={disabled || !toolsReady} onChange={e=>setAllowedTools(e.target.value==='inherit'?null:[])}
+          className="rounded-lg border border-zinc-300 bg-transparent px-2 py-1.5 dark:border-zinc-700">
+          <option value="inherit">Inherit endpoint permissions</option>
+          <option value="selected">Allow selected tools only</option>
+        </select>
+      </label>
+      {allowedTools !== null && <div className="max-h-44 overflow-y-auto rounded-lg border border-zinc-200 p-2 dark:border-zinc-800">
+        {eligibleTools.length === 0 ? <p className="text-xs text-zinc-500">No matching tools available.</p> :
+          eligibleTools.map(tool=><label key={tool.name} className="flex items-start gap-2 py-1 text-xs">
+            <input type="checkbox" disabled={disabled} checked={allowedTools.includes(tool.name)} onChange={e=>setAllowedTools(e.target.checked?[...allowedTools,tool.name]:allowedTools.filter(name=>name!==tool.name))}/>
+            <span>{tool.title} <span className="text-zinc-500">· {tool.provider} · {tool.actionType}</span></span>
+          </label>)}
+        <p className="mt-2 text-xs text-zinc-500">{allowedTools.length} selected. Zero selected blocks every tool.</p>
+      </div>}
+      <label className="flex flex-wrap items-center gap-2 text-xs font-medium">Agent call limit
+        <input type="number" aria-label="Agent calls per minute" min={1} max={300} value={callLimit??''} placeholder="No extra cap"
+          disabled={disabled} onChange={e=>setCallLimit(e.target.value===''?null:Number(e.target.value))}
+          className="w-32 rounded-lg border border-zinc-300 bg-transparent px-2 py-1.5 dark:border-zinc-700"/>
+        <span className="font-normal text-zinc-500">calls / minute</span>
+      </label>
+      <p className="text-xs text-zinc-500">Endpoint, provider, scope and approval rules still apply. Leave the call limit blank to use existing tool limits.</p>
+    </div>
+  );
 
   const inspectorCmd = endpoint
     ? `npx @modelcontextprotocol/inspector --cli ${endpoint.url} --transport http --method tools/list --header "Authorization: Bearer <YOUR_MCP_TOKEN>"`
@@ -605,9 +667,14 @@ export default function McpServerPage() {
             </select>
             <label className="text-xs">Expires in <select aria-label="Token lifetime" value={tokenDays} onChange={(e) => setTokenDays(Number(e.target.value))} className="rounded-lg border border-zinc-300 bg-transparent px-2 py-1.5 dark:border-zinc-700">{[1,7,30,90,365].map((days) => <option key={days} value={days}>{days} days</option>)}</select></label>
             <fieldset className="w-full rounded-lg border border-zinc-200 p-2 dark:border-zinc-800"><legend className="px-1 text-xs font-medium">Token provider access</legend><div className="flex flex-wrap gap-3">{ALL_PROVIDERS.map((p) => <label key={p} className="flex items-center gap-1 text-xs"><input type="checkbox" checked={tokenProviders.includes(p)} onChange={(e) => setTokenProviders((prev) => e.target.checked ? [...prev,p] : prev.filter((v) => v !== p))} />{p}</label>)}</div><p className="mt-1 text-xs text-zinc-500">Select at least one provider. Endpoint permissions also apply.</p></fieldset>
+            <fieldset className="w-full rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
+              <legend className="px-1 text-xs font-medium">Agent permission profile</legend>
+              {profileFields(newAllowedTools,setNewAllowedTools,newCallLimit,setNewCallLimit,
+                tools.filter(t=>tokenProviders.includes(t.provider)&&(newTokenScope==='mcp:tools'||t.actionType==='read')||(newAllowedTools?.includes(t.name)??false)), creatingToken)}
+            </fieldset>
             <button
               type="submit"
-              disabled={!endpointReady || creatingToken || revokingId !== null || !endpoint || !tokenProviders.length || !!revealedToken}
+              disabled={!endpointReady || !toolsReady || creatingToken || savingProfile || revokingId !== null || !endpoint || !tokenProviders.length || !!revealedToken}
               className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -616,6 +683,19 @@ export default function McpServerPage() {
           </form>
         </div>
 
+        {profile && (
+          <form aria-label="Edit agent permission profile" onSubmit={e=>{e.preventDefault();void saveProfile();}} className="mt-5 space-y-4 rounded-xl border border-zinc-200 p-4 dark:border-zinc-800">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold">Edit agent policy: {profile.name}</h3>
+              <button type="button" disabled={savingProfile} className="text-xs text-zinc-500 underline" onClick={()=>setProfile(null)}>Cancel</button>
+            </div>
+            {profileFields(profile.allowedTools,allowedTools=>setProfile(current=>current?{...current,allowedTools}:current),
+              profile.maxCallsPerMinute,maxCallsPerMinute=>setProfile(current=>current?{...current,maxCallsPerMinute}:current),tools,savingProfile)}
+            <button type="submit" disabled={savingProfile||!toolsReady||!tokensReady} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
+              {savingProfile?'Saving…':'Save agent policy'}
+            </button>
+          </form>
+        )}
         <div className="mt-4 overflow-x-auto" role="region" aria-label="Client access tokens" tabIndex={0}>
           <table className="w-full text-left text-xs">
             <thead className="border-b border-zinc-200 text-zinc-500 dark:border-zinc-800">
@@ -640,7 +720,7 @@ export default function McpServerPage() {
                   <tr key={tok.id}>
                     <td className="py-2.5 pr-4 font-medium">{tok.name}</td>
                     <td className="py-2.5 pr-4 font-mono text-zinc-500">{tok.tokenPrefix}...</td>
-                    <td className="py-2.5 pr-4"><div className="font-mono">{tok.scopes.join(', ')}</div><div className="mt-1 text-zinc-500">{tok.allowedProviders.length ? tok.allowedProviders.join(', ') : 'All providers (legacy unrestricted)'}</div><div className="mt-1 text-zinc-500">Expires: {tok.expiresAt ? new Date(tok.expiresAt).toLocaleDateString() : 'No expiry'}</div></td>
+                    <td className="py-2.5 pr-4"><div className="font-mono">{tok.scopes.join(', ')}</div><div className="mt-1 text-zinc-500">{tok.allowedProviders.length ? tok.allowedProviders.join(', ') : 'All providers (legacy unrestricted)'}</div><div className="mt-1 text-zinc-500">{tok.allowedTools == null ? 'Inherits endpoint tools' : `${tok.allowedTools.length} selected tools`}{tok.maxCallsPerMinute != null ? ` · ${tok.maxCallsPerMinute}/min` : ''}</div><div className="mt-1 text-zinc-500">Expires: {tok.expiresAt ? new Date(tok.expiresAt).toLocaleDateString() : 'No expiry'}</div></td>
                     <td className="py-2.5 pr-4">
                       {tok.revokedAt ? (
                         <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-rose-600 dark:text-rose-400">
@@ -658,11 +738,16 @@ export default function McpServerPage() {
                       {tok.lastUsedAt ? new Date(tok.lastUsedAt).toLocaleString() : 'Never'}
                     </td>
                     <td className="py-2.5 text-right">
+                      {!tok.revokedAt && (!tok.expiresAt || new Date(tok.expiresAt).getTime()>Date.now()) && (
+                        <button type="button" disabled={!toolsReady||!tokensReady||savingProfile||creatingToken||revokingId!==null}
+                          aria-label={`Edit agent policy ${tok.name}`} onClick={()=>setProfile({id:tok.id,name:tok.name,allowedTools:tok.allowedTools??null,maxCallsPerMinute:tok.maxCallsPerMinute??null})}
+                          className="mr-1 rounded-md px-2 py-1 text-indigo-600 hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-500/10">Edit policy</button>
+                      )}
                       {!tok.revokedAt && (
                         <button
                           type="button"
                           aria-label={`Revoke token ${tok.name}`}
-                          disabled={!tokensReady || revokingId !== null || creatingToken}
+                          disabled={!tokensReady || revokingId !== null || creatingToken || savingProfile}
                           onClick={() => void revokeToken(tok.id)}
                           className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/10"
                         >

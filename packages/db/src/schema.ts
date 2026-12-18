@@ -181,6 +181,11 @@ export const mcpAccessTokens = pgTable(
     audience: text('audience').notNull(),
     scopes: jsonb('scopes').$type<string[]>().default([]).notNull(),
     allowedProviders: jsonb('allowed_providers').$type<ProviderId[]>().default([]).notNull(),
+    // null inherits endpoint policies; [] explicitly allows no tools.
+    allowedTools: jsonb('allowed_tools').$type<string[]>(),
+    maxCallsPerMinute: integer('max_calls_per_minute'),
+    rateWindowStartedAt: timestamp('rate_window_started_at', { withTimezone: true }),
+    rateWindowCount: integer('rate_window_count').default(0).notNull(),
     expiresAt: timestamp('expires_at', { withTimezone: true }),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),

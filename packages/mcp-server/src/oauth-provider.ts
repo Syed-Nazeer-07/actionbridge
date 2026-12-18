@@ -30,6 +30,7 @@ export interface McpTokenPrincipal {
   clientId: string;
   scopes: string[];
   allowedProviders: ProviderId[];
+  allowedTools: string[] | null;
   issuer: string;
   audience: string;
 }
@@ -315,6 +316,8 @@ export async function mintPersonalMcpToken(
     name: string;
     scopes?: string[];
     allowedProviders?: ProviderId[];
+    allowedTools?: string[] | null;
+    maxCallsPerMinute?: number | null;
     expiresInDays?: number;
     apiBaseUrl: string;
     endpointSlug?: string;
@@ -340,6 +343,8 @@ export async function mintPersonalMcpToken(
       audience: normalizeResourceUri(audience),
       scopes: params.scopes?.length ? params.scopes : ['mcp:tools'],
       allowedProviders: params.allowedProviders ?? [],
+      allowedTools: params.allowedTools ?? null,
+      maxCallsPerMinute: params.maxCallsPerMinute ?? null,
       expiresAt,
     })
     .returning();
@@ -399,6 +404,7 @@ export async function verifyMcpBearerToken(
     clientId: row.clientId ?? 'personal-access-token',
     scopes: row.scopes ?? ['mcp:tools'],
     allowedProviders: row.allowedProviders ?? [],
+    allowedTools: row.allowedTools,
     issuer: row.issuer,
     audience: tokenAudience,
   };

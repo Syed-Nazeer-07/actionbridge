@@ -54,6 +54,18 @@ Open the VS Code tab on the MCP Server page and copy the Streamable HTTP configu
 }
 ```
 
+## Agent credential permission profiles
+
+Create a separate access token per agent in MCP Server. The token label identifies the credential; choose providers, read/write scope, expiry, and an optional exact tool allowlist and call cap. Use **Edit policy** to change the tool list and cap for an existing active personal or OAuth-issued token.
+
+- Inherit endpoint permissions: no additional tool restriction; existing tokens retain this behavior after migration.
+- Selected tools: only explicitly selected names can be discovered or executed; selecting none blocks all calls.
+- Agent call limit: a database-serialized 60-second window counts permitted tool attempts across tools and survives API process restarts. It is an additional fixed-window cap, not a sliding-window or provider quota guarantee.
+- Endpoint, connection, provider, scope, per-tool approval and existing rate limits remain in effect. Revocation and policy changes affect subsequent requests, not an already-started external operation.
+- Approvals belong to the originating MCP credential and endpoint. A second agent cannot reuse them.
+
+An agent profile is currently per credential rather than a shared identity across all tokens issued to the same OAuth client.
+
 ## Write Actions & Human Approval Workflow
 
 Write and destructive tools (`github_create_issue`, `youtube_post_comment`, `slack_send_message`, `notion_create_page`, `gcal_create_event`, etc.) are disabled by default and require explicit approval when enabled:
