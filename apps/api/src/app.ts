@@ -225,7 +225,8 @@ export async function createApiServer(
   });
 
   app.addHook('onResponse', async (request, reply) => {
-    const route = request.routeOptions?.url ?? request.url.split('?')[0] ?? 'unknown';
+    // Never label counters with arbitrary request paths or path parameters.
+    const route = request.is404 ? 'unmatched' : request.routeOptions.url ?? 'unmatched';
     ctx.metrics.incHttp(request.method, route, reply.statusCode);
   });
 
