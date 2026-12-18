@@ -29,7 +29,7 @@ describe('Agent activity attribution',()=>{
       await insert(first.token.id);
       await insert(second.token.id,owner,'denied');
       await insert(outsider.token.id,other);
-      const revoked=await fetch(base+'/api/mcp/tokens/'+first.token.id,{method:'DELETE',headers:headers()});
+      const revoked=await fetch(base+'/api/mcp/tokens/'+first.token.id,{method:'DELETE',headers:{Cookie:owner.cookie,'X-CSRF-Token':owner.csrfToken}});
       expect(revoked.status).toBe(200);
       const get=async(query:string,user=owner)=>fetch(base+'/api/activity?'+query,{headers:headers(user)});
       const all=await get('source=mcp');
