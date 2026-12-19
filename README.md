@@ -1,34 +1,52 @@
-<p align="center"><img src="apps/web/app/icon.svg" alt="ActionBridge logo" width="64" /></p>
+<div align="center">
+  <img src="apps/web/app/icon.svg" width="72" alt="ActionBridge logo" />
 
-<h1 align="center">ActionBridge</h1>
-<p align="center">A unified gateway for AI tools, application integrations and controlled workflow automation.</p>
+  <h1>ActionBridge</h1>
+  <p><strong>A controlled gateway between AI clients and external applications.</strong></p>
+  <p>Connect services, expose scoped MCP tools, and run deterministic workflows with human approval where required.</p>
+  <p><a href="https://actionbridge-sigma.vercel.app">Hosted workspace</a> &nbsp;·&nbsp; <a href="#local-development">Quick start</a> &nbsp;·&nbsp; <a href="docs/MCP_GUIDE.md">MCP guide</a> &nbsp;·&nbsp; <a href="docs/TOOLS_REFERENCE.md">Tool reference</a></p>
+  <p><sub>Next.js · Fastify · TypeScript · PostgreSQL · Redis · MCP</sub></p>
+  <a href="https://github.com/Syed-Nazeer-07/actionbridge/actions/workflows/ci.yml"><img alt="Main branch CI" src="https://github.com/Syed-Nazeer-07/actionbridge/actions/workflows/ci.yml/badge.svg?branch=main" /></a>
+</div>
 
-<p align="center">
-  <a href="https://github.com/Syed-Nazeer-07/actionbridge/actions/workflows/ci.yml"><img src="https://github.com/Syed-Nazeer-07/actionbridge/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status" /></a>
-  <a href="docs/ARCHITECTURE.md">Architecture</a> · <a href="docs/MCP_GUIDE.md">MCP guide</a> · <a href="docs/DEPLOYMENT.md">Deployment</a>
-</p>
+---
 
 ## Overview
 
-ActionBridge connects AI clients to external applications through an authenticated Model Context Protocol (MCP) gateway. It combines provider integrations, explicit permissions, human approvals and deterministic workflows in one workspace.
+ActionBridge connects AI clients to third-party services through an authenticated Model Context Protocol (MCP) gateway. Instead of handing third-party credentials to a client, it issues scoped access tokens and enforces permissions on the server.
 
-Instead of giving an AI client direct access to third-party credentials, ActionBridge issues scoped access tokens and enforces tool-level policies on the server.
+The same workspace supports tool exploration, provider connections, approvals, run history and deterministic workflows that do not require a language model.
 
-[Open the hosted workspace](https://actionbridge-sigma.vercel.app) — free hosted environment; cold starts and provider-specific configuration limitations apply.
+## Integrations
 
-## Capabilities
+The [tool reference](docs/TOOLS_REFERENCE.md) documents 41 tools across five providers. A valid connection and the relevant provider scopes are required.
 
-| Capability | Description |
+| Provider | Tools | Example capabilities |
+| --- | ---: | --- |
+| YouTube | 13 | Search videos, inspect channel analytics, manage playlists |
+| GitHub | 10 | Inspect repositories, read files, create issues |
+| Google Calendar | 7 | List calendars and events |
+| Notion | 6 | Search pages, query data sources, update properties |
+| Slack | 5 | Read conversations, send messages |
+
+Write and destructive operations default to disabled on new MCP endpoints and require explicit approval.
+
+## How the gateway works
+
+1. **Connect** a provider account with the permissions required for your use case.
+2. **Configure** an MCP endpoint and its allowed tools, or create a workflow.
+3. **Execute** permitted operations; approval policies gate sensitive actions.
+4. **Review** redacted execution history, workflow status and interrupted runs.
+
+| Workspace capability | Implementation |
 | --- | --- |
-| Integrations | GitHub, Slack, Notion, Google Calendar and YouTube |
 | MCP gateway | Streamable HTTP, OAuth 2.1 with PKCE, scoped client tokens |
-| Tool explorer | Inspect input schemas and execute permitted provider operations |
-| Workflows | Visual and JSON editing, triggers, transforms, conditions and actions |
-| Approvals | Argument-bound, expiring, single-use approval records |
-| Activity | Redacted execution history, run status and interrupted-run review |
-| Account | Email/password and optional Google OpenID Connect sign-in |
+| Tool explorer | Inspect input schemas and execute permitted operations |
+| Workflows | Visual and JSON editing, triggers, transformations, conditions and actions |
+| Approvals | Argument-bound, expiring, single-use records |
+| Account | Email/password and optional Google OpenID Connect |
 
-Workflows do not require a language model. Provider actions require a valid connection and appropriate permissions; sensitive actions may require approval.
+> The hosted workspace is a free portfolio-stage environment. Cold starts and deployment-specific provider configuration apply.
 
 ## Architecture
 
@@ -84,7 +102,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-CI also provisions PostgreSQL 16 and Redis 7 for real-service integration coverage. The [verified release baseline](https://github.com/Syed-Nazeer-07/actionbridge/actions/runs/48803149761) passed the production build, type checks, integration suite and browser suite. See [testing](docs/TESTING.md) for coverage and limitations.
+CI also provisions PostgreSQL 16 and Redis 7 for real-service integration coverage. The December 11, 2026 [verified release baseline](https://github.com/Syed-Nazeer-07/actionbridge/actions/runs/48803149761) passed the production build, type checks, integration suite and browser suite. See [testing](docs/TESTING.md) for coverage and limitations.
 
 ## Repository structure
 
