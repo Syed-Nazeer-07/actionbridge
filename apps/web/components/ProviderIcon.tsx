@@ -1,3 +1,5 @@
+import { MessageCircle, ListChecks, FolderOpen } from 'lucide-react';
+
 export function ActionBridgeLogo({ className = 'h-7 w-7' }: { className?: string }) {
   return <svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" className={className} aria-hidden="true">
     <rect width="40" height="40" rx="6" fill="#111722" />
@@ -85,6 +87,12 @@ export function ProviderIcon({
           </text>
         </svg>
       );
+    case 'discord':
+      return <MessageCircle className={className + ' text-indigo-500'} strokeWidth={2.2} aria-hidden="true"/>;
+    case 'todoist':
+      return <ListChecks className={className + ' text-red-500'} strokeWidth={2.2} aria-hidden="true"/>;
+    case 'google-drive':
+      return <FolderOpen className={className + ' text-emerald-600 dark:text-emerald-400'} strokeWidth={2.2} aria-hidden="true"/>;
     default:
       return (
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
@@ -100,6 +108,9 @@ const BADGE_BG: Record<string, string> = {
   notion: 'bg-zinc-500/10 ring-zinc-500/20',
   slack: 'bg-fuchsia-500/10 ring-fuchsia-500/20',
   'google-calendar': 'bg-sky-500/10 ring-sky-500/20',
+  discord: 'bg-indigo-500/10 ring-indigo-500/20',
+  todoist: 'bg-red-500/10 ring-red-500/20',
+  'google-drive': 'bg-emerald-500/10 ring-emerald-500/20',
 };
 
 export function ProviderBadge({

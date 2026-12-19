@@ -3,6 +3,9 @@ import { GitHubAdapter } from './github/index.js';
 import { GoogleCalendarAdapter } from './google-calendar/index.js';
 import { NotionAdapter } from './notion/index.js';
 import { SlackAdapter } from './slack/index.js';
+import { DiscordAdapter } from './discord/index.js';
+import { TodoistAdapter } from './todoist/index.js';
+import { GoogleDriveAdapter } from './google-drive/index.js';
 import { YouTubeAdapter } from './youtube/index.js';
 
 export * from './core/types.js';
@@ -14,6 +17,9 @@ export * from './github/index.js';
 export * from './notion/index.js';
 export * from './slack/index.js';
 export * from './google-calendar/index.js';
+export * from './discord/index.js';
+export * from './todoist/index.js';
+export * from './google-drive/index.js';
 
 export function createDefaultProviderRegistry(): ProviderRegistry {
   const registry = new ProviderRegistry();
@@ -22,5 +28,8 @@ export function createDefaultProviderRegistry(): ProviderRegistry {
   registry.registerAdapter(new NotionAdapter());
   registry.registerAdapter(new SlackAdapter());
   registry.registerAdapter(new GoogleCalendarAdapter());
+  registry.registerAdapter(new DiscordAdapter());
+  registry.registerAdapter(new TodoistAdapter());
+  registry.registerAdapter(new GoogleDriveAdapter());
   return registry;
 }

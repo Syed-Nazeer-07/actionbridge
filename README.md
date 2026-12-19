@@ -19,7 +19,7 @@ The same workspace supports tool exploration, provider connections, approvals, r
 
 ## Integrations
 
-The [tool reference](docs/TOOLS_REFERENCE.md) documents 41 tools across five providers. A valid connection and the relevant provider scopes are required.
+The [tool reference](docs/TOOLS_REFERENCE.md) documents 55 tools across eight providers. A valid connection and the relevant provider scopes are required.
 
 | Provider | Tools | Example capabilities |
 | --- | ---: | --- |
@@ -28,6 +28,9 @@ The [tool reference](docs/TOOLS_REFERENCE.md) documents 41 tools across five pro
 | Google Calendar | 7 | List calendars and events |
 | Notion | 6 | Search pages, query data sources, update properties |
 | Slack | 5 | Read conversations, send messages |
+| Discord | 4 | List bot servers and text channels, send approved messages |
+| Todoist | 5 | List projects and tasks, create and complete tasks |
+| Google Drive | 5 | List app-authorized files, create folders and text files, rename files |
 
 Write and destructive operations default to disabled on new MCP endpoints and require explicit approval.
 

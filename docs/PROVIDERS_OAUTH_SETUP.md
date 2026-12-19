@@ -50,3 +50,17 @@ Every provider in ActionBridge uses official APIs and OAuth 2.0 flows (or offici
 - **Separated scopes:**
   - Read-only default: `https://www.googleapis.com/auth/calendar.readonly` (also covers `calendar.freebusy`)
   - Optional write opt-in: `https://www.googleapis.com/auth/calendar.events`
+
+## 6. Discord (Bot token)
+
+Create your own application and bot in the [Discord Developer Portal](https://discord.com/developers/applications). Install the bot in a server where you are authorized to do so; grant only the necessary channel permissions (for example View Channel and Send Messages). Connect using the **Discord bot token** option in Integrations. ActionBridge verifies that the account is a bot. Never enter a user account token. Only server text channels are supported; outgoing messages cannot notify mentions. No OAuth client configuration is needed.
+
+## 7. Todoist (Personal API token)
+
+Use your own API token from Todoist Settings → Integrations → Developer. ActionBridge verifies the token against the Todoist v1 API by requesting the user resource only. A personal token may grant broad account access; ActionBridge still gates writes separately. Third-party OAuth is not implemented. Never share someone else's token or enable access on their behalf.
+
+## 8. Google Drive (Dedicated OAuth client)
+
+Enable Google Drive API in Google Cloud and configure OAuth consent. Create a dedicated web application OAuth client, separate from login, YouTube and Calendar. Set `GOOGLE_DRIVE_CLIENT_ID` and `GOOGLE_DRIVE_CLIENT_SECRET` on the API host. Register the exact callback: `<API_BASE_URL>/api/oauth/google-drive/callback` (local: `http://127.0.0.1:4000/api/oauth/google-drive/callback`).
+
+The only scope is `https://www.googleapis.com/auth/drive.file`. It permits access to files created by or explicitly authorized for the app, not the entire Drive. ActionBridge does not yet implement Google Picker, so existing-file selection is not available in the UI. Creation and rename operations require approval by default; sharing and deletion are excluded. Until dedicated OAuth credentials are configured, the integration shows Setup required.

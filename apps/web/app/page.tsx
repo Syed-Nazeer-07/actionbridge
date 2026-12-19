@@ -8,13 +8,9 @@ import { ActionBridgeLogo, ProviderIcon } from '@/components/ProviderIcon';
 import { BridgePreview } from '@/components/BridgePreview';
 import { LandingFeatures } from '@/components/LandingFeatures';
 import { ClientGateway, GettingStarted, IntegrationCatalog, WorkflowScenarios } from '@/components/LandingProductSections';
+import { PROVIDERS } from '@/lib/provider-directory';
 import { useTheme } from '@/components/ThemeProvider';
 import { apiFetch, rememberSignIn, prefetchWorkspaceRoute, type VerifiedWorkspaceUser } from '@/lib/api';
-
-const providers = [
-  ['github','GitHub'], ['slack','Slack'], ['notion','Notion'],
-  ['google-calendar','Google Calendar'], ['youtube','YouTube'],
-] as const;
 
 export default function HomePage() {
   const router = useRouter();
@@ -62,7 +58,7 @@ export default function HomePage() {
           </div>
         </section>
         <section id="integrations" className="ab-simple-integrations">
-          <div className="ab-container"><p className="ab-simple-label">Supported integrations</p><div className="ab-simple-provider-list">{providers.map(([id,name])=><div key={id}><ProviderIcon provider={id} className="h-7 w-7"/><span>{name}</span></div>)}</div></div>
+          <div className="ab-container"><p className="ab-simple-label">Supported integrations</p><div className="ab-simple-provider-list">{PROVIDERS.map(({id,name})=><div key={id}><ProviderIcon provider={id} className="h-7 w-7"/><span>{name}</span></div>)}</div></div>
         </section>
         <LandingFeatures />
         <WorkflowScenarios />

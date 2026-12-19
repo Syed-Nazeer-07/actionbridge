@@ -21,7 +21,7 @@ export async function registerToolRoutes(app: FastifyInstance, ctx: ApiContext) 
 
     const [connections, endpoints] = await Promise.all([
       ctx.db
-        .select()
+        .select({ provider: providerConnections.provider, status: providerConnections.status, scopes: providerConnections.scopes })
         .from(providerConnections)
         .where(eq(providerConnections.userId, auth.user.id)),
       ctx.db.select().from(mcpEndpoints).where(eq(mcpEndpoints.userId, auth.user.id)).limit(1),
@@ -57,7 +57,7 @@ export async function registerToolRoutes(app: FastifyInstance, ctx: ApiContext) 
       };
     });
 
-    return reply.send({ tools: catalog });
+    return reply.header('Cache-Control','private, no-store').send({ tools: catalog });
   });
 
   app.post('/api/tools/:toolName/execute', async (request, reply) => {

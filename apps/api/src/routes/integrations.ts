@@ -43,7 +43,7 @@ export async function registerIntegrationRoutes(app: FastifyInstance, ctx: ApiCo
   app.get('/api/integrations', async (request, reply) => {
     const auth = await requireSession(request, ctx.db);
     const rows = await ctx.db
-      .select()
+      .select({ id: providerConnections.id, provider: providerConnections.provider, status: providerConnections.status, authMethod: providerConnections.authMethod, externalAccountId: providerConnections.externalAccountId, externalAccountName: providerConnections.externalAccountName, externalAccountEmail: providerConnections.externalAccountEmail, scopes: providerConnections.scopes, tokenExpiresAt: providerConnections.tokenExpiresAt, lastHealthCheckAt: providerConnections.lastHealthCheckAt, lastErrorCode: providerConnections.lastErrorCode, lastErrorMessage: providerConnections.lastErrorMessage, updatedAt: providerConnections.updatedAt })
       .from(providerConnections)
       .where(eq(providerConnections.userId, auth.user.id));
 
@@ -52,7 +52,7 @@ export async function registerIntegrationRoutes(app: FastifyInstance, ctx: ApiCo
     const integrations = ctx.registry.listProviders().map((adapter) => {
       const conn = byProvider.get(adapter.id);
       const oauthStatus = adapter.getOAuthConfigStatus(ctx.env);
-      const tools = adapter.getTools();
+      const tools = ctx.registry.listTools(adapter.id);
       const grantedScopes = conn?.scopes ?? [];
 
       const toolAvailability = tools.map((t) => {
@@ -111,7 +111,7 @@ export async function registerIntegrationRoutes(app: FastifyInstance, ctx: ApiCo
       };
     });
 
-    return reply.send({ integrations });
+    return reply.header('Cache-Control', 'private, no-store').send({ integrations });
   });
 
   app.post('/api/oauth/:provider/start', async (request, reply) => {
@@ -150,8 +150,11 @@ export async function registerIntegrationRoutes(app: FastifyInstance, ctx: ApiCo
     }
 
     const bodyParsed = startOAuthBodySchema.safeParse(request.body);
-    const includeWrite = bodyParsed.success ? Boolean(bodyParsed.data?.includeWriteScopes) : false;
-    const extraScopes = bodyParsed.success ? bodyParsed.data?.extraScopes ?? [] : [];
+    if (!bodyParsed.success) throw new AppError({ code: 'VALIDATION_ERROR', statusCode:400, safeMessage:'Invalid OAuth scope options.' });
+    const includeWrite = Boolean(bodyParsed.data?.includeWriteScopes);
+    const extraScopes = bodyParsed.data?.extraScopes ?? [];
+    const permitted = new Set([...status.defaultScopes, ...(includeWrite ? status.optionalWriteScopes : [])]);
+    if (extraScopes.some(scope => !permitted.has(scope))) throw new AppError({ code:'FORBIDDEN_SCOPE',statusCode:403,safeMessage:'Requested scopes are not supported by the selected permission option.' });
 
     const requestedScopes = Array.from(
       new Set([
