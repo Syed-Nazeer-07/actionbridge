@@ -20,7 +20,7 @@ test.describe('ActionBridge Dashboard E2E', () => {
     // 2. Overview screen
     await expect(page).toHaveURL(/\/overview/);
     await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
-    await expect(page.getByText('0 / 5')).toBeVisible();
+    await expect(page.getByText('0 / 8')).toBeVisible();
     await expect(page.getByText('Getting Started Checklist')).toBeVisible();
 
     // Phase 1: operational metrics are actual API values and can be refreshed.
@@ -563,7 +563,7 @@ test('workspace overview has actionable setup, real metrics and a single desktop
   const setup=page.getByRole('region',{name:'Getting Started Checklist'});
   await expect(setup.getByRole('progressbar')).toHaveAttribute('aria-valuenow','0');
   await expect(setup.getByRole('link',{name:/Connect an app/})).toHaveAttribute('href','/integrations');
-  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 5')).toBeVisible();
+  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 8')).toBeVisible();
   await expect(page.getByRole('region',{name:'Recent executions'}).getByText('No executions yet')).toBeVisible();
   await expect(page.getByRole('button',{name:/Search workspace/})).toHaveCount(1);
   const shortcuts=page.getByRole('region',{name:'Quick actions'});
@@ -696,7 +696,7 @@ test('sign-in handoff and overview use compact reads while a secondary request f
   try {
     await page.getByRole('button', { name: 'Create account', exact: true }).click();
     const metrics = page.getByRole('region', { name: 'Workspace metrics' });
-    await expect(metrics.getByText('0 / 5', { exact: true })).toBeVisible();
+    await expect(metrics.getByText('0 / 8', { exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Recent executions' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'No executions yet' })).toHaveCount(0);
     expect(requests.filter(path => path === '/api/workspace/overview')).toHaveLength(1);
@@ -791,12 +791,12 @@ test('authenticated homepage handoff verifies identity only once', async ({page}
   await page.locator('#reg-email').fill('handoff-'+Date.now()+'@actionbridge.dev');
   await page.locator('#reg-password').fill('HandoffReview123!');
   await page.getByRole('button',{name:'Create account',exact:true}).click();
-  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 5',{exact:true})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 8',{exact:true})).toBeVisible();
   let checks = 0;
   page.on('request',request=>{ if(new URL(request.url()).pathname==='/api/auth/me') checks++; });
   await page.goto('/');
   await expect(page).toHaveURL(/\/overview$/);
-  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 5',{exact:true})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 8',{exact:true})).toBeVisible();
   expect(checks).toBe(1);
 });
 
@@ -807,7 +807,7 @@ test('measure hard loads and warm navigation across every workspace route', asyn
   await page.locator('#reg-email').fill('benchmark-'+Date.now()+'@actionbridge.dev');
   await page.locator('#reg-password').fill('BenchmarkReview123!');
   await page.getByRole('button',{name:'Create account',exact:true}).click();
-  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 5',{exact:true})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 8',{exact:true})).toBeVisible();
   const routes = [
     {path:'/overview',label:'Overview',heading:'Overview',api:'/api/workspace/overview'},
     {path:'/integrations',label:'Integrations',heading:'Integrations',api:'/api/integrations'},
@@ -888,4 +888,43 @@ test('registered GitHub webhook setup displays a one-time secret and supports re
   await page.getByRole('button',{name:'Revoke endpoint'}).click();
   await expect(page.getByRole('button',{name:'Verify repository and generate webhook'})).toBeVisible();
   expect(registered).toBe(1);expect(revoked).toBe(1);
+});
+
+test('expanded provider directory filters apps and preserves an honest connection state on desktop and mobile', async ({ page }, testInfo) => {
+  await page.setViewportSize({width:1440,height:1000});
+  await page.goto('/auth?mode=signup');
+  await page.locator('#reg-name').fill('Provider Directory');
+  await page.locator('#reg-email').fill(`directory-${Date.now()}@actionbridge.dev`);
+  await page.locator('#reg-password').fill('E2EStrongPassword123!');
+  await page.getByRole('button',{name:'Create account'}).click();
+  await page.getByRole('navigation',{name:'Primary Navigation'}).getByRole('link',{name:'Integrations',exact:true}).click();
+  const discord=page.getByRole('article',{name:'Discord',exact:true});
+  const todoist=page.getByRole('article',{name:'Todoist',exact:true});
+  const drive=page.getByRole('article',{name:'Google Drive',exact:true});
+  await expect(discord).toBeVisible();
+  await expect(todoist).toBeVisible();
+  await expect(drive.getByText('Setup required',{exact:true})).toBeVisible();
+  await expect(drive.getByRole('button',{name:'OAuth unavailable'})).toBeDisabled();
+  await expect(discord.getByRole('button',{name:'OAuth unavailable'})).toHaveCount(0);
+  await expect(todoist.getByRole('button',{name:'Connect Token / Key'})).toBeVisible();
+  await page.screenshot({path:testInfo.outputPath('directory-desktop.png'),fullPage:true});
+  await page.getByRole('button',{name:'Communication',exact:true}).click();
+  await expect(discord).toBeVisible();
+  await expect(todoist).toHaveCount(0);
+  await page.getByRole('button',{name:'All apps'}).click();
+  await page.getByRole('textbox',{name:'Search integrations'}).fill('todoist');
+  await expect(todoist).toBeVisible();
+  await expect(discord).toHaveCount(0);
+  await todoist.getByRole('button',{name:'Connect Token / Key'}).click();
+  const modal=page.getByRole('dialog',{name:'Connect Todoist'});
+  await expect(modal.getByLabel('Authentication Method')).toHaveValue('pat');
+  await modal.getByRole('button',{name:'Cancel'}).click();
+  await page.getByRole('textbox',{name:'Search integrations'}).fill('');
+  await page.setViewportSize({width:390,height:844});
+  await expect(discord).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+  await page.screenshot({path:testInfo.outputPath('directory-mobile.png'),fullPage:true});
+  await discord.getByRole('button',{name:'Inspect capabilities & scopes'}).click();
+  await expect(discord.getByText('discord_send_message',{exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
 });

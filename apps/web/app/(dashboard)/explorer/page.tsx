@@ -1,5 +1,7 @@
 'use client';
 
+import { providerName } from '@/lib/provider-directory';
+
 import { Check, Copy, Play, Search, ShieldAlert, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
@@ -263,7 +265,7 @@ export default function ToolExplorerPage() {
                     : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-400'
                 }`}
               >
-                {p === 'google-calendar' ? 'calendar' : p}
+                {p === 'all' ? 'All' : providerName(p)}
               </button>
             ))}
           </div>

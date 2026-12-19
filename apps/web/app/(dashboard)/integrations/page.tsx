@@ -10,10 +10,12 @@ import {
   KeyRound,
   Link2,
   RefreshCw,
+  Search,
   Trash2,
 } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
+import { providerCategory } from '@/lib/provider-directory';
 import { ProviderBadge } from '@/components/ProviderIcon';
 import { useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
 import { useToast } from '@/components/ToastProvider';
@@ -77,7 +79,8 @@ function IntegrationsContent() {
   const operation = useRef(false);
   const [filter, setFilter] = useState<'all' | 'connected' | 'disconnected'>('all');
   const [query, setQuery] = useState('');
-  const visible = integrations.filter((item) => (filter === 'all' || (filter === 'connected') === (item.connection.status === 'connected')) && [item.displayName, item.provider, item.description].some((value) => value.toLowerCase().includes(query.trim().toLowerCase())));
+  const [category, setCategory] = useState('all');
+  const visible = integrations.filter((item) => (category === 'all' || providerCategory(item.provider) === category) && (filter === 'all' || (filter === 'connected') === (item.connection.status === 'connected')) && [item.displayName,item.provider,item.description,providerCategory(item.provider)].some(value=>value.toLowerCase().includes(query.trim().toLowerCase()))).sort((a,b)=>Number(b.connection.status==='connected')-Number(a.connection.status==='connected'));
   const [actionError, setActionError] = useState<string | null>(errorBanner);
   const [actionMessage, setActionMessage] = useState<string | null>(
     connectedBanner ? `Successfully connected ${connectedBanner}.` : null
@@ -286,13 +289,17 @@ function IntegrationsContent() {
           {[{ label: 'Providers loaded', value: integrations.length }, { label: 'Connected', value: integrations.filter((item) => item.connection.status === 'connected').length }, { label: 'Available tools', value: integrations.reduce((sum, item) => sum + item.toolsAvailableCount, 0) }].map((metric) => <div key={metric.label} className="ws-integration-metric"><p className="text-xs text-zinc-500">{metric.label}</p><p className="mt-1 text-2xl font-semibold tabular-nums">{loading || (loadFailed && !integrations.length) ? '—' : metric.value}</p></div>)}
         </div>
         <div className="flex flex-wrap gap-2">
-          <input aria-label="Search integrations" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search providers…" className="min-w-0 flex-1 rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700" />
+          <div className="relative min-w-[180px] flex-1"><Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-zinc-400"/><input aria-label="Search integrations" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search apps…" className="w-full rounded-lg border border-zinc-300 bg-transparent py-2 pl-9 pr-3 text-sm dark:border-zinc-700" /></div>
           <select aria-label="Connection filter" value={filter} onChange={(event) => setFilter(event.target.value as typeof filter)} className="rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700"><option value="all">All providers</option><option value="connected">Connected</option><option value="disconnected">Not connected</option></select>
           <button type="button" disabled={refreshing || busyProvider !== null} onClick={() => void refreshProviders()} className="rounded-lg border border-zinc-300 px-3 py-2 text-sm disabled:opacity-50 dark:border-zinc-700">{refreshing ? 'Refreshing…' : 'Refresh providers'}</button>
         </div>
+        <div role="group" aria-label="Integration category" className="ws-provider-categories">
+          {['all','Productivity','Communication','Development','Media'].map(value=><button key={value} type="button" aria-pressed={category===value} onClick={()=>setCategory(value)}>{value==='all'?'All apps':value}</button>)}
+        </div>
       </section>
-      {!loading && visible.length === 0 && <div className="ab-panel space-y-3 p-6 text-center text-sm text-zinc-500"><p>{loadFailed && !integrations.length ? 'Provider data unavailable. Refresh to retry.' : 'No providers match these filters.'}</p>{integrations.length > 0 && <button type="button" className="ab-secondary-button" onClick={() => { setQuery(''); setFilter('all'); }}>Clear filters</button>}</div>}
-      <div className="ws-integrations-grid">
+      {!loading && visible.length === 0 && <div className="ab-panel space-y-3 p-6 text-center text-sm text-zinc-500"><p>{loadFailed && !integrations.length ? 'Provider data unavailable. Refresh to retry.' : 'No providers match these filters.'}</p>{integrations.length > 0 && <button type="button" className="ab-secondary-button" onClick={() => { setQuery(''); setFilter('all'); setCategory('all'); }}>Clear filters</button>}</div>}
+      <div className="ws-integrations-grid" aria-busy={loading}>
+        {loading && Array.from({length:4}, (_,index) => <div key={index} className="ws-integration-card ws-provider-skeleton" aria-hidden="true"><div/><div/><div/><div/></div>)}
         {visible.map((item) => {
           const isConnected = item.connection.status === 'connected';
           const tokenMethods = item.oauthConfig.supportedAuthMethods.filter(
@@ -301,6 +308,9 @@ function IntegrationsContent() {
           const isBusy = busyProvider === item.provider;
           const disabled = busyProvider !== null || refreshing;
           const oauthReady = item.oauthConfig.oauthConfigured;
+          const supportsOAuth = item.oauthConfig.supportedAuthMethods.some(m=>m.method==='oauth2'||m.method==='github_app');
+          const statusText = isConnected ? 'Connected' : item.connection.status==='disconnected' ? 'Not connected' : item.connection.status.replaceAll('_',' ');
+          const needsSetup = supportsOAuth && !oauthReady && tokenMethods.length===0;
           const pct = item.toolsTotalCount
             ? Math.round((item.toolsAvailableCount / item.toolsTotalCount) * 100)
             : 0;
@@ -313,199 +323,34 @@ function IntegrationsContent() {
               data-expanded={Boolean(expandedTools[item.provider])}
               className="ws-integration-card"
             >
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="flex items-start gap-3.5">
-                  <ProviderBadge provider={item.provider} />
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-base font-semibold">{item.displayName}</h2>
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                          isConnected
-                            ? 'bg-emerald-500/15 text-emerald-700 ring-1 ring-inset ring-emerald-500/20 dark:text-emerald-300'
-                            : item.connection.status === 'error' ||
-                                item.connection.status === 'needs_reauth'
-                              ? 'bg-rose-500/15 text-rose-700 ring-1 ring-inset ring-rose-500/20 dark:text-rose-300'
-                              : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400'
-                        }`}
-                      >
-                        {item.connection.status}
-                      </span>
-                      {item.connection.authMethod && (
-                        <span className="rounded-md bg-zinc-100 px-2 py-0.5 font-mono text-[11px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-                          {item.connection.authMethod}
-                        </span>
-                      )}
-                      {item.supportsWebhooks && (
-                        <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
-                          Webhooks
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-1 max-w-2xl text-sm text-zinc-600 dark:text-zinc-400">
-                      {item.description}
-                    </p>
-                    {isConnected && (
-                      <div className="mt-2 text-xs text-zinc-700 dark:text-zinc-300">
-                        Account:{' '}
-                        <span className="font-semibold">
-                          {item.connection.externalAccountName ?? item.connection.externalAccountId}
-                        </span>
-                        {item.connection.lastHealthCheckAt && (
-                          <span className="ml-3 text-zinc-500">
-                            Checked {new Date(item.connection.lastHealthCheckAt).toLocaleString()}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                    {item.connection.lastErrorMessage && (
-                      <div className="mt-2 rounded-lg bg-rose-50 px-3 py-1.5 text-xs text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">
-                        {item.connection.lastErrorMessage}
-                      </div>
-                    )}
-                  </div>
+              <div className="ws-provider-heading">
+                <ProviderBadge provider={item.provider}/>
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-base font-semibold">{item.displayName}</h2>
+                  <p className="text-xs text-[var(--ab-muted-text)]">{providerCategory(item.provider)}</p>
                 </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <a
-                    href={item.docsUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                  >
-                    API Docs <ExternalLink className="h-3 w-3" />
-                  </a>
-
-                  {isConnected && (
-                    <>
-                      <button
-                        type="button"
-                        disabled={disabled}
-                        onClick={() => runHealthCheck(item.provider)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 px-3 py-1.5 text-xs font-medium hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
-                      >
-                        <Activity className="h-3.5 w-3.5" />
-                        Test Connection
-                      </button>
-                      <button
-                        type="button"
-                        disabled={disabled}
-                        onClick={() => disconnectProvider(item.provider)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-500/30 dark:text-rose-400 dark:hover:bg-rose-500/10"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        Disconnect
-                      </button>
-                    </>
-                  )}
-
-                  {tokenMethods.length > 0 && (
-                    <button
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => openTokenModal(item)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800"
-                    >
-                      <KeyRound className="h-3.5 w-3.5" />
-                      {isConnected ? 'Replace Token / Key' : 'Connect Token / Key'}
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={disabled || !oauthReady}
-                    onClick={() => startOAuth(item.provider)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-500 disabled:opacity-50"
-                  >
-                    {!oauthReady ? 'OAuth unavailable' : isConnected ? (
-                      <>
-                        <RefreshCw className="h-3.5 w-3.5" /> Reconnect OAuth
-                      </>
-                    ) : (
-                      <>
-                        <Link2 className="h-3.5 w-3.5" /> Connect OAuth
-                      </>
-                    )}
-                  </button>
-                </div>
+                <span className={'ws-provider-status '+(isConnected?'is-connected':needsSetup?'needs-setup':'')}>{needsSetup && !isConnected?'Setup required':statusText}</span>
               </div>
-
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 pt-3.5 text-xs dark:border-zinc-800/80">
-                <div className="flex flex-wrap items-center gap-3">
-                  <div className="flex items-center gap-2">
-                    <div className="h-1.5 w-16 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
-                      <div
-                        className="h-full rounded-full bg-emerald-500 transition-all"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                    <span className="font-medium text-zinc-600 dark:text-zinc-300">
-                      {item.toolsAvailableCount}/{item.toolsTotalCount} tools ready
-                    </span>
-                  </div>
-
-                  {item.oauthConfig.optionalWriteScopes.length > 0 && (
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-zinc-600 dark:text-zinc-400">
-                      <input
-                        type="checkbox"
-                        disabled={disabled || !oauthReady}
-                        checked={Boolean(writeOptIn[item.provider])}
-                        onChange={(e) =>
-                          setWriteOptIn((prev) => ({
-                            ...prev,
-                            [item.provider]: e.target.checked,
-                          }))
-                        }
-                        className="rounded border-zinc-300"
-                      />
-                      Include optional write scopes on OAuth
-                    </label>
-                  )}
-
-                  {!item.oauthConfig.oauthConfigured && (
-                    <span className="rounded-md bg-amber-50 px-2 py-0.5 font-mono text-[11px] text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
-                      OAuth not configured. {tokenMethods.length ? 'Use a supported token or key.' : 'Contact the workspace operator.'}
-                    </span>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  aria-expanded={Boolean(expandedTools[item.provider])}
-                  aria-controls={'capabilities-' + item.provider}
-                  onClick={() =>
-                    setExpandedTools((prev) => ({
-                      ...prev,
-                      [item.provider]: !prev[item.provider],
-                    }))
-                  }
-                  className="inline-flex items-center gap-1 font-medium text-indigo-600 hover:underline dark:text-indigo-400"
-                >
-                  {expandedTools[item.provider] ? (
-                    <>
-                      Hide capabilities <ChevronUp className="h-3.5 w-3.5" />
-                    </>
-                  ) : (
-                    <>
-                      Inspect capabilities &amp; scopes <ChevronDown className="h-3.5 w-3.5" />
-                    </>
-                  )}
-                </button>
+              <p className="ws-provider-description">{item.description}</p>
+              {isConnected && <p className="text-xs text-[var(--ab-muted-text)] break-words">Account: <strong className="font-medium text-[var(--ab-text)]">{item.connection.externalAccountName ?? item.connection.externalAccountId}</strong>{item.connection.lastHealthCheckAt && <span className="block mt-1">Checked {new Date(item.connection.lastHealthCheckAt).toLocaleString()}</span>}</p>}
+              {item.connection.lastErrorMessage && <p role="alert" className="rounded-md bg-rose-50 p-2 text-xs text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">{item.connection.lastErrorMessage}</p>}
+              <div className="ws-provider-tool-summary">
+                <div><strong className="text-sm tabular-nums">{item.toolsTotalCount}</strong><span> actions</span></div>
+                <div className="ws-provider-progress" aria-hidden="true"><i style={{width:pct+'%'}}/></div>
+                <span className="text-xs text-[var(--ab-muted-text)] tabular-nums">{item.toolsAvailableCount} ready</span>
               </div>
-
-              {item.connection.scopes.length > 0 && (
-                <div className="mt-2.5 flex flex-wrap gap-1.5">
-                  {item.connection.scopes.map((s) => (
-                    <span
-                      key={s}
-                      className="rounded-md bg-zinc-100 px-2 py-0.5 font-mono text-[11px] text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
-                    >
-                      {s}
-                    </span>
-                  ))}
-                </div>
-              )}
-
+              {oauthReady && item.oauthConfig.optionalWriteScopes.length>0 && <label className="ws-provider-scope-toggle"><input type="checkbox" disabled={disabled||!oauthReady} checked={Boolean(writeOptIn[item.provider])} onChange={e=>setWriteOptIn(prev=>({...prev,[item.provider]:e.target.checked}))}/> Include optional write permissions</label>}
+              {needsSetup && <p className="text-xs text-[var(--ab-muted-text)]">OAuth setup is required before connecting. Contact the workspace operator.</p>}
+              <div className="ws-provider-actions">
+                {supportsOAuth && (oauthReady || tokenMethods.length===0) && <button type="button" disabled={disabled||!oauthReady} onClick={()=>startOAuth(item.provider)} className="ab-primary-button"><Link2 size={15}/>{!oauthReady?'OAuth unavailable':isConnected?'Reconnect OAuth':'Connect OAuth'}</button>}
+                {tokenMethods.length>0 && <button type="button" disabled={disabled} onClick={()=>openTokenModal(item)} className={oauthReady?'ab-secondary-button':'ab-primary-button'}><KeyRound size={15}/>{isConnected?'Replace Token / Key':'Connect Token / Key'}</button>}
+                {isConnected && <><button type="button" disabled={disabled} onClick={()=>runHealthCheck(item.provider)} className="ab-secondary-button"><Activity size={14}/>Test Connection</button><button type="button" disabled={disabled} onClick={()=>disconnectProvider(item.provider)} className="ab-secondary-button text-rose-600 dark:text-rose-400"><Trash2 size={14}/>Disconnect</button></>}
+              </div>
+              <div className="ws-provider-footer">
+                <button type="button" aria-expanded={Boolean(expandedTools[item.provider])} aria-controls={'capabilities-'+item.provider} onClick={()=>setExpandedTools(prev=>({...prev,[item.provider]:!prev[item.provider]}))} className="inline-flex items-center gap-1 font-medium text-[var(--ab-accent)] hover:underline">{expandedTools[item.provider]?<>Hide capabilities <ChevronUp size={14}/></>:<>Inspect capabilities &amp; scopes <ChevronDown size={14}/></>}</button>
+                <a href={item.docsUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[var(--ab-muted-text)] hover:underline">API Docs <ExternalLink size={12}/></a>
+              </div>
+              {expandedTools[item.provider] && item.connection.scopes.length>0 && <div className="flex flex-wrap gap-1.5">{item.connection.scopes.map(scope=><span key={scope} className="rounded-md bg-zinc-100 px-2 py-0.5 font-mono text-[11px] text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">{scope}</span>)}</div>}
               {expandedTools[item.provider] && (
                 <div id={'capabilities-' + item.provider} className="mt-3 grid min-w-0 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                   {item.tools.map((t) => (

@@ -1,5 +1,7 @@
 'use client';
 
+import { PROVIDERS } from '@/lib/provider-directory';
+
 import {
   Activity,
   Check,
@@ -71,7 +73,7 @@ interface DiagnosticsReport {
   warnings: string[];
 }
 
-const ALL_PROVIDERS = ['youtube', 'github', 'notion', 'slack', 'google-calendar'];
+const ALL_PROVIDERS: string[] = PROVIDERS.map(p=>p.id);
 
 export default function McpServerPage() {
   const { toast } = useToast();

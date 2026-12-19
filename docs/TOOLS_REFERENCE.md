@@ -1,4 +1,4 @@
-# ActionBridge Tool Reference (41 Tools)
+# ActionBridge Tool Reference (55 Tools)
 
 All tools enforce Zod v4 schema validation, tenant connection lookup, OAuth scope verification, rate limiting, and redacted audit logging. Write/destructive tools default to **disabled** on new MCP endpoints and **require explicit approval**.
 
@@ -67,3 +67,38 @@ All tools enforce Zod v4 schema validation, tenant connection lookup, OAuth scop
 | `gcal_create_event` | write | `calendar.events` | Create event with IANA timezone check & duplicate guard |
 | `gcal_update_event` | write | `calendar.events` | Patch existing event |
 | `gcal_delete_event` | destructive | `calendar.events` | Delete calendar event |
+
+## Discord (4 Tools)
+
+Requires a verified bot token; only server text channels are supported. No user account tokens, direct messages, bulk messages, or mention notifications.
+
+| Tool Name | Action | Description |
+| :--- | :--- | :--- |
+| `discord_list_servers` | read | List servers the bot belongs to |
+| `discord_list_channels` | read | List text channels returned by Discord for a server |
+| `discord_get_channel` | read | Inspect a server text channel |
+| `discord_send_message` | write | Send one message with all mentions suppressed |
+
+## Todoist (5 Tools)
+
+Requires the account owner's personal API token. Project and task listings use cursor pagination. OAuth is not supported.
+
+| Tool Name | Action | Description |
+| :--- | :--- | :--- |
+| `todoist_list_projects` | read | List projects |
+| `todoist_list_tasks` | read | List active tasks, optionally by project |
+| `todoist_get_task` | read | Retrieve one task |
+| `todoist_create_task` | write | Create a task with optional due date and priority |
+| `todoist_complete_task` | write | Mark a task complete |
+
+## Google Drive (5 Tools)
+
+Requires a dedicated Google OAuth client and `https://www.googleapis.com/auth/drive.file`. Only files authorized for this app are available; this is not full Drive search. No Google Picker, sharing, or deletion tool is provided.
+
+| Tool Name | Action | Description |
+| :--- | :--- | :--- |
+| `drive_list_files` | read | List authorized files with name/folder filters |
+| `drive_get_file` | read | Retrieve one authorized file's metadata |
+| `drive_create_folder` | write | Create a folder |
+| `drive_create_text_file` | write | Create a plain-text file up to 50,000 characters |
+| `drive_rename_file` | write | Rename one file or folder |

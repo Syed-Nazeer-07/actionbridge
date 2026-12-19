@@ -9,6 +9,7 @@ export interface HttpRequestOptions {
   headers?: Record<string, string>;
   body?: FetchBody | Record<string, unknown>;
   timeoutMs?: number;
+  redirect?: RequestInit['redirect'];
   maxRetries?: number;
   idempotentRequest?: boolean;
   fetchImpl?: typeof fetch;
@@ -79,6 +80,7 @@ export async function requestProviderJson<T = unknown>(
         headers,
         body: requestBody,
         signal: AbortSignal.timeout(timeoutMs),
+        redirect: options.redirect,
       });
     } catch (err) {
       const isTimeout =

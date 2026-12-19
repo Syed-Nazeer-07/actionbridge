@@ -65,18 +65,32 @@ export function zodToJsonSchemaSafe(schema: z.ZodType): Record<string, unknown> 
   }
 }
 
+// Cache only static schema metadata, never user-specific connection or policy state.
+function freezeCatalog(value: unknown): void {
+  if (!value || typeof value !== "object" || Object.isFrozen(value)) return;
+  for (const child of Object.values(value)) freezeCatalog(child);
+  Object.freeze(value);
+}
+
 export class ProviderRegistry {
   private readonly adapters = new Map<ProviderId, ProviderAdapter>();
   private readonly toolsByName = new Map<string, ToolDefinition<any, any>>();
+  private readonly toolsByProvider = new Map<ProviderId, ToolDefinition<any, any>[]>();
+  private readonly catalogByName = new Map<string, ToolCatalogItem>();
 
   registerAdapter(adapter: ProviderAdapter): void {
-    this.adapters.set(adapter.id, adapter);
-    for (const tool of adapter.getTools()) {
-      if (this.toolsByName.has(tool.name)) {
-        throw new Error(`Duplicate tool registration "${tool.name}"`);
+    if (this.adapters.has(adapter.id)) throw new Error('Duplicate provider registration: ' + adapter.id);
+    const tools = adapter.getTools();
+    const names = new Set<string>();
+    for (const tool of tools) {
+      if (this.toolsByName.has(tool.name) || names.has(tool.name) || tool.provider !== adapter.id) {
+        throw new Error('Invalid or duplicate tool registration: ' + tool.name);
       }
-      this.toolsByName.set(tool.name, tool);
+      names.add(tool.name);
     }
+    this.adapters.set(adapter.id, adapter);
+    this.toolsByProvider.set(adapter.id, tools);
+    for (const tool of tools) this.toolsByName.set(tool.name, tool);
   }
 
   listProviders(): ProviderAdapter[] {
@@ -92,18 +106,20 @@ export class ProviderRegistry {
   }
 
   listTools(providerId?: ProviderId): ToolDefinition<any, any>[] {
-    const all = Array.from(this.toolsByName.values());
-    return providerId ? all.filter((t) => t.provider === providerId) : all;
+    return providerId ? [...(this.toolsByProvider.get(providerId) ?? [])] : Array.from(this.toolsByName.values());
   }
 
   listCatalog(providerId?: ProviderId): ToolCatalogItem[] {
-    return this.listTools(providerId).map((tool) => ({
+    return this.listTools(providerId).map((tool) => {
+      const cached = this.catalogByName.get(tool.name);
+      if (cached) return cached;
+      const item: ToolCatalogItem = {
       name: tool.name,
       title: tool.title,
       description: tool.description,
       provider: tool.provider,
       actionType: tool.actionType,
-      requiredScopes: tool.requiredScopes,
+      requiredScopes: [...tool.requiredScopes],
       requiresApprovalByDefault: tool.requiresApprovalByDefault,
       idempotent: tool.idempotent,
       inputJsonSchema: zodToJsonSchemaSafe(tool.inputSchema),
@@ -113,6 +129,10 @@ export class ProviderRegistry {
         idempotentHint: tool.idempotent,
         openWorldHint: true,
       },
-    }));
+      };
+      freezeCatalog(item);
+      this.catalogByName.set(tool.name, item);
+      return item;
+    });
   }
 }

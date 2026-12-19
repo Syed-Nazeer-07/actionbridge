@@ -1,0 +1,82 @@
+import { randomBytes } from 'node:crypto';
+import { z } from 'zod';
+import { ProviderError } from '@actionbridge/shared';
+import { requestProviderJson } from '../core/http-client.js';
+import { defineTool, type ProviderAdapter, type DecryptedCredentials, type ConnectionProfile, type ProviderOAuthConfigStatus, type OAuthAuthorizeInput, type OAuthCallbackInput, type ProviderTokenSet, type ToolExecutionContext } from '../core/types.js';
+import { validatedResponse, verifiedHealth } from '../core/verified-health.js';
+
+const BASE='https://www.googleapis.com/drive/v3';
+const TOKEN='https://oauth2.googleapis.com/token';
+export const DRIVE_FILE_SCOPE='https://www.googleapis.com/auth/drive.file';
+const id=z.string().min(1).max(200).regex(/^[A-Za-z0-9_-]+$/);
+const filename=z.string().trim().min(1).max(200);
+const fields='id,name,mimeType,modifiedTime,webViewLink,parents,size';
+const file=z.object({id,name:z.string(),mimeType:z.string().optional(),modifiedTime:z.string().optional(),webViewLink:z.string().optional(),parents:z.array(id).optional(),size:z.string().optional()});
+const tokenSchema=z.object({access_token:z.string().min(1),refresh_token:z.string().min(1).optional(),expires_in:z.number().int().positive().optional(),scope:z.string().optional(),token_type:z.string().optional()});
+function credentials(env:NodeJS.ProcessEnv){return {clientId:env.GOOGLE_DRIVE_CLIENT_ID?.trim()||'',clientSecret:env.GOOGLE_DRIVE_CLIENT_SECRET?.trim()||''};}
+function scopeError(){return new ProviderError({provider:'google-drive',code:'FORBIDDEN_SCOPE',statusCode:403,safeMessage:'Google Drive requires the limited drive.file permission. Reconnect with the supported scope.'});}
+function configError(){return new ProviderError({provider:'google-drive',code:'CONFIG_ERROR',statusCode:400,safeMessage:'Google Drive OAuth must be configured by the operator.'});}
+function quoteQuery(value:string){return value.replace(/\\/g,'\\\\').replace(/'/g,"\\'");}
+async function request(path:string,ctx:ToolExecutionContext,method:'GET'|'POST'|'PATCH'='GET',body?:Record<string,unknown>){
+  return requestProviderJson({provider:'google-drive',url:BASE+path,method,body,headers:{Authorization:'Bearer '+ctx.credentials.accessToken},fetchImpl:ctx.fetchImpl,redirect:'error',...(method!=='GET'?{maxRetries:0}:{})});
+}
+export class GoogleDriveAdapter implements ProviderAdapter {
+  readonly id='google-drive' as const;
+  readonly displayName='Google Drive';
+  readonly description='Organize files created or explicitly opened with ActionBridge. Uses limited per-file access, not access to your entire Drive.';
+  readonly docsUrl='https://developers.google.com/workspace/drive/api/guides/about-sdk';
+  readonly supportsWebhooks=false;
+  getOAuthConfigStatus(env:NodeJS.ProcessEnv=process.env):ProviderOAuthConfigStatus{
+    const c=credentials(env);
+    const missingEnvVars=[...(!c.clientId?['GOOGLE_DRIVE_CLIENT_ID']:[]),...(!c.clientSecret?['GOOGLE_DRIVE_CLIENT_SECRET']:[])];
+    return {oauthConfigured:missingEnvVars.length===0,missingEnvVars,supportedAuthMethods:[{method:'oauth2',label:'Google OAuth — limited file access',description:'Only files created or explicitly opened with this app. Google grants file write access; ActionBridge requires write approval by default.',recommended:true}],defaultScopes:[DRIVE_FILE_SCOPE],optionalWriteScopes:[]};
+  }
+  buildAuthorizeUrl(input:OAuthAuthorizeInput,env:NodeJS.ProcessEnv=process.env){
+    const c=credentials(env); if(!c.clientId||!c.clientSecret)throw configError();
+    if(input.scopes.some(s=>s!==DRIVE_FILE_SCOPE))throw scopeError();
+    const url=new URL('https://accounts.google.com/o/oauth2/v2/auth');
+    url.search=new URLSearchParams({client_id:c.clientId,redirect_uri:input.redirectUri,response_type:'code',scope:DRIVE_FILE_SCOPE,state:input.state,code_challenge:input.codeChallenge,code_challenge_method:'S256',access_type:'offline',prompt:'consent',include_granted_scopes:'false'}).toString();
+    return url.toString();
+  }
+  private async exchange(body:Record<string,string>,fetchImpl:typeof fetch,env:NodeJS.ProcessEnv,refreshToken?:string):Promise<ProviderTokenSet>{
+    const c=credentials(env);if(!c.clientId||!c.clientSecret)throw configError();
+    const result=await requestProviderJson({provider:this.id,url:TOKEN,method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({...body,client_id:c.clientId,client_secret:c.clientSecret}),fetchImpl,redirect:'error',maxRetries:0});
+    const token=validatedResponse(tokenSchema.safeParse(result.data),this.id);
+    // If the server provides an explicit scope list, do not infer or accept broader access.
+    const scopes=token.scope===undefined?[DRIVE_FILE_SCOPE]:token.scope.split(/\s+/).filter(Boolean);
+    if(!scopes.includes(DRIVE_FILE_SCOPE)||scopes.some(s=>s!==DRIVE_FILE_SCOPE))throw scopeError();
+    return {accessToken:token.access_token,refreshToken:token.refresh_token??refreshToken,expiresAt:token.expires_in?new Date(Date.now()+token.expires_in*1000):null,scopes:[DRIVE_FILE_SCOPE],tokenType:token.token_type};
+  }
+  exchangeCode(input:OAuthCallbackInput,fetchImpl:typeof fetch=globalThis.fetch,env:NodeJS.ProcessEnv=process.env){
+    return this.exchange({grant_type:'authorization_code',code:input.code,code_verifier:input.codeVerifier,redirect_uri:input.redirectUri},fetchImpl,env);
+  }
+  refreshToken(refreshToken:string,fetchImpl:typeof fetch=globalThis.fetch,env:NodeJS.ProcessEnv=process.env){
+    return this.exchange({grant_type:'refresh_token',refresh_token:refreshToken},fetchImpl,env,refreshToken);
+  }
+  async revokeToken(creds:DecryptedCredentials,fetchImpl:typeof fetch=globalThis.fetch){
+    await fetchImpl('https://oauth2.googleapis.com/revoke',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({token:creds.refreshToken??creds.accessToken}),redirect:'error',signal:AbortSignal.timeout(8000)}).catch(()=>undefined);
+  }
+  async validateCredentials(creds:DecryptedCredentials,fetchImpl:typeof fetch=globalThis.fetch):Promise<ConnectionProfile>{
+    if(creds.authMethod!=='oauth2'||!creds.scopes.includes(DRIVE_FILE_SCOPE)||creds.scopes.some(s=>s!==DRIVE_FILE_SCOPE))throw scopeError();
+    const res=await requestProviderJson({provider:this.id,url:BASE+'/about?'+new URLSearchParams({fields:'user(permissionId,displayName)'}),headers:{Authorization:'Bearer '+creds.accessToken},fetchImpl,redirect:'error'});
+    const user=validatedResponse(z.object({user:z.object({permissionId:z.string().min(1),displayName:z.string().optional()})}).safeParse(res.data),this.id).user;
+    return {externalAccountId:user.permissionId,externalAccountName:user.displayName||'Google Drive',scopes:[DRIVE_FILE_SCOPE]};
+  }
+  checkHealth(creds:DecryptedCredentials,fetchImpl:typeof fetch=globalThis.fetch){return verifiedHealth(()=>this.validateCredentials(creds,fetchImpl),this.displayName);}
+  getTools(){
+    const common={provider:this.id,requiredScopes:[DRIVE_FILE_SCOPE]};
+    return [
+      defineTool({...common,name:'drive_list_files',title:'List accessible Drive files',description:'List only files authorized to ActionBridge, optionally by name or folder. This is not a full Drive search.',actionType:'read',requiresApprovalByDefault:false,idempotent:true,inputSchema:z.object({nameContains:z.string().trim().min(1).max(160).optional(),folderId:id.optional(),pageSize:z.number().int().min(1).max(100).default(30),pageToken:z.string().min(1).max(4096).optional()}).strict(),summarizeAction:()=> 'List accessible Drive files',
+        execute:async(input,ctx)=>{const conditions=['trashed = false'];if(input.nameContains)conditions.push("name contains '"+quoteQuery(input.nameContains)+"'");if(input.folderId)conditions.push("'"+input.folderId+"' in parents");const q=new URLSearchParams({q:conditions.join(' and '),pageSize:String(input.pageSize),fields:'nextPageToken,files('+fields+')',orderBy:'modifiedTime desc'});if(input.pageToken)q.set('pageToken',input.pageToken);const res=await request('/files?'+q,ctx);return validatedResponse(z.object({files:z.array(file).default([]),nextPageToken:z.string().optional()}).safeParse(res.data),'google-drive');}}),
+      defineTool({...common,name:'drive_get_file',title:'Get Drive file metadata',description:'Retrieve metadata for one file authorized to this app.',actionType:'read',requiresApprovalByDefault:false,idempotent:true,inputSchema:z.object({fileId:id}).strict(),summarizeAction:input=>'Inspect Drive file '+input.fileId,execute:async(input,ctx)=>({file:validatedResponse(file.safeParse((await request('/files/'+input.fileId+'?'+new URLSearchParams({fields}),ctx)).data),'google-drive')})}),
+      defineTool({...common,name:'drive_create_folder',title:'Create Drive folder',description:'Create a folder in My Drive or in an authorized parent folder.',actionType:'write',requiresApprovalByDefault:true,idempotent:false,inputSchema:z.object({name:filename,parentId:id.optional()}).strict(),summarizeAction:input=>'Create Drive folder: '+input.name,execute:async(input,ctx)=>({file:validatedResponse(file.safeParse((await request('/files?'+new URLSearchParams({fields}),ctx,'POST',{name:input.name,mimeType:'application/vnd.google-apps.folder',...(input.parentId?{parents:[input.parentId]}:{})})).data),'google-drive')})}),
+      defineTool({...common,name:'drive_create_text_file',title:'Create Drive text file',description:'Save plain text as a new file in My Drive or an authorized folder. Maximum 50,000 characters.',actionType:'write',requiresApprovalByDefault:true,idempotent:false,inputSchema:z.object({name:filename,content:z.string().max(50000),parentId:id.optional()}).strict(),summarizeAction:input=>'Create Drive text file '+input.name+' ('+input.content.length+' characters)',execute:async(input,ctx)=>{
+        const boundary='ab_'+randomBytes(24).toString('hex');
+        const metadata=JSON.stringify({name:input.name,mimeType:'text/plain',...(input.parentId?{parents:[input.parentId]}:{})});
+        const body='--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+metadata+'\r\n--'+boundary+'\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n'+input.content+'\r\n--'+boundary+'--\r\n';
+        const res=await requestProviderJson({provider:'google-drive',url:'https://www.googleapis.com/upload/drive/v3/files?'+new URLSearchParams({uploadType:'multipart',fields}),method:'POST',headers:{Authorization:'Bearer '+ctx.credentials.accessToken,'Content-Type':'multipart/related; boundary='+boundary},body,fetchImpl:ctx.fetchImpl,redirect:'error',maxRetries:0});
+        return {file:validatedResponse(file.safeParse(res.data),'google-drive')};}}),
+      defineTool({...common,name:'drive_rename_file',title:'Rename Drive file',description:'Rename one authorized file or folder without changing its contents or permissions.',actionType:'write',requiresApprovalByDefault:true,idempotent:false,inputSchema:z.object({fileId:id,name:filename}).strict(),summarizeAction:input=>'Rename Drive file '+input.fileId+' to '+input.name,execute:async(input,ctx)=>({file:validatedResponse(file.safeParse((await request('/files/'+input.fileId+'?'+new URLSearchParams({fields}),ctx,'PATCH',{name:input.name})).data),'google-drive')})})
+    ];
+  }
+}

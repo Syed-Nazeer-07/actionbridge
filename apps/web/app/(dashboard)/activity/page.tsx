@@ -1,5 +1,7 @@
 'use client';
 
+import { PROVIDERS } from '@/lib/provider-directory';
+
 import { Check, ChevronDown, ChevronRight, Copy, FilterX, RefreshCw, Search, Terminal } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ProviderBadge } from '@/components/ProviderIcon';
@@ -198,11 +200,7 @@ export default function ActivityPage() {
           className="rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs outline-none focus:border-indigo-500 dark:border-zinc-700 dark:bg-zinc-950"
         >
           <option value="all">All providers</option>
-          <option value="youtube">youtube</option>
-          <option value="github">github</option>
-          <option value="notion">notion</option>
-          <option value="slack">slack</option>
-          <option value="google-calendar">google-calendar</option>
+          {PROVIDERS.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
 
         <select

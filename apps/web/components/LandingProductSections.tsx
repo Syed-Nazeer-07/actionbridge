@@ -11,6 +11,9 @@ const integrations = [
   {id:'notion',name:'Notion',category:'Knowledge',description:'Find pages, query data sources and create content.',tools:[['Search pages','Read'],['Get page','Read'],['Create page','Write']]},
   {id:'google-calendar',name:'Google Calendar',category:'Scheduling',description:'Check availability and manage calendar events.',tools:[['List events','Read'],['Check availability','Read'],['Create event','Write']]},
   {id:'youtube',name:'YouTube',category:'Media',description:'Find videos, inspect statistics and manage content.',tools:[['Search videos','Read'],['Get statistics','Read'],['Update video','Write']]},
+  {id:'discord',name:'Discord',category:'Communication',description:'Connect your own bot to explore servers and send approved channel notifications.',tools:[['List servers','Read'],['List text channels','Read'],['Send message','Write']]},
+  {id:'todoist',name:'Todoist',category:'Productivity',description:'Organize projects and tasks with a personal token.',tools:[['List tasks','Read'],['Create task','Write'],['Complete task','Write']]},
+  {id:'google-drive',name:'Google Drive',category:'Files',description:'Organize app-authorized files with limited OAuth access. Operator setup required.',tools:[['List accessible files','Read'],['Create folder','Write'],['Create text file','Write']]},
 ] as const;
 
 export function IntegrationCatalog() {
@@ -54,7 +57,7 @@ export function ClientGateway() {
 
 const faqs = [
   ['What is ActionBridge?','A gateway for connecting supported apps to MCP clients and building deterministic workflows.'],
-  ['Which apps can I connect?','GitHub, Slack, Notion, Google Calendar and YouTube. Available actions depend on provider credentials and granted scopes.'],
+  ['Which apps can I connect?','GitHub, Slack, Notion, Google Calendar, YouTube, Discord, Todoist and Google Drive. Availability depends on setup, credentials and granted permissions.'],
   ['Do I need an AI model to run a workflow?','No. Workflow triggers, transforms, conditions and provider actions can run without an LLM.'],
   ['Can I control what an AI client does?','Yes. Configure endpoint permissions and scoped tokens. Sensitive actions may require explicit approval; automated writes require standing consent.'],
   ['Can I schedule workflows?','Yes. Manual runs, cron schedules and supported GitHub and Slack webhooks are available. Hosted scheduling depends on worker availability.'],

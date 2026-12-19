@@ -19,7 +19,7 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   title: 'ActionBridge — Universal MCP Integration & Automation Platform',
   description:
-    'Connect YouTube, GitHub, Notion, Slack, and Google Calendar behind an authenticated remote Streamable HTTP MCP gateway with server-enforced approvals.',
+    'Connect YouTube, GitHub, Notion, Slack, Google Calendar, Discord, Todoist and Google Drive behind an authenticated MCP gateway with server-enforced approvals.',
 };
 
 const themeInitScript = `

@@ -600,7 +600,7 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
     const [policies, connections] = await Promise.all([
       ctx.db.select().from(toolPolicies).where(eq(toolPolicies.endpointId, endpoint.id)),
       ctx.db
-        .select()
+        .select({ provider: providerConnections.provider, status: providerConnections.status, scopes: providerConnections.scopes })
         .from(providerConnections)
         .where(eq(providerConnections.userId, auth.user.id)),
     ]);
@@ -628,7 +628,7 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
       };
     });
 
-    return reply.send({ endpointId: endpoint.id, tools });
+    return reply.header('Cache-Control', 'private, no-store').send({ endpointId: endpoint.id, tools });
   });
 
   app.patch('/api/mcp/tools/:toolName', async (request, reply) => {

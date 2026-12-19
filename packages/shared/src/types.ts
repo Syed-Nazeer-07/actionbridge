@@ -4,6 +4,9 @@ export const PROVIDER_IDS = [
   'notion',
   'slack',
   'google-calendar',
+  'discord',
+  'todoist',
+  'google-drive',
 ] as const;
 
 export type ProviderId = (typeof PROVIDER_IDS)[number];
