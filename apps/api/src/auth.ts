@@ -27,7 +27,7 @@ export interface AuthenticatedSession {
 }
 
 export async function createUserSession(
-  db: AppDatabase,
+  db: Pick<AppDatabase, 'insert'>,
   userId: string,
   request: FastifyRequest,
   env: NodeJS.ProcessEnv = process.env
@@ -160,23 +160,25 @@ export async function requireSession(
   };
 }
 
+// CORS does not stop a cross-origin HTML form submitting a login request.
+export function verifyBrowserOrigin(request: FastifyRequest, allowedOrigins: string[]): void {
+  const origin = request.headers.origin;
+  if ((origin !== undefined && !allowedOrigins.includes(origin)) ||
+      (origin === undefined && request.headers['sec-fetch-site'] === 'cross-site')) {
+    throw new AppError({
+      code: 'CSRF_INVALID',
+      statusCode: 403,
+      safeMessage: 'Request origin is not permitted.',
+    });
+  }
+}
+
 export function verifyCsrfRequest(
   request: FastifyRequest,
   session: AuthenticatedSession['session'],
   allowedOrigins: string[]
 ): void {
-  const origin = request.headers.origin;
-  if (origin) {
-    const allowed = allowedOrigins.some((o) => o === origin);
-    if (!allowed) {
-      throw new AppError({
-        code: 'CSRF_INVALID',
-        statusCode: 403,
-        safeMessage: 'Request origin is not permitted.',
-      });
-    }
-  }
-
+  verifyBrowserOrigin(request, allowedOrigins);
   const csrfHeader = request.headers['x-csrf-token'];
   const token = Array.isArray(csrfHeader) ? csrfHeader[0] : csrfHeader;
   if (!token || !constantTimeEqualStrings(token, session.csrfToken)) {
@@ -189,19 +191,19 @@ export function verifyCsrfRequest(
 }
 
 export function getAllowedOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
-  const origins = new Set<string>([
+  const origins = new Set<string>(env.NODE_ENV === 'production' ? [] : [
     'http://127.0.0.1:3000',
     'http://localhost:3000',
     'http://127.0.0.1:4000',
     'http://localhost:4000',
   ]);
   for (const val of [env.APP_BASE_URL, env.API_BASE_URL, ...(env.CORS_ORIGIN ?? '').split(',')]) {
-    if (val && val.trim()) {
-      try {
-        origins.add(new URL(val.trim()).origin);
-      } catch {
-        origins.add(val.trim());
-      }
+    if (!val?.trim()) continue;
+    try {
+      const parsed = new URL(val.trim());
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') origins.add(parsed.origin);
+    } catch {
+      // Invalid/non-HTTP origin configuration must never grant browser access.
     }
   }
   return Array.from(origins);

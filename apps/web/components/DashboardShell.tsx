@@ -19,7 +19,7 @@ import {
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiClientError, apiFetch, consumeSignIn, clearWorkspaceStartupReads, prefetchWorkspaceRoute, workspaceStatusPath } from '@/lib/api';
+import { ApiClientError, apiFetch, consumeSignIn, clearWorkspaceStartupReads, currentSessionBinding, sessionIdentityPath, workspaceSessionEvent, prefetchWorkspaceRoute, workspaceStatusPath } from '@/lib/api';
 import { CommandPalette } from './CommandPalette';
 import { ActionBridgeLogo } from './ProviderIcon';
 import { useTheme } from './ThemeProvider';
@@ -90,6 +90,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
+  const mobileDialogRef = useRef<HTMLDialogElement>(null);
   const mobileCloseButtonRef = useRef<HTMLButtonElement>(null);
   const intentTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clearIntent = () => { if (intentTimer.current !== null) { clearTimeout(intentTimer.current); intentTimer.current = null; } };
@@ -103,14 +104,14 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && !mobileOpen && !document.querySelector('dialog[open]:not([data-command-palette])')) {
         e.preventDefault();
         setPaletteOpen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [mobileOpen]);
 
   const refreshWorkspaceStatus = useCallback(() => {
     const version = ++statusVersion.current;
@@ -128,6 +129,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     let retryRejected = false;
     let lastCheck = 0;
     let checkVersion = 0;
+    let verifiedBinding: string | null = null;
     const controller = new AbortController();
     const slowTimer = window.setTimeout(() => { if (active && !verified) setSlowAuth(true); }, 4000);
 
@@ -138,11 +140,21 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       const version = ++checkVersion;
       const generation = sessionGeneration.current;
       try {
-        const me = await apiFetch<{ user: CurrentUser; defaultEndpoint?: { id: string } | null }>('/api/auth/me', {
+        const me = await apiFetch<{ user: CurrentUser; csrfToken: string }>(sessionIdentityPath, {
           cache: 'no-store',
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
         });
         if (!active || version !== checkVersion || generation !== sessionGeneration.current || signingOutRef.current) return;
+        const binding = currentSessionBinding();
+        if (!binding || binding !== me.csrfToken) {
+          // A cookie change during the request must not display the old account.
+          setUser(null);
+          setWorkspaceStatus(null);
+          setAuthError('The browser session changed. Sign in again or retry the connection.');
+          verified = false;
+          return;
+        }
+        verifiedBinding = binding;
         verified = true;
         setUser(me.user);
         setAuthError(null);
@@ -173,7 +185,9 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     }
 
     function refreshWhenVisible() {
-      if (!document.hidden && Date.now() - lastCheck >= 60_000) void load();
+      if (document.hidden) return;
+      if (verified && currentSessionBinding() !== verifiedBinding) onRejected();
+      else if (Date.now() - lastCheck >= 60_000) void load();
     }
 
     const justSignedIn = consumeSignIn();
@@ -183,6 +197,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       // This identity came from a successful authenticated response for the current cookie.
       verified = true;
       lastCheck = Date.now();
+      verifiedBinding = currentSessionBinding();
       setUser(justSignedIn);
       setLoadingAuth(false);
       window.clearTimeout(slowTimer);
@@ -194,18 +209,24 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     function onRejected() {
       if (signingOutRef.current) return;
       clearWorkspaceStartupReads();
-      // If a check is already in flight, invalidate its result and repeat
-      // after it settles. A rejected session must not restore stale identity.
-      if (checking) {
-        sessionGeneration.current++;
-        verified = false;
-        setUser(null);
-        setLoadingAuth(true);
-        statusVersion.current++;
-        setWorkspaceStatus(null);
-        retryRejected = true;
-      } else void load();
+      // Hide the old workspace immediately, even before the recheck starts.
+      sessionGeneration.current++;
+      verified = false;
+      verifiedBinding = null;
+      setUser(null);
+      setPaletteOpen(false);
+      setMobileOpen(false);
+      setLoadingAuth(true);
+      statusVersion.current++;
+      setWorkspaceStatus(null);
+      setHealth(null);
+      if (checking) retryRejected = true;
+      else void load();
     }
+    function onSessionTransition(event: StorageEvent) {
+      if (event.key === workspaceSessionEvent) onRejected();
+    }
+    window.addEventListener('storage', onSessionTransition);
     window.addEventListener('actionbridge:session-rejected', onRejected);
     return () => {
       active = false;
@@ -217,6 +238,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       document.removeEventListener('visibilitychange', refreshWhenVisible);
       window.removeEventListener('focus', refreshWhenVisible);
       window.removeEventListener('actionbridge:session-rejected', onRejected);
+      window.removeEventListener('storage', onSessionTransition);
     };
   }, [router, authRetry, refreshWorkspaceStatus]);
 
@@ -226,15 +248,18 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!mobileOpen) return;
+    const dialog = mobileDialogRef.current;
     const previousOverflow = document.body.style.overflow;
+    const desktop = window.matchMedia('(min-width: 1024px)');
+    const closeOnDesktop = () => { if (desktop.matches) setMobileOpen(false); };
+    if (dialog && !dialog.open) dialog.showModal();
     document.body.style.overflow = 'hidden';
     mobileCloseButtonRef.current?.focus();
-    const onEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMobileOpen(false);
-    };
-    document.addEventListener('keydown', onEscape);
+    desktop.addEventListener('change', closeOnDesktop);
+    closeOnDesktop();
     return () => {
-      document.removeEventListener('keydown', onEscape);
+      desktop.removeEventListener('change', closeOnDesktop);
+      if (dialog?.open) dialog.close();
       document.body.style.overflow = previousOverflow;
       mobileMenuButtonRef.current?.focus();
     };
@@ -443,12 +468,13 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       <aside className="ws-desktop-sidebar sticky top-0 hidden h-screen shrink-0 lg:block">{sidebarContent}</aside>
 
       {mobileOpen && (
-        <div
+        <dialog
+          ref={mobileDialogRef}
           id="mobile-navigation"
-          role="dialog"
           aria-modal="true"
           aria-label="Navigation menu"
-          className="fixed inset-0 z-50 flex lg:hidden"
+          className="ws-mobile-dialog"
+          onCancel={(event) => { event.preventDefault(); setMobileOpen(false); }}
           onKeyDown={(event) => {
             if (event.key !== 'Tab') return;
             const focusables = Array.from(
@@ -469,10 +495,10 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             aria-label="Close navigation overlay"
-            className="flex-1 bg-zinc-950/60 backdrop-blur-xs"
+            className="flex-1 bg-transparent"
             onClick={() => setMobileOpen(false)}
           />
-        </div>
+        </dialog>
       )}
 
       <div className="ws-content flex min-w-0 flex-1 flex-col">

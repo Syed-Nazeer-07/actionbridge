@@ -20,3 +20,7 @@ Baseline audited: `ea524bf` (15 December 2026). This is a living engineering reg
 PR #27 verified zero known npm advisories in both full and runtime trees and added a strict audit gate. All 437 third-party lock entries have license metadata; eight workspace entries lack it. Manual distribution/license obligations, complete authorization review, accessibility review and independent security assessment remain outstanding. Do not describe the hosted preview as a commercial uptime or security guarantee. Existing free infrastructure remains unchanged.
 
 Operational hardening follow-up: private-schema runtime migration checks now fail closed against an incomplete ledger rather than performing DDL; public status probes omit raw errors, and unmatched HTTP paths share a bounded metric label. These changes are subject to the full CI release gate.
+
+### Account/session and accessibility hardening
+
+Atomic password provisioning, explicit browser-origin gates, no-store defaults, targeted web CSP headers, compact identity reads and cross-tab session isolation extend the existing controls. Native modal dialogs keep the background inert and respond safely to keyboard/viewport changes. Automated WCAG A/AA checks now accompany the browser regression suite; contrast and control-name defects identified in the scan were addressed. No new runtime dependency or database migration is introduced. A clean automated accessibility/security regression is not an independent certification; provider credential setup, independent assessments and host cold-start constraints remain.

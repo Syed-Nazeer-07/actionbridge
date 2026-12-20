@@ -22,6 +22,7 @@ import {
   requireSession,
   setAuthCookies,
   verifyCsrfRequest,
+  verifyBrowserOrigin,
 } from '../auth.js';
 import type { ApiContext } from '../context.js';
 
@@ -35,6 +36,11 @@ const loginSchema = z.object({
   email: z.string().email().max(255),
   password: z.string().min(1).max(200),
 });
+
+// A non-account placeholder with the same salt/output sizes as real scrypt
+// records. Even absent and Google-only accounts perform password derivation;
+// the placeholder is never accepted as a valid credential.
+const DUMMY_PASSWORD_HASH = 'scrypt:16384:8:1:' + Buffer.alloc(16).toString('base64') + ':' + Buffer.alloc(64).toString('base64');
 
 const deleteAccountSchema = z.object({
   password: z.string().min(1).max(200).optional(),
@@ -52,6 +58,7 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext) 
       },
     },
     async (request, reply) => {
+      verifyBrowserOrigin(request, allowedOrigins);
       const parsed = registerSchema.safeParse(request.body);
       if (!parsed.success) {
         throw new AppError({
@@ -62,64 +69,38 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext) 
       }
 
       const email = parsed.data.email.trim().toLowerCase();
-      const [existing] = await ctx.db
-        .select({ id: users.id })
-        .from(users)
-        .where(eq(users.email, email))
-        .limit(1);
-
-      if (existing) {
-        throw new AppError({
-          code: 'VALIDATION_ERROR',
-          statusCode: 409,
-          safeMessage: 'An account with that email already exists.',
-        });
-      }
-
       const passwordHash = await hashPassword(parsed.data.password);
-      const [user] = await ctx.db
-        .insert(users)
-        .values({
-          email,
-          name: parsed.data.name,
-          passwordHash,
-        })
-        .returning({
-          id: users.id,
-          email: users.email,
-          name: users.name,
-          createdAt: users.createdAt,
+      // Account, default gateway, policy rows and session are one transaction.
+      // Unique email conflicts are handled by the database, including races.
+      const { user, endpoint, session } = await ctx.db.transaction(async tx => {
+        const [user] = await tx.insert(users).values({
+          email, name: parsed.data.name, passwordHash,
+        }).onConflictDoNothing({ target: users.email }).returning({
+          id: users.id, email: users.email, name: users.name, createdAt: users.createdAt,
         });
-
-      const slug = `u-${randomBytes(5).toString('hex')}`;
-      const [endpoint] = await ctx.db
-        .insert(mcpEndpoints)
-        .values({
-          userId: user!.id,
-          slug,
-          name: 'Default MCP Gateway',
-          enabled: true,
-          allowedProviders: [...PROVIDER_IDS],
-          requireApprovalForWrites: true,
-        })
-        .returning();
-
-      const allTools = ctx.registry.listTools();
-      if (allTools.length > 0) {
-        await ctx.db.insert(toolPolicies).values(
-          allTools.map((tool) => ({
-            userId: user!.id,
-            endpointId: endpoint!.id,
-            provider: tool.provider,
-            toolName: tool.name,
-            enabled: tool.actionType === 'read',
-            requireApproval: tool.requiresApprovalByDefault,
-            maxCallsPerMinute: 30,
-          }))
-        );
-      }
-
-      const session = await createUserSession(ctx.db, user!.id, request, ctx.env);
+        if (!user) {
+          throw new AppError({
+            code: 'VALIDATION_ERROR', statusCode: 409,
+            safeMessage: 'An account with that email already exists.',
+          });
+        }
+        const [endpoint] = await tx.insert(mcpEndpoints).values({
+          userId: user.id,
+          slug: 'u-' + randomBytes(5).toString('hex'),
+          name: 'Default MCP Gateway', enabled: true,
+          allowedProviders: [...PROVIDER_IDS], requireApprovalForWrites: true,
+        }).returning();
+        const allTools = ctx.registry.listTools();
+        if (allTools.length) {
+          await tx.insert(toolPolicies).values(allTools.map(tool => ({
+            userId: user.id, endpointId: endpoint!.id, provider: tool.provider,
+            toolName: tool.name, enabled: tool.actionType === 'read',
+            requireApproval: tool.requiresApprovalByDefault, maxCallsPerMinute: 30,
+          })));
+        }
+        const session = await createUserSession(tx, user.id, request, ctx.env);
+        return { user, endpoint: endpoint!, session };
+      });
       setAuthCookies(reply, session.rawToken, session.csrfToken, session.expiresAt, ctx.env);
 
       return reply.code(201).send({
@@ -138,6 +119,7 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext) 
       },
     },
     async (request, reply) => {
+      verifyBrowserOrigin(request, allowedOrigins);
       const parsed = loginSchema.safeParse(request.body);
       if (!parsed.success) {
         throw new AppError({
@@ -154,8 +136,9 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext) 
         .where(eq(users.email, email))
         .limit(1);
 
-      const valid = user ? await verifyPassword(parsed.data.password, user.passwordHash) : false;
-      if (!user || !valid) {
+      const passwordAccount = user && user.passwordHash.startsWith('scrypt:');
+      const valid = await verifyPassword(parsed.data.password, passwordAccount ? user.passwordHash : DUMMY_PASSWORD_HASH);
+      if (!user || !passwordAccount || !valid) {
         throw new AppError({
           code: 'UNAUTHORIZED',
           statusCode: 401,
@@ -193,12 +176,12 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext) 
 
   app.get('/api/auth/me', async (request, reply) => {
     const auth = await requireSession(request, ctx.db);
+    const identity = { user: {...auth.user, signInMethod: auth.signInMethod}, csrfToken: auth.session.csrfToken };
+    // The shell and homepage only need identity. Preserve the original full
+    // response for existing clients, without an unnecessary endpoint query.
+    if ((request.query as { view?: unknown })?.view === 'identity') return reply.send(identity);
     const [endpoint] = await ctx.db.select().from(mcpEndpoints).where(eq(mcpEndpoints.userId, auth.user.id)).limit(1);
-    return reply.send({
-      user: {...auth.user, signInMethod: auth.signInMethod},
-      csrfToken: auth.session.csrfToken,
-      defaultEndpoint: endpoint ?? null,
-    });
+    return reply.send({ ...identity, defaultEndpoint: endpoint ?? null });
   });
 
   app.get('/api/auth/sessions', async (request, reply) => {

@@ -21,7 +21,7 @@ function getCookieValue(name: string): string | null {
   const parts = document.cookie.split(';').map((s) => s.trim());
   for (const part of parts) {
     if (part.startsWith(`${name}=`)) {
-      return decodeURIComponent(part.slice(name.length + 1));
+      try { return decodeURIComponent(part.slice(name.length + 1)); } catch { return null; }
     }
   }
   return null;
@@ -51,6 +51,11 @@ export function consumeSignIn(): VerifiedWorkspaceUser | undefined {
     return result.user;
   }
 }
+
+export const sessionIdentityPath = '/api/auth/me?view=identity';
+export const workspaceSessionEvent = 'actionbridge:session-transition';
+export const workspaceMutationEvent = 'actionbridge:workspace-changed';
+export const currentSessionBinding = () => getCookieValue('ab_csrf');
 
 export const workspaceStatusPath = '/api/workspace/status';
 export const recentExecutionsPath = '/api/activity?limit=12&view=summary';
@@ -149,9 +154,19 @@ export async function apiFetch<T = unknown>(path: string, options: RequestInit =
   if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
     clearWorkspaceStartupReads();
     try {
-      return await requestApi<T>(path, options);
+      const result = await requestApi<T>(path, options);
+      if (typeof window !== 'undefined') {
+        if (['/api/auth/register','/api/auth/login','/api/auth/logout','/api/auth/account'].includes(path)) {
+          // Notify other tabs without persisting credentials or user information.
+          try { localStorage.setItem(workspaceSessionEvent, crypto.randomUUID()); } catch { /* storage may be disabled */ }
+        }
+      }
+      return result;
     } finally {
       clearWorkspaceStartupReads();
+      // A lost response may still have changed the server; do not reuse older
+      // in-memory page snapshots for a subsequent navigation.
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event(workspaceMutationEvent));
     }
   }
   const csrf = method === 'GET' && workspacePaths.has(path) && !options.headers && !options.body
@@ -183,6 +198,9 @@ async function requestApi<T = unknown>(
   notifySessionRejected = true
 ): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase();
+  if (!path.startsWith('/api/') || path.includes('\\') || path.startsWith('//')) {
+    throw new ApiClientError({ status: 400, code: 'INVALID_API_PATH', message: 'Invalid application API request.' });
+  }
   const headers = new Headers(options.headers);
 
   if (options.body && !headers.has('Content-Type')) {
@@ -196,26 +214,39 @@ async function requestApi<T = unknown>(
     }
   }
 
-  const res = await fetch(path, {
-    ...options,
-    method,
-    headers,
-    credentials: 'include',
-  });
-
-  const text = await res.text();
+  const read = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
+  const timeout = AbortSignal.timeout(read ? 30_000 : 120_000);
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  let res: Response;
+  let body: string;
+  try {
+    res = await fetch(path, {
+      ...options, method, headers, signal,
+      cache: 'no-store', credentials: 'same-origin', redirect: 'error',
+    });
+    body = await res.text();
+  } catch (error) {
+    // Caller cancellation is distinct from network/timeout failure.
+    if (options.signal?.aborted) throw error;
+    throw new ApiClientError({
+      status: timeout.aborted ? 408 : 503,
+      code: timeout.aborted ? 'TIMEOUT' : 'NETWORK_ERROR',
+      message: read ? 'The server did not respond. Check your connection and try again.'
+        : 'The request result could not be confirmed. Verify the result before retrying.',
+    });
+  }
   let json: any = null;
-  if (text) {
-    try {
-      json = JSON.parse(text);
-    } catch {
-      json = null;
-    }
+  if (body) {
+    try { json = JSON.parse(body); }
+    catch { /* Non-JSON upstream errors are handled below without exposing their body. */ }
+  }
+  if (res.ok && res.status !== 204 && method !== 'HEAD' && (json === null || typeof json !== 'object')) {
+    throw new ApiClientError({ status: 502, code: 'INVALID_RESPONSE', message: 'The server returned an unexpected response. Try again shortly.' });
   }
 
   if (!res.ok) {
     const errObj = json?.error ?? {};
-    if (notifySessionRejected && method === 'GET' && path.startsWith('/api/') && path !== '/api/auth/me'
+    if (notifySessionRejected && method === 'GET' && path.startsWith('/api/') && path.split('?')[0] !== '/api/auth/me'
         && res.status === 401 && errObj.code === 'UNAUTHORIZED' && typeof window !== 'undefined') {
       window.dispatchEvent(new Event('actionbridge:session-rejected'));
     }

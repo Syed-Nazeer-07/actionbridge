@@ -39,3 +39,11 @@ Use [GitHub Actions](https://github.com/Syed-Nazeer-07/actionbridge/actions/work
 ## Limitations
 
 Provider test stubs do not substitute for live OAuth consent or authenticated third-party write verification. The durable-services test covers queue startup and dispatch recovery, not every possible crash or network partition. Browser tests establish covered interactions, not a complete accessibility or visual audit. No formal penetration test or production SLA is claimed.
+
+### Auth boundaries and accessibility regression
+
+The account-boundary integration tests exercise cross-origin form rejection, duplicate form parameters, cache/privacy headers, backward-compatible compact identity reads, and atomic rollback after an injected policy-provisioning database error. They also race two requests for the same email and verify exactly one user, session, gateway and policy set.
+
+The Playwright suite includes an axe-core scan for the public landing/signup, all eight primary workspace routes in their disconnected/empty states, dark integration directory, credential/command dialogs, and mobile navigation. It checks WCAG 2.0/2.1 Level A and AA automated rules with no rule exclusions, plus keyboard operation and viewport behavior. The scanner is development-only and does not load in the web application's runtime bundle. It requires Node.js 22.12+ (Node.js 24 recommended). Automated checks complement, but do not replace, manual screen-reader, accessibility and visual reviews across populated workflows and provider states.
+
+Cross-tab sign-out and malformed successful HTTP responses have dedicated browser regression tests. The compact identity endpoint avoids the endpoint lookup, while the original `/api/auth/me` response remains backward compatible. Local/CI navigation benchmark samples are not representative of free-tier hosted cold starts.

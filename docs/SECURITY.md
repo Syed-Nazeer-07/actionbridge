@@ -37,3 +37,12 @@ Approval decisions now use atomic owner/status/expiry guards, including revocati
 ## Google account authentication
 
 Google OpenID Connect sign-in verifies signed identity tokens, issuer, audience, nonce, expiry and verified email. Browser-bound, expiring single-use state and PKCE protect the callback. Existing password accounts are not automatically linked by email. Google-only account deletion requires explicit confirmation and a recent session. The Google login client is separate from provider OAuth credentials.
+
+### Browser and account hardening
+
+- Password registration provisions the user, default MCP endpoint, tool policies and initial session in one database transaction. Unique email conflicts resolve safely even under concurrent signups. A failed provisioning transaction creates no account.
+- Password sign-in and registration reject disallowed browser origins before processing credentials. Mutating session routes additionally verify the session-bound CSRF token. Production CORS no longer implicitly trusts loopback development origins; configure explicit HTTP(S) origins when needed. Non-browser API clients without an Origin header remain supported.
+- Password-login failures derive a scrypt value for absent and Google-only accounts as well as password accounts. This reduces one timing distinction, but is not a guarantee against all user enumeration (registration still reports email conflicts).
+- Application, OAuth and MCP responses default to private/no-store; sensitive browser routes also suppress referrers. The web server prevents framing, plugin-object embedding and cross-origin form submission using a targeted CSP and disables unused camera, microphone and geolocation permissions. This is not a full script CSP or a claim of XSS immunity.
+- Frontend API calls are same-origin, reject redirects and malformed successful responses, and have bounded timeouts. An uncertain write response is never automatically retried. Authenticated page snapshots are invalidated after mutations. Cross-tab account changes and rejected sessions hide the previously verified workspace before revalidation. The lightweight identity view avoids fetching endpoint records when the browser does not use them.
+- Reverse-proxy/IP rate limiting still depends on a correctly configured and trusted ingress chain; the current proxy-trust policy requires deployment-specific review before relying on it as a security boundary. An independent penetration test and real provider-account verification remain outstanding.
