@@ -1,7 +1,7 @@
 'use client';
 
-import { createContext, useCallback, useContext, useMemo, useState } from 'react';
-import { peekWorkspaceRead, recentExecutionsPath, type VerifiedWorkspaceUser } from '@/lib/api';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { peekWorkspaceRead, recentExecutionsPath, workspaceMutationEvent, type VerifiedWorkspaceUser } from '@/lib/api';
 
 export type { VerifiedWorkspaceUser } from '@/lib/api';
 
@@ -34,6 +34,11 @@ const WorkspaceSnapshots = createContext<Map<string, unknown> | null>(null);
 export function WorkspaceSnapshotProvider({ children, user, runtime }: { children: React.ReactNode; user: VerifiedWorkspaceUser; runtime: WorkspaceRuntime }) {
   // Keep successful page reads in memory for this mounted, authenticated workspace.
   const [snapshots] = useState(() => new Map<string, unknown>());
+  useEffect(() => {
+    const clear = () => snapshots.clear();
+    window.addEventListener(workspaceMutationEvent, clear);
+    return () => window.removeEventListener(workspaceMutationEvent, clear);
+  }, [snapshots]);
   return <WorkspaceUser.Provider value={user}>
     <RuntimeContext.Provider value={runtime}>
       <WorkspaceSnapshots.Provider value={snapshots}>{children}</WorkspaceSnapshots.Provider>

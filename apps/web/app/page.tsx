@@ -10,7 +10,7 @@ import { LandingFeatures } from '@/components/LandingFeatures';
 import { ClientGateway, GettingStarted, IntegrationCatalog, WorkflowScenarios } from '@/components/LandingProductSections';
 import { PROVIDERS } from '@/lib/provider-directory';
 import { useTheme } from '@/components/ThemeProvider';
-import { apiFetch, rememberSignIn, prefetchWorkspaceRoute, type VerifiedWorkspaceUser } from '@/lib/api';
+import { apiFetch, rememberSignIn, prefetchWorkspaceRoute, sessionIdentityPath, type VerifiedWorkspaceUser } from '@/lib/api';
 
 export default function HomePage() {
   const router = useRouter();
@@ -20,7 +20,7 @@ export default function HomePage() {
     const controller = new AbortController();
     // A successful /me response already verifies the current session. Hand it
     // off to the dashboard just like a successful credentials sign-in.
-    apiFetch<{ user: VerifiedWorkspaceUser; csrfToken: string }>('/api/auth/me', {
+    apiFetch<{ user: VerifiedWorkspaceUser; csrfToken: string }>(sessionIdentityPath, {
       cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
     }).then(result => {
       if (!active || controller.signal.aborted) return;
@@ -40,7 +40,7 @@ export default function HomePage() {
           <div className="flex shrink-0 items-center gap-3"><button type="button" aria-label="Toggle theme" onClick={toggleTheme} className="ab-icon-button">{theme === 'dark' ? <Sun size={17}/> : <Moon size={17}/>}</button><Link href="/auth?mode=signin" className="text-sm font-medium">Sign in</Link><Link href="/auth?mode=signup" className="ab-primary-button hidden lg:inline-flex">Create account <ArrowRight size={15}/></Link></div>
         </div>
       </header>
-      <main id="public-content">
+      <main id="public-content" tabIndex={-1}>
         <section className="ab-simple-hero ab-container">
           <div className="ab-simple-intro ab-enter">
             <div className="ab-hero-context"><Terminal size={15}/> MCP gateway &amp; workflow automation</div>

@@ -588,7 +588,7 @@ test('workspace overview has actionable setup, real metrics and a single desktop
 test('slow session verification shows safe feedback and redirects a rejected session', async ({page}) => {
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
-  await page.route('**/api/auth/me', async route => {
+  await page.route('**/api/auth/me?view=identity', async route => {
     await gate;
     await route.fulfill({status:401,json:{error:{code:'UNAUTHORIZED',message:'Session expired'}}});
   });
@@ -747,7 +747,7 @@ test('refresh starts route reads before session verification completes without e
   await expect(page.getByRole('heading',{name:'Account Profile'})).toBeVisible();
   let release!:()=>void;
   const gate=new Promise<void>(resolve=>{release=resolve;});
-  await page.route('**/api/auth/me',async route=>{await gate;await route.continue();});
+  await page.route('**/api/auth/me?view=identity',async route=>{await gate;await route.continue();});
   let reads=0;
   page.on('request',request=>{if(new URL(request.url()).pathname==='/api/auth/sessions')reads++;});
   try {
@@ -927,4 +927,46 @@ test('expanded provider directory filters apps and preserves an honest connectio
   await discord.getByRole('button',{name:'Inspect capabilities & scopes'}).click();
   await expect(discord.getByText('discord_send_message',{exact:true})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+});
+
+test('cross-tab sign-out hides the old private workspace before revalidating identity', async ({page, context}) => {
+  await page.goto('/auth?mode=signup');
+  await page.locator('#reg-name').fill('Cross Tab Operator');
+  await page.locator('#reg-email').fill('cross-tab-'+Date.now()+'@actionbridge.dev');
+  await page.locator('#reg-password').fill('CrossTabPassword123!');
+  await page.getByRole('button',{name:'Create account',exact:true}).click();
+  await expect(page.getByRole('region',{name:'Workspace metrics'})).toBeVisible();
+  const other=await context.newPage();
+  await other.goto('/overview');
+  await expect(other.getByRole('region',{name:'Workspace metrics'})).toBeVisible();
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  let checks=0;
+  await other.route('**/api/auth/me?view=identity',async route=>{checks++;await gate;await route.continue();});
+  try {
+    await page.getByRole('button',{name:'Sign out',exact:true}).click();
+    await expect(page).toHaveURL(/\/auth\?mode=signin/);
+    await expect.poll(()=>checks).toBeGreaterThan(0);
+    await expect(other.getByRole('region',{name:'Workspace metrics'})).toHaveCount(0);
+    await expect(other.getByRole('button',{name:'Sign out'})).toHaveCount(0);
+  } finally {release();}
+  await expect(other).toHaveURL(/\/auth\?mode=signin/);
+  await other.close();
+});
+
+test('an unexpected successful HTTP response is surfaced as a recoverable error', async ({page}) => {
+  await page.goto('/auth?mode=signup');
+  await page.locator('#reg-name').fill('Recovery Operator');
+  await page.locator('#reg-email').fill('recovery-'+Date.now()+'@actionbridge.dev');
+  await page.locator('#reg-password').fill('RecoveryPassword123!');
+  await page.getByRole('button',{name:'Create account',exact:true}).click();
+  await expect(page.getByRole('region',{name:'Workspace metrics'})).toBeVisible();
+  const intercept = async (route:import('@playwright/test').Route)=>route.fulfill({status:200,contentType:'text/html',body:'<html>Unexpected proxy response</html>'});
+  await page.route('**/api/integrations', intercept);
+  await page.getByRole('navigation',{name:'Primary Navigation'}).getByRole('link',{name:'Integrations',exact:true}).click();
+  await expect(page.getByText('The server returned an unexpected response. Try again shortly.')).toBeVisible();
+  await expect(page.getByRole('article',{name:'Discord'})).toHaveCount(0);
+  await page.unroute('**/api/integrations',intercept);
+  await page.getByRole('button',{name:'Refresh providers'}).click();
+  await expect(page.getByRole('article',{name:'Discord',exact:true})).toBeVisible();
 });

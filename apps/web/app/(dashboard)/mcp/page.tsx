@@ -796,11 +796,13 @@ export default function McpServerPage() {
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
+                aria-label="Search tool permissions"
                 placeholder="Filter tools..."
                 className="rounded-lg border border-zinc-300 bg-white py-1.5 pr-3 pl-8 text-xs dark:border-zinc-700 dark:bg-zinc-950"
               />
             </div>
             <select
+              aria-label="Filter tool permissions by provider"
               value={providerFilter}
               onChange={(e) => setProviderFilter(e.target.value)}
               className="rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs dark:border-zinc-700 dark:bg-zinc-950"

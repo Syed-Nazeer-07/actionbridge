@@ -236,7 +236,7 @@ html { scroll-behavior: smooth; }
 /* Optional native scroll effects; unsupported browsers retain full visible content. */
 @supports (animation-timeline: view()) { @media (prefers-reduced-motion: no-preference) {
   .ab-scroll-reveal { animation: ab-reveal linear both; animation-timeline: view(); animation-range: entry 0% entry 22%; }
-  @keyframes ab-reveal { from { opacity: .55; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+  @keyframes ab-reveal { from { opacity:1; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
 } }
 .ab-auth-layout { display: flex; flex-direction: column; background: radial-gradient(ellipse at 85% 30%,#7771e40b,transparent 52%), var(--ab-canvas); }
 .ab-auth-grid { flex: 1; display: grid; align-items: center; gap: 2rem; padding-block: 2rem; }
@@ -780,7 +780,7 @@ body { background:var(--ab-canvas); color:var(--ab-text); }
 @media(prefers-reduced-motion:no-preference) {
  .ab-story-scene[data-entered=true] .ab-scene-pipeline,.ab-scene-security[data-entered=true] .ab-security-visual { animation:ab-story-arrive .65s cubic-bezier(.2,.8,.2,1) both; }
  .ab-story-activity[data-entered=true] .ab-history-event { animation:ab-story-arrive .45s cubic-bezier(.2,.8,.2,1) both; animation-delay:var(--event-delay); }
- @keyframes ab-story-arrive { from { opacity:.35; transform:translateY(16px); } to { opacity:1;transform:translateY(0); } }
+ @keyframes ab-story-arrive { from { opacity:1; transform:translateY(16px); } to { opacity:1;transform:translateY(0); } }
 }
 @media(prefers-reduced-motion:reduce) { .ab-product-story * { animation:none!important;transition:none!important; } }
 
@@ -904,7 +904,7 @@ body { background:var(--ab-canvas); color:var(--ab-text); }
 @media(prefers-reduced-motion:no-preference) {
  .ab-show-screen { animation:ab-show-appear .32s cubic-bezier(.2,.8,.2,1) both; }
  .ab-show-canvas { animation:ab-show-appear .35s cubic-bezier(.2,.8,.2,1) both; }
- @keyframes ab-show-appear { from { opacity:.5; transform:translateY(7px); } to { opacity:1; transform:translateY(0); } }
+ @keyframes ab-show-appear { from { opacity:1; transform:translateY(7px); } to { opacity:1; transform:translateY(0); } }
 }
 @media(prefers-reduced-motion:reduce) { .ab-showcase * { animation:none!important; transition:none!important; } }
 
@@ -1026,7 +1026,7 @@ body { background:var(--ab-canvas); color:var(--ab-text); }
  .ab-catalog-detail,.ab-gateway-request { animation:ab-show-appear .28s ease-out both; }
  @supports(animation-timeline:view()) {
   .ab-product-heading,.ab-gateway-copy,.ab-start-steps,.ab-questions-layout>div:first-child { animation:ab-product-enter linear both;animation-timeline:view();animation-range:entry 0% entry 24%; }
-  @keyframes ab-product-enter { from {opacity:.65;transform:translateY(10px);} to {opacity:1;transform:translateY(0);} }
+  @keyframes ab-product-enter { from {opacity:1;transform:translateY(10px);} to {opacity:1;transform:translateY(0);} }
  }
 }
 

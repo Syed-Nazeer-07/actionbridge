@@ -73,7 +73,7 @@ The web application handles account and workspace interactions. The API authenti
 
 ### Requirements
 
-- Node.js 24 recommended (minimum declared version: 22)
+- Node.js 24 recommended (minimum declared version: 22.12)
 - npm and Git
 - Docker with Compose for the full stack
 

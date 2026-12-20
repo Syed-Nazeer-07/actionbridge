@@ -157,6 +157,17 @@ export async function createApiServer(
     },
   });
 
+  // A default for all application, OAuth and protocol responses, including
+  // validation failures. Public discovery/status endpoints set their own policy.
+  app.addHook('onRequest', async (request, reply) => {
+    const path = request.url.split('?')[0]!;
+    if (/^\/(?:api|oauth|mcp)(?:\/|$)/.test(path)) {
+      reply.header('Cache-Control', 'private, no-store');
+      reply.header('Pragma', 'no-cache');
+      reply.header('Referrer-Policy', 'no-referrer');
+    }
+  });
+
   // Update dynamic base URL when listening on ephemeral test ports
   app.addHook('onListen', async () => {
     const addr = app.server.address();
@@ -171,8 +182,11 @@ export async function createApiServer(
     (_req, body, done) => {
       try {
         const params = new URLSearchParams(String(body));
-        const obj: Record<string, string> = {};
+        const obj: Record<string, string> = Object.create(null);
         for (const [k, v] of params.entries()) {
+          if (Object.hasOwn(obj, k)) {
+            return done(new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Duplicate form parameters are not permitted.' }));
+          }
           obj[k] = v;
         }
         done(null, obj);
@@ -249,7 +263,9 @@ export async function createApiServer(
       ? new AppError({ code: 'VALIDATION_ERROR', statusCode: parser.status, safeMessage: parser.message })
       : err);
     if (safe.statusCode >= 500) {
-      request.log.error({ err }, 'Unhandled API error');
+      // Driver/provider exceptions can include SQL arguments, request bodies or
+      // upstream secrets. Record safe classification, never the raw exception.
+      request.log.error({ errorCode: safe.body.error.code, statusCode: safe.statusCode }, 'API request failed');
     }
     return reply.code(safe.statusCode).send(safe.body);
   });
