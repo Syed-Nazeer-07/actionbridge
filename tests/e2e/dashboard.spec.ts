@@ -970,3 +970,19 @@ test('an unexpected successful HTTP response is surfaced as a recoverable error'
   await page.getByRole('button',{name:'Refresh providers'}).click();
   await expect(page.getByRole('article',{name:'Discord',exact:true})).toBeVisible();
 });
+
+test('MCP requests reach the API while browser navigation keeps the dashboard', async ({request}) => {
+  const dashboard = await request.get('/mcp', {headers:{Accept:'text/html'}});
+  expect(dashboard.headers()['content-type']).toContain('text/html');
+  const init = await request.post('/mcp', {
+    headers:{Accept:'application/json, text/event-stream'},
+    data:{jsonrpc:'2.0', id:1, method:'initialize', params:{}},
+  });
+  expect(init.status()).toBe(401);
+  expect(init.headers()['www-authenticate']).toContain('resource_metadata');
+  const stream = await request.get('/mcp', {headers:{Accept:'text/event-stream'}});
+  expect(stream.status()).toBe(401);
+  const ready = await request.get('/ready/automation');
+  expect(ready.status()).toBe(503);
+  expect(await ready.json()).toMatchObject({automation:'local',ready:false});
+});

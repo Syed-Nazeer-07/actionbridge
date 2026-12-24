@@ -29,6 +29,8 @@ export async function registerHealthRoutes(app: FastifyInstance, ctx: ApiContext
     return reply.header('Cache-Control', 'no-store').code(ok ? 200 : 503).send({
       status: ok ? 'ok' : 'degraded',
       service: 'actionbridge-api',
+      revision: /^[a-f0-9]{40}$/i.test(ctx.env.RENDER_GIT_COMMIT ?? '')
+        ? ctx.env.RENDER_GIT_COMMIT!.slice(0, 12) : null,
       timestamp: new Date().toISOString(),
       mcpSdkVersion: '@modelcontextprotocol/server@2.4.0',
       providersCount: ctx.registry.listProviders().length,

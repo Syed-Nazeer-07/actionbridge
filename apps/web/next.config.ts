@@ -19,9 +19,20 @@ const nextConfig: NextConfig = {
     }];
   },
   async rewrites() {
-    return [
+    // Browser navigation and MCP transport share /mcp. Protocol traffic must
+    // reach Fastify before Next resolves the dashboard page.
+    const beforeFiles = [
+      ['authorization', 'Bearer .+'],
+      ['accept', '.*text/event-stream.*'],
+      ['content-type', 'application/json.*'],
+      ['mcp-session-id', '.+'],
+    ].map(([key, value]) => ({
+      source: '/mcp',
+      has: [{ type: 'header' as const, key: key!, value }],
+      destination: `${apiInternalUrl}/mcp`,
+    }));
+    const afterFiles = [
       { source: '/api/:path*', destination: `${apiInternalUrl}/api/:path*` },
-      { source: '/mcp', destination: `${apiInternalUrl}/mcp` },
       { source: '/mcp/:path*', destination: `${apiInternalUrl}/mcp/:path*` },
       { source: '/oauth/register', destination: `${apiInternalUrl}/oauth/register` },
       { source: '/oauth/authorize', destination: `${apiInternalUrl}/oauth/authorize` },
@@ -30,8 +41,10 @@ const nextConfig: NextConfig = {
       { source: '/.well-known/:path*', destination: `${apiInternalUrl}/.well-known/:path*` },
       { source: '/health', destination: `${apiInternalUrl}/health` },
       { source: '/ready', destination: `${apiInternalUrl}/ready` },
+      { source: '/ready/automation', destination: `${apiInternalUrl}/ready/automation` },
       { source: '/metrics', destination: `${apiInternalUrl}/metrics` },
     ];
+    return { beforeFiles, afterFiles, fallback: [] };
   },
 };
 

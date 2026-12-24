@@ -48,6 +48,8 @@ interface OverviewSnapshot {
   automation?: string;
   usage?: {attempts:number; successes:number; activeDays:number};
   backlog?: {queued:number; review:number; oldest:string|null};
+  firstReadSeconds?: number | null;
+  repeatedWorkflows7d?: number;
   firstRead?: string | null;
   integrations: IntegrationItem[];
   activeTokens: number;
@@ -159,8 +161,10 @@ export default function OverviewPage() {
       <div><strong>Automation · {overview.automation === 'local' ? 'Manual runs only' : overview.automation}</strong>
         <p>{overview.backlog.queued} queued · <Link className="underline" href="/workflows">{overview.backlog.review} need review</Link></p>
         {overview.backlog.oldest && <p>Oldest queued run {new Date(overview.backlog.oldest).toLocaleString()}</p>}</div>
-      <div><strong>Month to date · UTC</strong><p>{overview.usage.successes} successful of {overview.usage.attempts} logged attempts · {overview.usage.activeDays} active days</p></div>
-      <div><strong>First MCP read</strong><p>{overview.firstRead ? new Date(overview.firstRead).toLocaleString() : <Link className="underline" href="/mcp">Inspect a read-only agent, then call a tool from your client</Link>}</p></div>
+      <div><strong>Month to date · UTC</strong><p>{overview.usage.successes} successful of {overview.usage.attempts} logged attempts · {overview.usage.activeDays} active days</p>
+        {overview.repeatedWorkflows7d != null && <p>Workflows successful on multiple UTC days in the last 7 days · {overview.repeatedWorkflows7d}</p>}</div>
+      <div><strong>First MCP read</strong><p>{overview.firstRead ? new Date(overview.firstRead).toLocaleString() : <Link className="underline" href="/mcp">Inspect a read-only agent, then call a tool from your client</Link>}</p>
+        {overview.firstReadSeconds != null && <p>{Math.ceil(overview.firstReadSeconds / 60)} min after signup</p>}</div>
     </section>}
     <section aria-label="Workspace metrics"  className="ws-stats">
       <MetricTile label="Connected providers" value={overview ? `${connectedCount} / ${integrations.length}` : '—'} detail={overview ? `${totalToolsReady} authorized tools` : 'Authorized tools'} icon={Blocks}><div className="ws-mini-progress" aria-hidden="true"><i style={{width:progressPct+'%'}}/></div></MetricTile>

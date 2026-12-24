@@ -259,6 +259,10 @@ describe('MCP Protocol v2 (Streamable HTTP), OAuth 2.1 Discovery, Tool Filtering
       const readData = JSON.parse(readText) as { fullName: string; stars: number };
       expect(readData.fullName).toBe('modelcontextprotocol/typescript-sdk');
       expect(readData.stars).toBe(15000);
+      const overview = await fetch(bundle.baseUrl + '/api/workspace/overview', {headers:{ Cookie:user.cookie }});
+      expect(await overview.json()).toMatchObject({
+        firstReadSeconds: expect.any(Number), usage: {successes:1, activeDays:1},
+      });
 
       // 6. Write tool without approval MUST block and issue pending approvalId
       const blockedWrite = await client.callTool({

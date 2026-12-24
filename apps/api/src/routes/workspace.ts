@@ -45,7 +45,8 @@ export async function registerWorkspaceRoutes(app: FastifyInstance, ctx: ApiCont
     const month = new Date();
     month.setUTCDate(1);
     month.setUTCHours(0,0,0,0);
-    const [automation, [usage], [backlog], [activation]] = await Promise.all([
+    const weekStart = new Date(Date.now() - 7 * 86400000);
+    const [automation, [usage], [backlog], [activation], repeated] = await Promise.all([
       ctx.automationHealth(),
       ctx.db.select({
         attempts: count(),
@@ -60,6 +61,11 @@ export async function registerWorkspaceRoutes(app: FastifyInstance, ctx: ApiCont
       ctx.db.select({ firstRead: executionLogs.createdAt }).from(executionLogs).where(and(
         eq(executionLogs.userId,user.id), eq(executionLogs.source,'mcp'), eq(executionLogs.actionType,'read'),
         eq(executionLogs.status,'success'))).orderBy(executionLogs.createdAt).limit(1),
+      ctx.db.select({ id: workflowRuns.workflowId }).from(workflowRuns)
+        .where(and(eq(workflowRuns.userId, user.id), eq(workflowRuns.status, 'succeeded'),
+          gt(workflowRuns.finishedAt, weekStart)))
+        .groupBy(workflowRuns.workflowId)
+        .having(sql`count(distinct date(${workflowRuns.finishedAt} at time zone 'UTC')) > 1`),
     ]);
     const byProvider = new Map(connections.map((connection) => [connection.provider, connection]));
     const integrations = ctx.registry.listProviders().map((provider) => {
@@ -77,6 +83,10 @@ export async function registerWorkspaceRoutes(app: FastifyInstance, ctx: ApiCont
       };
     });
     return reply.header('Cache-Control', 'private, no-store').send({
+      repeatedWorkflows7d: repeated.length,
+      firstReadSeconds: activation?.firstRead
+        ? Math.max(0, Math.floor((activation.firstRead.getTime() - user.createdAt.getTime()) / 1000))
+        : null,
       automation, usage, backlog, firstRead: activation?.firstRead ?? null,
       integrations, activeTokens: tokens[0]?.count ?? 0,
       workflows: workflowCounts[0] ?? { active: 0, total: 0 },
