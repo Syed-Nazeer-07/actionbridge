@@ -114,6 +114,18 @@ export async function createApiServer(
         await new Promise((resolve) => setTimeout(resolve, baseDelay * 2 ** (i - 1)));
       }
     },
+    automationHealth: async () => {
+      if (!redisConn) return 'local';
+      try {
+        const raw = await redisConn.get('actionbridge:automation:v1');
+        if (!raw) return 'offline';
+        const pulse = JSON.parse(raw);
+        const now = Date.now();
+        const fresh = (t: number, ms: number) => Number.isFinite(t) && t <= now + 5000 && now - t < ms;
+        if (!fresh(pulse.now, 20000)) return 'offline';
+        return fresh(pulse.dispatch, 20000) && fresh(pulse.schedule, 75000) ? 'healthy' : 'delayed';
+      } catch { return 'offline'; }
+    },
     checkQueueHealth: async (): Promise<QueueCheckResult> => {
       if (queueDriver === 'memory') {
         return { driver: 'memory', ok: true, latencyMs: 0 };

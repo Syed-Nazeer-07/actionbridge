@@ -46,8 +46,14 @@ async function main() {
   });
   scheduler.start(30_000);
 
+  const pulse = queueManager.durableDispatchEnabled ? setInterval(() => {
+    void queueManager.heartbeat(dispatcher.lastSweepAt, scheduler.lastSweepAt)
+      .catch(() => logger.warn('Worker heartbeat unavailable'));
+  }, 10_000) : undefined;
+
   const shutdown = async (signal: string) => {
     logger.info({ signal }, 'Shutting down ActionBridge worker');
+    clearInterval(pulse);
     await scheduler.stop();
     await dispatcher.stop();
     await queueManager.close();

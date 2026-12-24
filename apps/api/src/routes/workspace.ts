@@ -1,6 +1,6 @@
 import { and, count, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { actionApprovals, mcpAccessTokens, mcpEndpoints, providerConnections, workflowRuns, workflowStepRuns, workflows } from '@actionbridge/db';
+import { executionLogs, actionApprovals, mcpAccessTokens, mcpEndpoints, providerConnections, workflowRuns, workflowStepRuns, workflows } from '@actionbridge/db';
 import { hasRequiredScopes } from '@actionbridge/providers';
 import { requireSession } from '../auth.js';
 import type { ApiContext } from '../context.js';
@@ -42,6 +42,25 @@ export async function registerWorkspaceRoutes(app: FastifyInstance, ctx: ApiCont
         active: sql<number>`count(*) filter (where ${workflows.enabled} and not ${workflows.paused})`.mapWith(Number),
       }).from(workflows).where(eq(workflows.userId, user.id)),
     ]);
+    const month = new Date();
+    month.setUTCDate(1);
+    month.setUTCHours(0,0,0,0);
+    const [automation, [usage], [backlog], [activation]] = await Promise.all([
+      ctx.automationHealth(),
+      ctx.db.select({
+        attempts: count(),
+        successes: sql<number>`count(*) filter (where ${executionLogs.status} = 'success')`.mapWith(Number),
+        activeDays: sql<number>`count(distinct date(${executionLogs.createdAt} at time zone 'UTC'))`.mapWith(Number),
+      }).from(executionLogs).where(and(eq(executionLogs.userId, user.id), sql`${executionLogs.createdAt} >= ${month.toISOString()}`)),
+      ctx.db.select({
+        queued: sql<number>`count(*) filter (where ${workflowRuns.status} in ('queued','retrying'))`.mapWith(Number),
+        review: sql<number>`count(*) filter (where ${workflowRuns.status} = 'needs_review')`.mapWith(Number),
+        oldest: sql<string | null>`min(${workflowRuns.createdAt}) filter (where ${workflowRuns.status} in ('queued','retrying'))`,
+      }).from(workflowRuns).where(eq(workflowRuns.userId, user.id)),
+      ctx.db.select({ firstRead: executionLogs.createdAt }).from(executionLogs).where(and(
+        eq(executionLogs.userId,user.id), eq(executionLogs.source,'mcp'), eq(executionLogs.actionType,'read'),
+        eq(executionLogs.status,'success'))).orderBy(executionLogs.createdAt).limit(1),
+    ]);
     const byProvider = new Map(connections.map((connection) => [connection.provider, connection]));
     const integrations = ctx.registry.listProviders().map((provider) => {
       const connection = byProvider.get(provider.id);
@@ -58,6 +77,7 @@ export async function registerWorkspaceRoutes(app: FastifyInstance, ctx: ApiCont
       };
     });
     return reply.header('Cache-Control', 'private, no-store').send({
+      automation, usage, backlog, firstRead: activation?.firstRead ?? null,
       integrations, activeTokens: tokens[0]?.count ?? 0,
       workflows: workflowCounts[0] ?? { active: 0, total: 0 },
     });

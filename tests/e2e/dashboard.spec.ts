@@ -20,7 +20,7 @@ test.describe('ActionBridge Dashboard E2E', () => {
     // 2. Overview screen
     await expect(page).toHaveURL(/\/overview/);
     await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
-    await expect(page.getByText('0 / 8')).toBeVisible();
+    await expect(page.getByText('0 / 16')).toBeVisible();
     await expect(page.getByText('Getting Started Checklist')).toBeVisible();
 
     // Phase 1: operational metrics are actual API values and can be refreshed.
@@ -563,7 +563,7 @@ test('workspace overview has actionable setup, real metrics and a single desktop
   const setup=page.getByRole('region',{name:'Getting Started Checklist'});
   await expect(setup.getByRole('progressbar')).toHaveAttribute('aria-valuenow','0');
   await expect(setup.getByRole('link',{name:/Connect an app/})).toHaveAttribute('href','/integrations');
-  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 8')).toBeVisible();
+  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 16')).toBeVisible();
   await expect(page.getByRole('region',{name:'Recent executions'}).getByText('No executions yet')).toBeVisible();
   await expect(page.getByRole('button',{name:/Search workspace/})).toHaveCount(1);
   const shortcuts=page.getByRole('region',{name:'Quick actions'});
@@ -696,7 +696,7 @@ test('sign-in handoff and overview use compact reads while a secondary request f
   try {
     await page.getByRole('button', { name: 'Create account', exact: true }).click();
     const metrics = page.getByRole('region', { name: 'Workspace metrics' });
-    await expect(metrics.getByText('0 / 8', { exact: true })).toBeVisible();
+    await expect(metrics.getByText('0 / 16', { exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Recent executions' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'No executions yet' })).toHaveCount(0);
     expect(requests.filter(path => path === '/api/workspace/overview')).toHaveLength(1);
@@ -791,12 +791,12 @@ test('authenticated homepage handoff verifies identity only once', async ({page}
   await page.locator('#reg-email').fill('handoff-'+Date.now()+'@actionbridge.dev');
   await page.locator('#reg-password').fill('HandoffReview123!');
   await page.getByRole('button',{name:'Create account',exact:true}).click();
-  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 8',{exact:true})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 16',{exact:true})).toBeVisible();
   let checks = 0;
   page.on('request',request=>{ if(new URL(request.url()).pathname==='/api/auth/me') checks++; });
   await page.goto('/');
   await expect(page).toHaveURL(/\/overview$/);
-  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 8',{exact:true})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 16',{exact:true})).toBeVisible();
   expect(checks).toBe(1);
 });
 
@@ -807,7 +807,7 @@ test('measure hard loads and warm navigation across every workspace route', asyn
   await page.locator('#reg-email').fill('benchmark-'+Date.now()+'@actionbridge.dev');
   await page.locator('#reg-password').fill('BenchmarkReview123!');
   await page.getByRole('button',{name:'Create account',exact:true}).click();
-  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 8',{exact:true})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 16',{exact:true})).toBeVisible();
   const routes = [
     {path:'/overview',label:'Overview',heading:'Overview',api:'/api/workspace/overview'},
     {path:'/integrations',label:'Integrations',heading:'Integrations',api:'/api/integrations'},

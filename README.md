@@ -19,7 +19,7 @@ The same workspace supports tool exploration, provider connections, approvals, r
 
 ## Integrations
 
-The [tool reference](docs/TOOLS_REFERENCE.md) documents 55 tools across eight providers. A valid connection and the relevant provider scopes are required.
+The [tool reference](docs/TOOLS_REFERENCE.md) documents 65 tools across 16 providers. A valid connection and the relevant provider scopes are required.
 
 | Provider | Tools | Example capabilities |
 | --- | ---: | --- |
@@ -30,7 +30,12 @@ The [tool reference](docs/TOOLS_REFERENCE.md) documents 55 tools across eight pr
 | Slack | 5 | Read conversations, send messages |
 | Discord | 4 | List bot servers and text channels, send approved messages |
 | Todoist | 5 | List projects and tasks, create and complete tasks |
-| Google Drive | 5 | List app-authorized files, create folders and text files, rename files |
+| Google Drive | 7 | Inspect Docs and Sheets metadata.  List app-authorized files, create folders and text files, rename files |
+| Gmail and Outlook | 2 | List labels or folders |
+| Vercel, Netlify and Railway | 3 | List projects or sites |
+| Linear, Jira and Trello | 3 | List teams, projects or boards |
+
+See the [beta operations guide](docs/BETA.md) for verification status, consent setup, monitoring and cleanup.
 
 Write and destructive operations default to disabled on new MCP endpoints and require explicit approval.
 

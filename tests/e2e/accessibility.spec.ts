@@ -27,7 +27,7 @@ test('automated WCAG A/AA checks across the public site and authenticated worksp
   await page.locator('#reg-email').fill('audit-accessibility-'+Date.now()+'@example.test');
   await page.locator('#reg-password').fill('StrongPassword123!');
   await page.getByRole('button',{name:'Create account',exact:true}).click();
-  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 8')).toBeVisible();
+  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 16')).toBeVisible();
   await assertAccessible(page,'Overview');
   const nav=page.getByRole('navigation',{name:'Primary Navigation'});
   const screens=[

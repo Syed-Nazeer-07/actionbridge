@@ -52,6 +52,10 @@ describe('Durable workflow execution with real PostgreSQL and Redis', () => {
       expect((await readRun())?.status).toBe('queued');
       await queue.startWorker();
       expect((await queue.checkHealth()).ok).toBe(true);
+      await queue.heartbeat(0,0);
+      expect(await bundle.server.ctx.automationHealth()).toBe('delayed');
+      await queue.heartbeat(Date.now(), Date.now());
+      expect(await bundle.server.ctx.automationHealth()).toBe('healthy');
       expect(await dispatcher.dispatchPending()).toBeGreaterThanOrEqual(1);
       await expect.poll(async () => (await readRun())?.status, { timeout: 15_000 }).toBe('succeeded');
       expect((await readRun())?.attempt).toBe(1);

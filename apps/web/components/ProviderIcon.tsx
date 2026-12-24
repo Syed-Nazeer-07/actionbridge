@@ -1,4 +1,4 @@
-import { MessageCircle, ListChecks, FolderOpen } from 'lucide-react';
+import { Cloud, Mail, SquareKanban, MessageCircle, ListChecks, FolderOpen } from 'lucide-react';
 
 export function ActionBridgeLogo({ className = 'h-7 w-7' }: { className?: string }) {
   return <svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" className={className} aria-hidden="true">
@@ -87,6 +87,12 @@ export function ProviderIcon({
           </text>
         </svg>
       );
+    case 'vercel': case 'netlify': case 'railway':
+      return <Cloud className={className} aria-hidden="true"/>;
+    case 'gmail': case 'outlook':
+      return <Mail className={className} aria-hidden="true"/>;
+    case 'jira': case 'trello': case 'linear':
+      return <SquareKanban className={className} aria-hidden="true"/>;
     case 'discord':
       return <MessageCircle className={className + ' text-indigo-500'} strokeWidth={2.2} aria-hidden="true"/>;
     case 'todoist':

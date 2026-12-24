@@ -91,6 +91,12 @@ export class WorkflowQueueManager {
     this.logger.info({ queue: WORKFLOW_QUEUE_NAME }, 'BullMQ worker listening on Redis');
   }
 
+  async heartbeat(dispatch: number, schedule: number) {
+    if (!this.worker?.isRunning() || this.worker.isPaused() || this.connection?.status !== 'ready') return;
+    const now = Date.now();
+    await this.connection.set('actionbridge:automation:v1', JSON.stringify({ now, dispatch, schedule }), 'EX', 20);
+  }
+
   async enqueueRun(
     payload: WorkflowJobPayload,
     options?: { maxAttempts?: number; backoffMs?: number; backoffType?: 'fixed' | 'exponential' }

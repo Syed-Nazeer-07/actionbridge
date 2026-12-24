@@ -5,6 +5,7 @@ import type { Logger } from 'pino';
 import type { WorkflowQueueManager } from './queue.js';
 
 export class WorkflowScheduler {
+  lastSweepAt = 0;
   private timer: NodeJS.Timeout | null = null;
   private sweep: Promise<number> | null = null;
   private stopping = false;
@@ -63,6 +64,7 @@ export class WorkflowScheduler {
         logger.warn({workflowId:wf.id},'Scheduled workflow processing deferred.');
       }
     }
+    this.lastSweepAt = Date.now();
     return enqueued;
   }
 }

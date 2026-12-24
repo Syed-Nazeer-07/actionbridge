@@ -11,7 +11,7 @@ import {
   toolPolicies,
   type AppDatabase,
 } from '@actionbridge/db';
-import { hasRequiredScopes, type ProviderRegistry } from '@actionbridge/providers';
+import { toolAccess, type ProviderRegistry } from '@actionbridge/providers';
 import { toSafeErrorPayload } from '@actionbridge/shared';
 import type { ToolExecutionEngine } from './execution-engine.js';
 import type { McpTokenPrincipal } from './oauth-provider.js';
@@ -107,51 +107,10 @@ export function createActionBridgeMcpHandler(options: {
 
       const policyMap = new Map(policies.map((p) => [p.toolName, p]));
 
-      const hasWriteTokenScope =
-        principal.scopes.includes('mcp:tools') || principal.scopes.includes('mcp:write');
-      const hasReadTokenScope =
-        hasWriteTokenScope || principal.scopes.includes('mcp:read');
-
       for (const tool of options.registry.listTools()) {
-        if (principal.allowedTools !== null && !principal.allowedTools.includes(tool.name)) continue;
-        if (
-          endpoint.allowedProviders.length > 0 &&
-          !endpoint.allowedProviders.includes(tool.provider)
-        ) {
-          continue;
-        }
-        if (
-          principal.allowedProviders.length > 0 &&
-          !principal.allowedProviders.includes(tool.provider)
-        ) {
-          continue;
-        }
-
-        if (tool.actionType === 'read' && !hasReadTokenScope) {
-          continue;
-        }
-        if (tool.actionType !== 'read' && !hasWriteTokenScope) {
-          continue;
-        }
-
-        const policy = policyMap.get(tool.name);
-        if (!policy || !policy.enabled) {
-          continue;
-        }
-
-        const conn = connectedMap.get(tool.provider);
-        if (!conn) {
-          continue;
-        }
-
-        const scopeCheck = hasRequiredScopes(tool, conn.scopes ?? []);
-        if (!scopeCheck.ok) {
-          continue;
-        }
-
-        const needsApproval =
-          policy.requireApproval ||
-          (endpoint.requireApprovalForWrites && tool.actionType !== 'read');
+        const access = toolAccess(tool, endpoint, policyMap.get(tool.name), connectedMap.get(tool.provider), principal);
+        if (access !== 'Allowed' && access !== 'Approval required') continue;
+        const needsApproval = access === 'Approval required';
 
         const exposedSchema = extendToolSchemaWithMeta(
           tool.inputSchema,

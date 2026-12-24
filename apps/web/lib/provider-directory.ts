@@ -8,6 +8,14 @@ export const PROVIDERS = [
   { id:'discord', name:'Discord', category:'Communication' },
   { id:'todoist', name:'Todoist', category:'Productivity' },
   { id:'google-drive', name:'Google Drive', category:'Productivity' },
+  { id:'vercel', name:'Vercel', category:'Development' },
+  { id:'netlify', name:'Netlify', category:'Development' },
+  { id:'railway', name:'Railway', category:'Development' },
+  { id:'linear', name:'Linear', category:'Development' },
+  { id:'trello', name:'Trello', category:'Productivity' },
+  { id:'jira', name:'Jira', category:'Productivity' },
+  { id:'gmail', name:'Gmail', category:'Communication' },
+  { id:'outlook', name:'Outlook', category:'Communication' },
 ] as const;
 export const providerName = (id:string) => PROVIDERS.find(p=>p.id===id)?.name ?? id;
 export const providerCategory = (id:string) => PROVIDERS.find(p=>p.id===id)?.category ?? 'Other';

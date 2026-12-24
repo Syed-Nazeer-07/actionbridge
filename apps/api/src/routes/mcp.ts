@@ -19,7 +19,7 @@ import {
   registerDynamicOAuthClient,
   verifyMcpBearerToken,
 } from '@actionbridge/mcp-server/oauth-provider';
-import { hasRequiredScopes } from '@actionbridge/providers';
+import { hasRequiredScopes, toolAccess } from '@actionbridge/providers';
 import { AppError, constantTimeEqualStrings, hashToken, PROVIDER_IDS } from '@actionbridge/shared';
 import { getAllowedOrigins, requireSession, SESSION_COOKIE_NAME, verifyCsrfRequest } from '../auth.js';
 import type { ApiContext } from '../context.js';
@@ -406,21 +406,16 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
     );
     const policyMap = new Map(policies.map((p) => [p.toolName, p]));
 
-    const runnableTools: string[] = [];
-    for (const tool of ctx.registry.listTools()) {
-      const policy = policyMap.get(tool.name);
-      const conn = connectedMap.get(tool.provider);
-      if (
-        endpoint.enabled &&
-        (endpoint.allowedProviders.length === 0 ||
-          endpoint.allowedProviders.includes(tool.provider)) &&
-        policy?.enabled &&
-        conn &&
-        hasRequiredScopes(tool, conn.scopes ?? []).ok
-      ) {
-        runnableTools.push(tool.name);
-      }
+    const parsedAgent = z.object({ agent: z.string().uuid().optional() }).safeParse(request.query);
+    if (!parsedAgent.success) throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Invalid agent ID.' });
+    const agent = tokens.find(t => t.id === parsedAgent.data.agent);
+    if (parsedAgent.data.agent && (!agent || (agent.expiresAt && agent.expiresAt <= new Date()))) {
+      throw new AppError({ code: 'NOT_FOUND', statusCode: 404, safeMessage: 'Agent unavailable or expired.' });
     }
+    const access = ctx.registry.listTools().map(tool => ({
+      name: tool.name, decision: toolAccess(tool, endpoint, policyMap.get(tool.name), connectedMap.get(tool.provider), agent),
+    }));
+    const runnableTools = access.filter(t => t.decision === 'Allowed' || t.decision === 'Approval required').map(t => t.name);
 
     const dbHealth = await ctx.dbHandle.healthCheck();
     const activeTokens = tokens.filter((t) => !t.expiresAt || t.expiresAt > new Date());
@@ -438,6 +433,7 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
         activeTokensCount: activeTokens.length,
         connectedProviders: Array.from(connectedMap.keys()),
         enabledPoliciesCount: policies.filter((p) => p.enabled).length,
+        access,
         discoverableToolsCount: runnableTools.length,
         discoverableTools: runnableTools,
         oauthDiscoveryUrls: {

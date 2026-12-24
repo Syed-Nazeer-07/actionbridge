@@ -84,6 +84,11 @@ describe('Workflow per-run write approval',()=>{
       const declined=await start();
       expect((await decide(declined.run.id,'first','deny')).status).toBe(200);
       expect((await read(declined.run.id)).status).toBe('failed');
+      const history=async(user:typeof owner)=>(await fetch(base+'/api/approvals?status=history',{headers:{Cookie:user.cookie}})).json();
+      const decisions=await history(owner);
+      expect(decisions.workflowApprovals).toHaveLength(3);
+      expect(decisions.workflowApprovals[0]).toMatchObject({runId:declined.run.id,stepStatus:'approval_denied'});
+      expect((await history(other)).workflowApprovals).toEqual([]);
       const expired=await start();
       await bundle.dbHandle.db.update(workflowStepRuns).set({approvalExpiresAt:new Date(Date.now()-1000)}).where(eq(workflowStepRuns.workflowRunId,expired.run.id));
       // The timer can win the race against the decision.

@@ -33,7 +33,8 @@ ActionBridge supports zero-downtime keyring rotation:
 
 - `GET /health` — Live PostgreSQL & Redis connectivity + latencies + MCP SDK version + registered provider/tool count.
 - `GET /ready` — Readiness probe (returns `503` if PostgreSQL is unreachable).
-- `GET /metrics` — Prometheus text counters (`actionbridge_http_requests_total`, `actionbridge_tool_executions_total`, `actionbridge_workflow_runs_total`).
+- `GET /ready/automation` — Requires a live durable worker and recent successful scheduler and dispatcher sweeps.
+- `GET /metrics` — HTTP counters and 15-second cached gauges from stored tool and workflow outcomes. Replace dashboards using the two old route-only counters with `actionbridge_tool_records` and `actionbridge_workflow_runs`. See [beta operations](BETA.md).
 
 ## Durable workflow dispatch
 

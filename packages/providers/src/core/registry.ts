@@ -136,3 +136,26 @@ export class ProviderRegistry {
     });
   }
 }
+
+// One discovery decision for the MCP server and the dashboard. A null tool
+// selection inherits endpoint policy, whereas an empty list grants nothing.
+export function toolAccess(
+  tool: Pick<ToolDefinition, 'provider' | 'name' | 'actionType' | 'requiredScopes' | 'acceptedScopeGroups'>,
+  endpoint: { enabled: boolean; allowedProviders: string[]; requireApprovalForWrites: boolean },
+  policy: { enabled: boolean; requireApproval: boolean } | undefined,
+  connection: { scopes: string[] } | undefined,
+  agent?: { allowedTools: string[] | null; allowedProviders: string[]; scopes: string[] },
+) {
+  const write = tool.actionType !== 'read';
+  if (!endpoint.enabled) return 'Endpoint disabled';
+  if (endpoint.allowedProviders.length && !endpoint.allowedProviders.includes(tool.provider)) return 'Provider disabled';
+  if (agent) {
+    if (agent.allowedTools !== null && !agent.allowedTools.includes(tool.name)) return 'Outside tool selection';
+    if (agent.allowedProviders.length && !agent.allowedProviders.includes(tool.provider)) return 'Outside provider selection';
+    if (!agent.scopes.some(s => s === 'mcp:tools' || s === 'mcp:write' || (!write && s === 'mcp:read'))) return 'Missing agent scope';
+  }
+  if (!policy?.enabled) return 'Tool disabled';
+  if (!connection) return 'Connect provider';
+  if (!hasRequiredScopes(tool, connection.scopes).ok) return 'Missing provider scope';
+  return policy.requireApproval || (write && endpoint.requireApprovalForWrites) ? 'Approval required' : 'Allowed';
+}

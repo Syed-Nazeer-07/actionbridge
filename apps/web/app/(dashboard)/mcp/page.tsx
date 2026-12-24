@@ -61,6 +61,7 @@ interface McpToolPolicy {
 }
 
 interface DiagnosticsReport {
+  access?: Array<{name:string; decision:string}>;
   checkedAt: string;
   transport: string;
   sdk: string;
@@ -105,6 +106,7 @@ export default function McpServerPage() {
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [creatingToken, setCreatingToken] = useState(false);
   const [savingPolicy, setSavingPolicy] = useState(false);
+  const [agentId, setAgentId] = useState('');
   const [checking, setChecking] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -294,11 +296,12 @@ export default function McpServerPage() {
 
   const runDiagnostics = async () => {
     if (!endpoint || checking) return;
+    setDiagnostics(null);
     setChecking(true);
     setError(null);
     try {
       const res = await apiFetch<{ diagnostics: DiagnosticsReport }>(
-        `/api/mcp/endpoints/${endpoint.id}/diagnostics`
+        `/api/mcp/endpoints/${endpoint.id}/diagnostics${agentId ? "?agent=" + encodeURIComponent(agentId) : ""}`
       );
       setDiagnostics(res.diagnostics);
       toast.success('Endpoint diagnostics completed.');
@@ -392,6 +395,12 @@ export default function McpServerPage() {
             Manage your endpoint, client tokens and tool permissions.
           </p>
         </div>
+        <label className="flex flex-wrap items-center gap-2 text-sm">Inspect permissions
+          <select className="max-w-48 rounded-lg border bg-transparent p-2" disabled={checking} value={agentId} onChange={e=>{setAgentId(e.target.value);setDiagnostics(null);}}>
+            <option value="">Endpoint defaults</option>
+            {tokens.filter(t=>!t.revokedAt && (!t.expiresAt || Date.parse(t.expiresAt)>Date.now())).map(t=><option value={t.id} key={t.id}>{t.name} · {t.id.slice(0,6)}</option>)}
+          </select>
+        </label>
         <button
           type="button"
           disabled={checking || !endpoint}
@@ -464,6 +473,9 @@ export default function McpServerPage() {
               ))}
             </ul>
           )}
+          {diagnostics.access && <details className="mt-3"><summary className="cursor-pointer font-medium">Tool permissions and blocked reasons</summary>
+            <ul className="mt-2 max-h-72 overflow-auto">{diagnostics.access.map(t=><li key={t.name} className="flex flex-wrap justify-between gap-2 border-b py-2"><code className="break-all">{t.name}</code><span>{t.decision}</span></li>)}</ul>
+          </details>}
           {diagnostics.discoverableTools.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1.5">
               {diagnostics.discoverableTools.map((t) => (

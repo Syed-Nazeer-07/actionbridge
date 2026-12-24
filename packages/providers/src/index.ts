@@ -1,3 +1,5 @@
+import { mailAdapter } from './catalog/mail.js';
+import { catalogAdapter } from './catalog/index.js';
 import { ProviderRegistry } from './core/registry.js';
 import { GitHubAdapter } from './github/index.js';
 import { GoogleCalendarAdapter } from './google-calendar/index.js';
@@ -31,5 +33,8 @@ export function createDefaultProviderRegistry(): ProviderRegistry {
   registry.registerAdapter(new DiscordAdapter());
   registry.registerAdapter(new TodoistAdapter());
   registry.registerAdapter(new GoogleDriveAdapter());
+  for (const id of ['vercel','netlify','railway','linear','trello','jira'] as const) registry.registerAdapter(catalogAdapter(id));
+  registry.registerAdapter(mailAdapter('gmail'));
+  registry.registerAdapter(mailAdapter('outlook'));
   return registry;
 }

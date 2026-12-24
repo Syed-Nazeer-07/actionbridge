@@ -100,3 +100,28 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDefinition[] = [
     },
   },
 ];
+
+// Reuse one issue trigger and one manual payload convention across destinations.
+// Consent remains unset until the owner selects an authorization mode.
+const destinations = [
+  ['todoist','todoist_create_task','Todoist task','content',{}],
+  ['google-drive','drive_create_text_file','Drive text file','content',{name:'ActionBridge note.txt'}],
+  ['discord','discord_send_message','Discord message','content',{channelId:'REPLACE_CHANNEL_ID'}],
+  ['notion','notion_create_page','Notion page','contentMarkdown',{parentPageId:'REPLACE_PAGE_ID',title:'ActionBridge note'}],
+] as const;
+for (const [provider, toolName, label, field, destination] of destinations) {
+  for (const issue of [true, false]) {
+    WORKFLOW_TEMPLATES.push({
+      key: (issue ? 'issue-' : 'note-') + provider,
+      name: (issue ? 'GitHub issue' : 'Manual note') + ' → ' + label,
+      description: 'Create a ' + label + ' from ' + (issue ? 'a newly opened issue.' : 'the note in a manual run.'),
+      triggerType: issue ? 'webhook_github' : 'manual',
+      triggerConfig: issue ? {event:'issues',action:'opened'} : {},
+      steps: [{
+        id:'deliver',name:'Create ' + label,type:'action',provider,toolName,
+        inputMapping:{...destination,[field]:issue ? '{{trigger.repository.full_name}} #{{trigger.issue.number}}: {{trigger.issue.title}} {{trigger.issue.html_url}}' : '{{trigger.note}}'},
+      }],
+      retryPolicy:{maxAttempts:3,backoffMs:1000,backoffType:'exponential'},
+    });
+  }
+}

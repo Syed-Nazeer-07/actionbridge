@@ -47,6 +47,12 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
       expect(allowed.steps.map((s) => s.status)).toEqual(['transformed', 'condition_true', 'action_not_executed', 'not_evaluated']);
       const skipped = await preview(false);
       expect(skipped.steps.map((s) => s.status)).toEqual(['transformed', 'condition_false', 'skipped', 'transformed']);
+      const fixture = await fetch(bundle.baseUrl+'/api/workflows/preview',{method:'POST',headers,body:JSON.stringify({
+        steps:[{id:'read',type:'action',name:'Read',provider:'todoist',toolName:'todoist_list_tasks',inputMapping:{}},
+          {...steps[2],inputMapping:{channelId:'C123',text:'{{steps.read.data.message}}'}}],
+        fixtures:{ read:{message:'Sample only'},send:{ignored:true} },
+      })});
+      expect(await fixture.json()).toMatchObject({providerCalls:0,steps:[{status:'sample_read'},{status:'action_not_executed',detail:{text:'Sample only'}}]});
       expect(calls).toBe(0);
       expect(await bundle.dbHandle.db.select().from(workflowRuns)).toEqual([]);
       expect((await fetch(`${bundle.baseUrl}/api/workflows/preview`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ steps }) })).status).toBe(401);
@@ -430,6 +436,18 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
         'check_title:succeeded',
         'post_slack:succeeded',
       ]);
+      await bundle.dbHandle.db.insert(workflowRuns).values(Array.from({ length:39 },()=>({
+        userId:user.userId, workflowId:workflow.id, triggerSource:'manual', status:'succeeded' as const,
+        createdAt:new Date(1700000000000),
+      })));
+      const page = async (before='') => (await fetch(bundle.baseUrl+'/api/workflows/'+workflow.id+'/runs'+before,
+        {headers:{Cookie:user.cookie}})).json();
+      const firstPage = await page();
+      const secondPage = await page('?before='+firstPage.next);
+      expect(firstPage.runs).toHaveLength(30);
+      expect(secondPage.runs).toHaveLength(10);
+      expect(secondPage.next).toBeNull();
+      expect(new Set([...firstPage.runs,...secondPage.runs].map(run=>run.id)).size).toBe(40);
     } finally {
       await bundle.close();
     }

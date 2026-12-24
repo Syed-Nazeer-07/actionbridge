@@ -38,6 +38,12 @@ export async function registerHealthRoutes(app: FastifyInstance, ctx: ApiContext
     });
   });
 
+  app.get('/ready/automation', async (_request, reply) => {
+    const automation = await ctx.automationHealth();
+    const ready = automation === 'healthy';
+    return reply.header('Cache-Control', 'no-store').code(ready ? 200 : 503).send({ ready, automation });
+  });
+
   app.get('/ready', async (_request, reply) => {
     const db = await publicDatabaseHealth(ctx);
     return reply.header('Cache-Control', 'no-store').code(db.ok ? 200 : 503).send({ ready: db.ok, database: db });
@@ -47,6 +53,6 @@ export async function registerHealthRoutes(app: FastifyInstance, ctx: ApiContext
     return reply
       .header('Cache-Control', 'no-store')
       .header('Content-Type', 'text/plain; version=0.0.4; charset=utf-8')
-      .send(ctx.metrics.renderPrometheus());
+      .send(await ctx.metrics.render(ctx.db));
   });
 }

@@ -40,6 +40,9 @@ describe('Individual MCP agent credentials', () => {
       const transport=new StreamableHTTPClientTransport(new URL(base+'/mcp'),{authProvider:{token:async()=>limited.plainToken}});
       await client.connect(transport);
       expect((await client.listTools({cacheMode:'bypass'})).tools.map(t=>t.name)).toEqual(['github_get_repository']);
+      const inspect = async (agent:string, user=owner) => fetch(base+'/api/mcp/endpoints/'+user.endpointId+'/diagnostics?agent='+agent,{headers:headers(user)});
+      expect((await inspect(limited.token.id,other)).status).toBe(404);
+      expect(await (await inspect(limited.token.id)).json()).toMatchObject({diagnostics:{discoverableTools:['github_get_repository']}});
       const params={userId:owner.userId,endpointId:owner.endpointId,source:'mcp' as const,toolName:'github_get_repository',rawArguments:{owner:'acme',repo:'demo'}};
       const execute=(id:string)=>bundle.server.ctx.toolEngine.executeTool({...params,mcpTokenId:id});
       const race=await Promise.allSettled([execute(limited.token.id),execute(limited.token.id)]);
@@ -51,6 +54,7 @@ describe('Individual MCP agent credentials', () => {
       expect(reads).toBe(2);
       expect((await edit(limited.token.id,[],null)).status).toBe(200);
       expect((await client.listTools({cacheMode:'bypass'})).tools).toHaveLength(0);
+      expect(await (await inspect(limited.token.id)).json()).toMatchObject({diagnostics:{discoverableTools:[]}});
       await expect(execute(limited.token.id)).rejects.toMatchObject({code:'FORBIDDEN'});
       expect(reads).toBe(2);
       expect((await edit(limited.token.id,['github_get_repository'],1)).status).toBe(200);

@@ -80,19 +80,12 @@ export async function registerToolRoutes(app: FastifyInstance, ctx: ApiContext) 
       ...(parsed.data.idempotencyKey ? { _idempotencyKey: parsed.data.idempotencyKey } : {}),
     };
 
-    try {
-      const result = await ctx.toolEngine.executeTool({
-        userId: auth.user.id,
-        toolName,
-        rawArguments: rawArgs,
-        source: 'explorer',
-      });
-      ctx.metrics.incTool(result.provider, 'success');
-      return reply.send(result);
-    } catch (err) {
-      const tool = ctx.registry.getTool(toolName);
-      ctx.metrics.incTool(tool?.provider ?? 'unknown', 'error');
-      throw err;
-    }
+    const result = await ctx.toolEngine.executeTool({
+      userId: auth.user.id,
+      toolName,
+      rawArguments: rawArgs,
+      source: 'explorer',
+    });
+    return reply.send(result);
   });
 }

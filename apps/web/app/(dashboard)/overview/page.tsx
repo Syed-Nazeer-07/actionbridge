@@ -45,6 +45,10 @@ interface ActivityLog {
 }
 
 interface OverviewSnapshot {
+  automation?: string;
+  usage?: {attempts:number; successes:number; activeDays:number};
+  backlog?: {queued:number; review:number; oldest:string|null};
+  firstRead?: string | null;
   integrations: IntegrationItem[];
   activeTokens: number;
   workflows: { active: number; total: number };
@@ -149,9 +153,16 @@ export default function OverviewPage() {
     {showSetup && <section className="ws-setup" aria-label="Getting Started Checklist">
       <div className="ws-setup-intro"><div><span className="ws-section-kicker">Workspace setup</span><h2>Getting Started Checklist</h2><p>Connect your first tools in a few simple steps.</p></div><div className="ws-setup-progress"><span>{setupCount} of 3 ready</span><div role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={3} aria-valuenow={setupCount}><i style={{width:(setupCount/3*100)+'%'}}/></div></div></div>
       <div className="ws-setup-steps">{setupSteps.map((step,i)=><Link key={step.href} href={step.href} className="ws-setup-step" data-done={step.done} data-next={step===nextStep}><span className="ws-setup-index">{step.done?<Check size={17}/>:<step.icon size={18} strokeWidth={1.7}/>}</span><div><small>Step {i+1}{step.done?' · Ready':''}</small><strong>{step.title}</strong><p>{step.detail}</p></div><ArrowRight size={16} className="ws-step-arrow"/></Link>)}</div>
-      <p className="ws-setup-note">Setup reflects current connections, tokens and recent successful executions.</p>
+      <p className="ws-setup-note">For a first client test, connect GitHub, allow only github_list_repositories on a read-only token and copy the MCP configuration into your client. Ask it to list repositories, then confirm the read in <Link href="/activity" className="underline">Activity</Link>.</p>
     </section>}
-    <section aria-label="Workspace metrics" className="ws-stats">
+    {overview?.usage && overview.backlog && <section className="ab-panel flex flex-wrap items-center justify-between gap-4 p-4 text-sm" aria-label="Automation and usage">
+      <div><strong>Automation · {overview.automation === 'local' ? 'Manual runs only' : overview.automation}</strong>
+        <p>{overview.backlog.queued} queued · <Link className="underline" href="/workflows">{overview.backlog.review} need review</Link></p>
+        {overview.backlog.oldest && <p>Oldest queued run {new Date(overview.backlog.oldest).toLocaleString()}</p>}</div>
+      <div><strong>Month to date · UTC</strong><p>{overview.usage.successes} successful of {overview.usage.attempts} logged attempts · {overview.usage.activeDays} active days</p></div>
+      <div><strong>First MCP read</strong><p>{overview.firstRead ? new Date(overview.firstRead).toLocaleString() : <Link className="underline" href="/mcp">Inspect a read-only agent, then call a tool from your client</Link>}</p></div>
+    </section>}
+    <section aria-label="Workspace metrics"  className="ws-stats">
       <MetricTile label="Connected providers" value={overview ? `${connectedCount} / ${integrations.length}` : '—'} detail={overview ? `${totalToolsReady} authorized tools` : 'Authorized tools'} icon={Blocks}><div className="ws-mini-progress" aria-hidden="true"><i style={{width:progressPct+'%'}}/></div></MetricTile>
       <MetricTile label="MCP gateway" value={endpoint?.enabled ? 'Enabled' : endpoint ? 'Disabled' : status ? 'Not configured' : '—'} detail={activeTokens === undefined ? `API ${platformStatus}` : `${activeTokens} active token${activeTokens === 1 ? '' : 's'} · API ${platformStatus}`} icon={Server} tone={platformStatus === 'ok' && endpoint?.enabled ? 'positive' : 'caution'}/>
       <MetricTile label="Active workflows" value={overview ? `${overview.workflows.active} / ${overview.workflows.total}` : '—'} detail="Enabled and not paused" icon={Workflow}/>

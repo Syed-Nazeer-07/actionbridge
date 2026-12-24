@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { workflows, workflowRuns, workflowStepRuns } from '@actionbridge/db';
@@ -94,6 +94,9 @@ function validateSteps(steps: z.infer<typeof workflowStepSchema>[], ctx: ApiCont
     if (!tool || tool.provider !== step.provider) {
       throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: `Unknown or mismatched provider tool in step "${step.id}".` });
     }
+    if (!preview && Object.values(step.inputMapping).some(v => typeof v === 'string' && /^(?:C_GENERAL_REPLACE_ME|REPLACE_[A-Z_]+)$/.test(v))) {
+      throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Replace the template destination ID before saving.'});
+    }
     if (tool.actionType === 'destructive' || (step.requireRunApproval === true && (tool.actionType !== 'write' || step.allowAutomatedWrite === true)) ||
         (!preview && tool.actionType === 'write' && step.allowAutomatedWrite !== true && step.requireRunApproval !== true)) {
       throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Destructive tools are unavailable. Each write requires exactly one explicit mode: automated write or approval on every run.'});
@@ -127,6 +130,7 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
     verifyCsrfRequest(request, auth.session, allowedOrigins);
     const parsed = z.object({
       steps: z.array(workflowStepSchema).min(1).max(20),
+      fixtures: z.record(z.string(),z.unknown()).default({}),
       payload: z.record(z.string(), z.unknown()).default({}),
     }).safeParse(request.body);
     if (!parsed.success) throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Invalid preview steps or sample payload.' });
@@ -163,6 +167,13 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
       if (step.type === 'action') {
         const tool = ctx.registry.getTool(step.toolName)!;
         const input = tool.inputSchema.safeParse(mapped);
+        if (input.success && tool.actionType === 'read' && Object.hasOwn(parsed.data.fixtures, step.id)) {
+          const sample = parsed.data.fixtures[step.id];
+          outputs[step.id] = { data: sample };
+          checkSize(outputs);
+          results.push({ id: step.id, name: step.name, status: 'sample_read', detail: redactSecrets(sample) });
+          continue;
+        }
         results.push({ id: step.id, name: step.name, status: input.success ? 'action_not_executed' : 'invalid_action_input', detail: input.success ? redactSecrets(mapped) : { issues: input.error.issues.map((issue: z.ZodIssue) => ({ path: issue.path.join('.'), code: issue.code })) } });
         stopped = true;
       } else {
@@ -374,7 +385,6 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
       .from(workflowStepRuns)
       .where(eq(workflowStepRuns.workflowRunId, run.id));
 
-    ctx.metrics.incWorkflowRun(latestRun?.status ?? 'queued');
 
     return reply.send({
       run: latestRun ?? run,
@@ -423,12 +433,19 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
     const auth = await requireSession(request, ctx.db);
     const { id } = request.params as { id: string };
 
-    const runs = await ctx.db
+    const cursor = z.object({ before:z.string().uuid().optional(), run:z.string().uuid().optional() }).safeParse(request.query);
+    if (!cursor.success) throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Invalid history cursor.'});
+    const owner = and(eq(workflowRuns.workflowId,id),eq(workflowRuns.userId,auth.user.id));
+    const before = cursor.data.before;
+    const rows = await ctx.db
       .select()
       .from(workflowRuns)
-      .where(and(eq(workflowRuns.workflowId, id), eq(workflowRuns.userId, auth.user.id)))
-      .orderBy(desc(workflowRuns.createdAt))
-      .limit(30);
+      .where(and(owner, cursor.data.run ? eq(workflowRuns.id,cursor.data.run) : undefined, before ? sql`(${workflowRuns.createdAt}, ${workflowRuns.id}) < (
+        select created_at, id from workflow_runs where id = ${before} and workflow_id = ${id} and user_id = ${auth.user.id}
+      )` : undefined))
+      .orderBy(desc(workflowRuns.createdAt),desc(workflowRuns.id))
+      .limit(31);
+    const runs = rows.slice(0,30);
 
     const enriched = await Promise.all(
       runs.map(async (run) => {
@@ -443,6 +460,6 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
       })
     );
 
-    return reply.send({ runs: enriched });
+    return reply.send({ runs: enriched, next: rows.length > 30 ? runs.at(-1)?.id : null });
   });
 }

@@ -121,6 +121,7 @@ export default function WorkflowsPage() {
   const historyRequests = useRef(new Set<string>());
   const previewRequest = useRef(0);
   const [templateLoadFailed, setTemplateLoadFailed] = useState(false);
+  const [expandedTemplates,setExpandedTemplates] = useState(false);
   const [templates, setTemplates] = useState(() => templateSnapshot ?? []);
   const [runsByWorkflow, setRunsByWorkflow] = useState<Record<string, WorkflowRunItem[]>>({});
   const [openRuns, setOpenRuns] = useState<Record<string, boolean>>({});
@@ -128,6 +129,8 @@ export default function WorkflowsPage() {
   const [draftChanged, setDraftChanged] = useState(false);
   const savingDraft = useRef(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [fixtures,setFixtures] = useState('{}');
+  const [cursors,setCursors] = useState<Record<string,string|null>>({});
   const [samplePayload, setSamplePayload] = useState('{"note":"Sample event"}');
   const [runPayloadId, setRunPayloadId] = useState<string | null>(null);
   const [manualPayload, setManualPayload] = useState('{"note":"Manual run from ActionBridge UI"}');
@@ -213,7 +216,7 @@ export default function WorkflowsPage() {
     previewRequest.current += 1;
     setPreview(null); setPreviewError(null); setPreviewBusy(false);
     return () => { previewRequest.current += 1; };
-  }, [stepsJson, samplePayload, showBuilder]);
+  }, [stepsJson, samplePayload, fixtures, showBuilder]);
 
   const mayReplaceDraft = () => !savingDraft.current && (
     !showBuilder || !draftChanged || window.confirm('Discard your unsaved workflow changes?')
@@ -250,6 +253,7 @@ export default function WorkflowsPage() {
     if (!mayReplaceDraft()) return;
     setDraftChanged(false);
     setEditingId(null);
+    setFixtures('{}');
     setName('');
     setDescription('');
     setTriggerType('manual');
@@ -258,11 +262,13 @@ export default function WorkflowsPage() {
     setRetryPolicy({ maxAttempts: 3, backoffMs: 1000, backoffType: 'exponential' });
     setShowBuilder(true);
   };
-  const editWorkflow = (wf: WorkflowItem) => {
+  const editWorkflow = (wf: WorkflowItem, duplicate = false) => {
     if (!mayReplaceDraft()) return;
     setDraftChanged(false);
-    setEditingId(wf.id);
-    setName(wf.name);
+    setFixtures('{}');
+    setEditingId(duplicate ? null : wf.id);
+    setName(duplicate ? 'Copy of ' + wf.name : wf.name);
+    if (duplicate) setDraftChanged(true);
     setDescription(wf.description);
     setTriggerType(wf.triggerType as WorkflowTemplate['triggerType']);
     setTriggerConfigJson(JSON.stringify(wf.triggerConfig, null, 2));
@@ -276,6 +282,12 @@ export default function WorkflowsPage() {
     if (!mayReplaceDraft()) return;
     setDraftChanged(true);
     setEditingId(null);
+    setSamplePayload(JSON.stringify(tpl.triggerType === 'webhook_github' ? {
+      repository:{full_name:'demo/project'},issue:{number:12,title:'Review onboarding',html_url:'https://example.org/issues/12'}
+    } : {note:'Review onboarding'},null,2));
+    setFixtures(tpl.key === 'youtube-stats-to-notion' ? JSON.stringify({
+      fetch_videos:{channelTitle:'Sample channel',videos:[{title:'Demo video',viewCount:120,likeCount:8,url:'https://example.org/video'}]}
+    },null,2) : '{}');
     setRetryPolicy(tpl.retryPolicy);
     setName(tpl.name);
     setDescription(tpl.description);
@@ -293,7 +305,7 @@ export default function WorkflowsPage() {
     setPreview(null);
     try {
       const response = await apiFetch<{ steps: Array<{ id: string; name: string; status: string; detail?: unknown }> }>('/api/workflows/preview', {
-        method: 'POST', body: JSON.stringify({ steps: JSON.parse(stepsJson), payload: JSON.parse(samplePayload) }),
+        method: 'POST', body: JSON.stringify({ steps: JSON.parse(stepsJson), payload: JSON.parse(samplePayload), fixtures:JSON.parse(fixtures) }),
       });
       if (request === previewRequest.current) setPreview(response.steps);
     } catch (error) {
@@ -387,15 +399,16 @@ export default function WorkflowsPage() {
     } finally { setReconcilingId(null); }
   };
 
-  const loadRuns = useCallback(async (workflowId: string, forceOpen = true, background = false) => {
+  const loadRuns = useCallback(async (workflowId: string, forceOpen = true, background = false, before?:string, selected?:string) => {
     if (historyRequests.current.has(workflowId)) return;
     historyRequests.current.add(workflowId);
     if (forceOpen) setOpenRuns((prev) => ({ ...prev, [workflowId]: true }));
     if (!background) setHistoryLoading(prev => ({ ...prev, [workflowId]: true }));
     setHistoryErrors(prev => ({ ...prev, [workflowId]: '' }));
     try {
-      const res = await apiFetch<{ runs: WorkflowRunItem[] }>(`/api/workflows/${workflowId}/runs`);
-      setRunsByWorkflow(prev => ({ ...prev, [workflowId]: res.runs }));
+      const res = await apiFetch<{ runs: WorkflowRunItem[]; next?:string }>(`/api/workflows/${workflowId}/runs${selected?'?run='+selected:before?'?before='+before:''}`);
+      setCursors(prev=>({...prev,[workflowId]:res.next??null}));
+      setRunsByWorkflow(prev => ({ ...prev, [workflowId]: before ? [...(prev[workflowId]??[]),...res.runs] : res.runs }));
     } catch (err) {
       setHistoryErrors(prev => ({ ...prev, [workflowId]: err instanceof Error ? err.message : 'Unable to load runs.' }));
     } finally {
@@ -403,6 +416,17 @@ export default function WorkflowsPage() {
       if (!background) setHistoryLoading(prev => ({ ...prev, [workflowId]: false }));
     }
   }, []);
+
+  const openedFromHistory = useRef(false);
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    const workflow = query.get('workflow');
+    const run = query.get('run');
+    if (openedFromHistory.current || !workflow || !run || !/^[0-9a-f-]{36}$/i.test(run) || !workflows.some(w=>w.id===workflow)) return;
+    openedFromHistory.current = true;
+    void loadRuns(workflow,true,false,undefined,run).then(() => requestAnimationFrame(() =>
+      document.getElementById('run-'+run)?.scrollIntoView({block:'center'})));
+  }, [workflows,loadRuns]);
 
   const activeHistoryKey = Object.entries(runsByWorkflow)
     .filter(([id, runs]) => openRuns[id] && runs.some((run) => ['queued', 'running', 'retrying'].includes(run.status)))
@@ -535,10 +559,10 @@ export default function WorkflowsPage() {
         <div className="space-y-2.5">
           <div className="flex items-center gap-1.5 text-xs font-medium tracking-wide text-zinc-500 uppercase dark:text-zinc-400">
             <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
-            Starter Templates
+            Starter Templates {templates.length>2 && <button type="button" className="underline" onClick={()=>setExpandedTemplates(v=>!v)}>{expandedTemplates?"Show fewer":"View all "+templates.length}</button>}
           </div>
           <div className="grid gap-3 md:grid-cols-2">
-            {templates.map((tpl) => (
+            {templates.slice(0, expandedTemplates ? templates.length : 2).map((tpl) => (
               <div
                 key={tpl.key}
                 className="flex items-center justify-between gap-4 rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs transition hover:border-indigo-300 dark:border-zinc-800 dark:bg-zinc-900/60 dark:hover:border-indigo-500/40"
@@ -678,8 +702,11 @@ export default function WorkflowsPage() {
           </div>
 
           <section className="ab-panel space-y-3 p-4" aria-label="Workflow preview">
-            <div><h3 className="text-sm font-semibold">Test without executing</h3><p className="text-xs text-zinc-500">Evaluate transforms and conditions with sample data. Preview stops at the first reachable provider action. No provider calls or saved runs.</p></div>
+            <div><h3 className="text-sm font-semibold">Test without executing</h3><p className="text-xs text-zinc-500">Evaluate transforms and conditions with sample data. Sample read results let you preview downstream mappings. Preview stops at writes or reads without samples. No provider calls or saved runs.</p></div>
             <label className="block text-xs font-medium">Sample trigger payload<textarea rows={3} id="workflow-preview-payload" value={samplePayload} onChange={(event) => setSamplePayload(event.target.value)} className="mt-1 w-full rounded-lg border border-zinc-300 bg-zinc-950 p-3 font-mono text-xs text-zinc-100 dark:border-zinc-700" /></label>
+            <details><summary className="cursor-pointer text-sm">Sample read results · preview only</summary>
+              <label className="block text-xs">JSON keyed by read step ID<textarea rows={5} className="mt-2 block w-full rounded-lg bg-zinc-950 p-3 font-mono text-white" value={fixtures} onChange={e=>setFixtures(e.target.value)} /></label>
+            </details>
             <button type="button" disabled={previewBusy} onClick={() => void previewWorkflow()} className="rounded-lg bg-zinc-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900">{previewBusy ? 'Previewing…' : 'Preview workflow'}</button>
             {previewError && <p role="alert" className="text-sm text-rose-600 dark:text-rose-300">{previewError}</p>}
             {preview && <div className="space-y-2" aria-live="polite"><p className="text-xs font-medium">Preview results · no provider calls</p>{preview.map((step) => <div key={step.id} className="rounded-lg border border-zinc-200 p-3 dark:border-zinc-800"><div className="flex flex-wrap justify-between gap-2 text-xs"><span className="font-semibold">{step.name}</span><span className="font-mono">{step.status.replaceAll('_', ' ')}</span></div>{step.detail !== undefined && <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(step.detail, null, 2)}</pre>}</div>)}</div>}
@@ -781,6 +808,7 @@ export default function WorkflowsPage() {
 
                   <div className="flex flex-wrap gap-2">
                     <button type="button" onClick={() => editWorkflow(wf)} className="rounded-xl border border-zinc-200 px-3 py-1.5 text-xs font-medium hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800" aria-label={'Edit ' + wf.name}>Edit</button>
+                    <button type="button" onClick={() => editWorkflow(wf, true)} className="rounded-xl border border-zinc-200 px-3 py-1.5 text-xs font-medium hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800" aria-label={'Duplicate ' + wf.name}>Duplicate</button>
                     <button
                       type="button"
                       disabled={runningId !== null || wf.paused || !wf.enabled}
@@ -861,6 +889,7 @@ export default function WorkflowsPage() {
                       </div>
                       <button type="button" className="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs dark:border-zinc-700" disabled={historyLoading[wf.id]} onClick={() => void loadRuns(wf.id, false)}>Refresh runs</button>
                     </div>
+                    {cursors[wf.id] && <button type="button" className="ab-secondary-button" disabled={historyLoading[wf.id]} onClick={()=>void loadRuns(wf.id,false,false,cursors[wf.id]!)}>Load older runs</button>}
                     {historyErrors[wf.id] && <p role="alert" className="text-xs text-rose-600 dark:text-rose-300">{historyErrors[wf.id]}{runs ? ' Showing the last loaded history.' : ' Use Refresh runs to retry.'}</p>}
                     {historyLoading[wf.id] && <p role="status" className="text-xs text-[var(--ab-muted-text)]">Loading execution history…</p>}
                     {runs && runs.length === 0 && !historyErrors[wf.id] && !historyLoading[wf.id] ? (
@@ -870,7 +899,7 @@ export default function WorkflowsPage() {
                         const isSuccess = run.status === 'succeeded';
                         return (
                           <div
-                            key={run.id}
+                            key={run.id} id={'run-'+run.id}
                             className="rounded-xl border border-zinc-200 bg-zinc-50/90 p-3.5 text-xs dark:border-zinc-800 dark:bg-zinc-950"
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">

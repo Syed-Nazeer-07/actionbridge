@@ -22,11 +22,11 @@ interface ApprovalItem {
 }
 
 interface WorkflowApprovalItem {
-  id:string;runId:string;workflowId:string;workflowName:string;stepId:string;
+  decidedAt?:string;stepStatus?:string;id:string;runId:string;workflowId:string;workflowName:string;stepId:string;
   summary:string|null;argumentsPreview:Record<string,unknown>;expiresAt:string;
 }
 
-const STATUS_OPTIONS = ['pending', 'approved', 'consumed', 'denied', 'expired', 'all'] as const;
+const STATUS_OPTIONS = ['pending', 'approved', 'consumed', 'denied', 'expired', 'all', 'history'] as const;
 
 const STATUS_BADGE: Record<string, string> = {
   pending: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/25',
@@ -57,11 +57,12 @@ function formatTimeRemaining(expiresAt: string, nowMs: number): { label: string;
   return { label: `${secs}s left`, urgent: true };
 }
 
+type PageCursor = { actionCursor: string; workflowCursor: string };
 export default function ApprovalsPage() {
   const { toast } = useToast();
   const [statusFilter, setStatusFilter] = useState<string>('pending');
   const [snapshot, saveSnapshot] = useWorkspaceSnapshot<ApprovalItem[]>(`approvals:${statusFilter}`);
-  const [result, setResult] = useState<{ status: string; approvals: ApprovalItem[]; workflowApprovals:WorkflowApprovalItem[] } | null>(null);
+  const [result, setResult] = useState<{ status: string; approvals: ApprovalItem[]; workflowApprovals:WorkflowApprovalItem[]; next?: PageCursor | null } | null>(null);
   const currentApprovals = result?.status === statusFilter ? result.approvals : snapshot;
   const approvals = currentApprovals ?? [];
   const workflowApprovals = result?.status===statusFilter ? result.workflowApprovals : [];
@@ -80,7 +81,7 @@ export default function ApprovalsPage() {
 
   const visibleWorkflow = workflowApprovals.filter(item=>[item.workflowName,item.stepId,item.runId,item.summary??''].some(value=>value.toLowerCase().includes(query.trim().toLowerCase())));
 
-  const loadApprovals = useCallback(async (isRefresh = false) => {
+  const loadApprovals = useCallback(async (isRefresh = false, cursor?: PageCursor) => {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
@@ -88,11 +89,18 @@ export default function ApprovalsPage() {
     setLoading(!isRefresh);
     setError(null);
     try {
-      const res = await apiFetch<{ approvals: ApprovalItem[]; workflowApprovals:WorkflowApprovalItem[] }>(
-        `/api/approvals?status=${encodeURIComponent(statusFilter)}`, { signal: controller.signal }
+      const params = new URLSearchParams({ status: statusFilter, ...cursor });
+      if (query.trim()) params.set('q',query.trim());
+      const res = await apiFetch<{ approvals: ApprovalItem[]; workflowApprovals:WorkflowApprovalItem[]; next?: PageCursor | null }>(
+        `/api/approvals?${params}`, { signal: controller.signal }
       );
       if (!controller.signal.aborted) {
-        setResult({ status: statusFilter, approvals: res.approvals, workflowApprovals:res.workflowApprovals??[] });
+        setResult(previous => ({
+          status: statusFilter, next: res.next,
+          approvals: [...(cursor ? previous?.approvals ?? [] : []), ...res.approvals],
+          workflowApprovals: [...(cursor ? previous?.workflowApprovals ?? [] : []), ...(res.workflowApprovals ?? [])],
+        }));
+        if (!cursor && !query.trim())
         saveSnapshot(res.approvals);
       }
     } catch (err) {
@@ -103,11 +111,11 @@ export default function ApprovalsPage() {
         setRefreshing(false);
       }
     }
-  }, [saveSnapshot, statusFilter]);
+  }, [saveSnapshot, statusFilter, query]);
 
   useEffect(() => {
-    void loadApprovals();
-    return () => request.current?.abort();
+    const timer = setTimeout(() => void loadApprovals(), query ? 250 : 0);
+    return () => { clearTimeout(timer); request.current?.abort(); };
   }, [loadApprovals]);
 
   const hasPending = useMemo(() => workflowApprovals.length>0 || approvals.some((a) => a.status === 'pending' || a.status === 'approved'), [approvals,workflowApprovals]);
@@ -198,7 +206,7 @@ export default function ApprovalsPage() {
                     : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800'
                 }`}
               >
-                {s === 'denied' ? 'Rejected' : s}
+                {s === 'history' ? 'Workflow history' : s === 'denied' ? 'Rejected' : s}
               </button>
             ))}
           </div>
@@ -225,8 +233,10 @@ export default function ApprovalsPage() {
       )}
 
       <section className="ab-panel flex flex-wrap items-center justify-between gap-3 p-4">
-        <div><p className="ab-eyebrow">Review queue</p><p className="mt-1 text-sm font-semibold">{currentApprovals ? `${approvals.length + workflowApprovals.length} loaded · ${visible.length + visibleWorkflow.length} matching` : '—'}</p><p className="text-xs text-zinc-500">Up to 100 agent requests in the selected status and 100 pending workflow writes.</p></div>
-        <label className="w-full text-xs font-medium sm:w-72">Search loaded approvals<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tool, workflow or request ID" className="mt-1 w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700" /></label>
+        <div><p className="ab-eyebrow">Review queue</p><p className="mt-1 text-sm font-semibold">{currentApprovals ? `${approvals.length + workflowApprovals.length} loaded · ${visible.length + visibleWorkflow.length} matching` : '—'}</p><p className="text-xs text-zinc-500">Search across all pages in the selected status.</p></div>
+        <label className="w-full text-xs font-medium sm:w-72">Search approvals<input maxLength={160} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tool, workflow or request ID" className="mt-1 w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700" /></label>
+        {result?.status === statusFilter && result.next && <button type="button" disabled={loading || refreshing}
+          onClick={() => void loadApprovals(true, result.next ?? undefined)} className="ab-btn-secondary">Load more approvals</button>}
       </section>
       {showWorkflowApprovals && visibleWorkflow.length>0 && <section className="space-y-3">
         <h2 className="text-base font-semibold">Paused workflow writes</h2>
@@ -245,10 +255,20 @@ export default function ApprovalsPage() {
           </article>;
         })}
       </section>}
-      {visibleWorkflow.length>0 && <h2 className="text-base font-semibold">Agent action requests</h2>}
+      {statusFilter==='history' && <section className="space-y-3">
+        <h2 className="text-base font-semibold">Workflow decisions</h2>
+        {!loading && !error && !visibleWorkflow.length && <p>No matching workflow decisions.</p>}
+        {visibleWorkflow.map(item=><article className="ab-panel space-y-2 p-4" key={item.id}>
+          <strong>{item.workflowName} · {item.stepId}</strong>
+          <p>{item.stepStatus==='approval_denied' ? 'Denied' : item.stepStatus==='approval_expired' ? 'Expired' : 'Approved'} · {item.decidedAt && new Date(item.decidedAt).toLocaleString()}</p>
+          <p>{item.summary}</p>
+          <a className="underline" href={`/workflows?workflow=${item.workflowId}&run=${item.runId}`}>View run {item.runId}</a>
+        </article>)}
+      </section>}
+      {showWorkflowApprovals && visibleWorkflow.length>0 && <h2 className="text-base font-semibold">Agent action requests</h2>}
       {loading && !currentApprovals ? (
         <PageSkeleton rows={3} />
-      ) : error && !currentApprovals ? null : visible.length === 0 ? (
+      ) : statusFilter==='history' || (error && !currentApprovals) ? null : visible.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-zinc-300 bg-white/80 p-12 text-center dark:border-zinc-800 dark:bg-zinc-900/40">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
             <ShieldCheck className="h-6 w-6" />

@@ -7,6 +7,7 @@ export const PROVIDER_IDS = [
   'discord',
   'todoist',
   'google-drive',
+  'vercel','netlify','railway','linear','trello','jira','gmail','outlook',
 ] as const;
 
 export type ProviderId = (typeof PROVIDER_IDS)[number];

@@ -33,5 +33,6 @@ export interface ApiContext {
     maxAttempts?: number;
     backoffMs?: number;
   }) => Promise<void>;
+  automationHealth: () => Promise<'local' | 'healthy' | 'offline' | 'delayed'>;
   checkQueueHealth: () => Promise<QueueCheckResult>;
 }

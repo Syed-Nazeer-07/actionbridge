@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { actionApprovals } from '@actionbridge/db';
+import { actionApprovals, cleanupExpired, idempotencyKeys } from '@actionbridge/db';
 import { createTestServer, registerTestUser } from './helpers.js';
 
 describe('Approval lifecycle transitions', () => {
@@ -42,6 +42,33 @@ describe('Approval lifecycle transitions', () => {
       ]);
       expect(Number(revoke.status === 200) + consume.length).toBe(1);
       expect((await read(live.id)).status).toBe(revoke.status === 200 ? 'denied' : 'consumed');
+      const db = bundle.dbHandle.db;
+      await db.insert(actionApprovals).values(Array.from({length:125}, (_, i) => ({
+        userId:owner.userId, provider:'slack' as const, toolName:'slack_send_message', riskLevel:'write' as const,
+        argumentsHash:'test', summary:i ? 'ordinary' : 'Oldest %_ decision', requestedBySource:'explorer' as const,
+        expiresAt:new Date(Date.now()+60000), createdAt:new Date(1700000000000 + (i ? 1 : 0)),
+      })));
+      const list = async (params:string, user=owner) => (await fetch(bundle.baseUrl+'/api/approvals?status=pending&'+params,
+        {headers:{Cookie:user.cookie}})).json();
+      const metrics = await (await fetch(bundle.baseUrl+'/metrics')).text();
+      expect(metrics).toContain('actionbridge_pending_approvals 125');
+      expect(metrics).not.toContain(owner.userId);
+      const first = await list('');
+      expect(first.approvals).toHaveLength(100);
+      const last = await list(new URLSearchParams(first.next).toString());
+      expect(last.approvals).toHaveLength(25);
+      expect(last.next).toBeNull();
+      expect(new Set([...first.approvals,...last.approvals].map(row=>row.id)).size).toBe(125);
+      expect((await list('q=%25_')).approvals).toEqual(last.approvals.slice(-1));
+      expect((await list('q=oldest', other)).approvals).toHaveLength(0);
+      await db.insert(idempotencyKeys).values([102,200,200,200].map((responseStatus,i)=>({
+        userId:owner.userId,toolName:'test',keyHash:String(i),requestHash:'test',responseStatus,responsePayload:{},
+        expiresAt:new Date(Date.now()+(i===3?60000:-60000)),
+      })));
+      expect((await cleanupExpired(db)).completedReplays).toBe(2);
+      expect((await cleanupExpired(db,true,1)).completedReplays).toBe(1);
+      expect((await cleanupExpired(db,true)).completedReplays).toBe(1);
+      expect((await db.select().from(idempotencyKeys)).map(row=>row.responseStatus).sort()).toEqual([102,200]);
     } finally { await bundle.close(); }
   });
 });

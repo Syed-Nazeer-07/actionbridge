@@ -12,6 +12,7 @@ interface DispatchQueue {
 // The committed run row is the durable dispatch record. Stable BullMQ job IDs
 // make repeated submission safe even across multiple worker processes.
 export class DurableWorkflowDispatcher {
+  lastSweepAt = 0;
   private timer: NodeJS.Timeout | null = null;
   private sweep: Promise<number> | null = null;
   private cursor: string | undefined;
@@ -108,6 +109,7 @@ export class DurableWorkflowDispatcher {
         this.logger.warn({ runId: run.id }, 'Workflow dispatch deferred');
       }
     }
+    this.lastSweepAt = Date.now();
     return count;
   }
 }
