@@ -7,11 +7,13 @@ import { createTestServer, registerTestUser } from './helpers.js';
 
 describe('Workflow per-run write approval',()=>{
   it('pauses before each write, authorizes exactly once, resumes without repeating completed steps and fails closed',async()=>{
+    let loseResponse = false;
     const posts:Array<{channel:string;text:string}>=[];
     const bundle=await createTestServer({fetchImpl:async(input,init)=>{
       if(String(input)!=='https://slack.com/api/chat.postMessage') return new Response('Unknown test upstream',{status:404});
       const body=JSON.parse(String(init?.body??'{}')) as {channel:string;text:string};
       posts.push(body);
+      if (loseResponse) throw new TypeError('lost response');
       return Response.json({ok:true,channel:body.channel,ts:'1700001234.0001',message:{text:body.text}});
     }});
     try {
@@ -84,14 +86,25 @@ describe('Workflow per-run write approval',()=>{
       expect((await read(declined.run.id)).status).toBe('failed');
       const expired=await start();
       await bundle.dbHandle.db.update(workflowStepRuns).set({approvalExpiresAt:new Date(Date.now()-1000)}).where(eq(workflowStepRuns.workflowRunId,expired.run.id));
-      expect((await decide(expired.run.id,'first','approve')).status).toBe(200);
+      // The timer can win the race against the decision.
+      expect([200, 409]).toContain((await decide(expired.run.id,'first','approve')).status);
       expect((await read(expired.run.id)).status).toBe('failed');
+      const unattended = await start();
+      await bundle.dbHandle.db.update(workflowStepRuns).set({ approvalExpiresAt: new Date(0) })
+        .where(eq(workflowStepRuns.workflowRunId, unattended.run.id));
+      await expect.poll(async () => (await read(unattended.run.id)).status, { timeout: 10000 }).toBe('failed');
+      expect((await decide(unattended.run.id,'first','approve')).status).toBe(409);
+      loseResponse = true;
+      const uncertain = await start();
+      expect((await decide(uncertain.run.id, 'first', 'approve')).status).toBe(200);
+      expect((await read(uncertain.run.id)).status).toBe('needs_review');
+      expect((await decide(uncertain.run.id, 'first', 'approve')).status).toBe(409);
       const changed=await start();
       const updated=await fetch(base+'/api/workflows/'+workflow.id,{method:'PATCH',headers:headers(),body:JSON.stringify({steps:[...steps.slice(0,2),action('second','changed')]})});
       expect(updated.status).toBe(200);
       expect((await decide(changed.run.id,'first','approve')).status).toBe(200);
       expect((await read(changed.run.id)).status).toBe('failed');
-      expect(posts).toHaveLength(2);
+      expect(posts).toHaveLength(3);
     } finally {await bundle.close();}
   });
 });

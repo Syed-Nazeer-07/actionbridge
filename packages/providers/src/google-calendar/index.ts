@@ -617,7 +617,6 @@ export class GoogleCalendarAdapter implements ProviderAdapter {
           method: 'PATCH',
           headers: { Authorization: `Bearer ${ctx.credentials.accessToken}` },
           body,
-          idempotentRequest: true,
           fetchImpl: ctx.fetchImpl,
         });
 
@@ -655,7 +654,6 @@ export class GoogleCalendarAdapter implements ProviderAdapter {
           url: `${GCAL_API_BASE}/calendars/${encodeURIComponent(input.calendarId)}/events/${encodeURIComponent(input.eventId)}`,
           method: 'DELETE',
           headers: { Authorization: `Bearer ${ctx.credentials.accessToken}` },
-          idempotentRequest: true,
           fetchImpl: ctx.fetchImpl,
         });
 

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq, gt } from 'drizzle-orm';
+import { and, eq, gt, lte } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   actionApprovals,
@@ -43,6 +43,8 @@ export interface ExecuteToolParams {
   correlationId?: string;
   skipApprovalGate?: boolean;
   workflowWriteAuthorized?: boolean;
+  /** Internal only. The caller must stop automatic retries past this boundary. */
+  onWriteBoundary?: () => void;
 }
 
 export interface ExecuteToolResult {
@@ -197,6 +199,7 @@ export class ToolExecutionEngine {
       });
     };
 
+    let dispatchedWrite = false;
     try {
       // 1. Resolve endpoint & policy
       let endpoint: typeof mcpEndpoints.$inferSelect | undefined;
@@ -513,59 +516,72 @@ export class ToolExecutionEngine {
         }
       }
 
-      // 8. Idempotency check (after approval validation, before upstream mutation)
-      let keyHash: string | undefined;
-      if (idempotencyKeyRaw) {
-        keyHash = hashToken(idempotencyKeyRaw);
-        const [cached] = await this.db
-          .select()
-          .from(idempotencyKeys)
-          .where(
-            and(
-              eq(idempotencyKeys.userId, params.userId),
-              eq(idempotencyKeys.toolName, tool.name),
-              eq(idempotencyKeys.keyHash, keyHash),
-              gt(idempotencyKeys.expiresAt, new Date())
-            )
-          )
-          .limit(1);
-
-        if (cached) {
-          if (cached.requestHash !== argsHash) {
-            throw new AppError({
-              code: 'IDEMPOTENCY_CONFLICT',
-              statusCode: 409,
-              safeMessage:
-                'Idempotency key was already used with different request arguments.',
-            });
-          }
-
-          await writeLog({
-            status: 'success',
-            approvalId: consumedApprovalId,
-            responseSummary: { idempotentReplay: true },
-          });
-
-          return {
-            ok: true,
-            toolName: tool.name,
-            provider: tool.provider,
-            durationMs: Math.max(0, Date.now() - startedAt),
-            data: cached.responsePayload,
-            approvalId: consumedApprovalId,
-            idempotentReplay: true,
-            correlationId,
+      // Check permissions and approvals before any replay. Preserve legacy successful
+      // rows, but bind new results to the connection as well as the arguments.
+      const mutation = tool.actionType !== 'read';
+      const fingerprint = hashArguments({ argsHash, connectionId: connection.id, account: connection.externalAccountId });
+      const keyHash = idempotencyKeyRaw ? hashToken(idempotencyKeyRaw) : undefined;
+      const key = { userId: params.userId, toolName: tool.name, keyHash: keyHash ?? '' };
+      const keys = idempotencyKeys;
+      const target = [keys.userId, keys.toolName, keys.keyHash];
+      const now = new Date();
+      const replaceable = and(eq(keys.responseStatus, 200), lte(keys.expiresAt, now));
+      const ttl = 24 * 60 * 60_000;
+      // Refresh before reserving so a failed token refresh cannot strand a write.
+      const credentials = await this.tokenManager.getValidCredentials(this.db, adapter, connection);
+      let claimId: string | undefined;
+      if (keyHash) {
+        if (mutation) {
+          // 102 = in progress or interrupted. Never release it on a timer.
+          // A fresh UUID fences late completions when a completed key is reused.
+          const claim = {
+            ...key, id: randomUUID(), requestHash: fingerprint, responseStatus: 102,
+            responsePayload: {}, createdAt: now, expiresAt: new Date(now.getTime() + ttl),
           };
+          const [owned] = await this.db.insert(keys).values(claim)
+            .onConflictDoUpdate({ target, set: claim, setWhere: replaceable })
+            .returning({ id: keys.id });
+          claimId = owned?.id;
+        }
+        if (!claimId) {
+          const [cached] = await this.db.select().from(keys).where(and(
+            eq(keys.userId, key.userId), eq(keys.toolName, key.toolName), eq(keys.keyHash, keyHash),
+          )).limit(1);
+          if (mutation && (!cached || cached.responseStatus !== 200)) {
+            params.onWriteBoundary?.();
+            throw new AppError({ code: 'IDEMPOTENCY_CONFLICT', statusCode: 409,
+              safeMessage: 'Write already in progress or unresolved. Review provider activity before retrying.' });
+          }
+          if (cached && (mutation || cached.expiresAt > now)) {
+            if (cached.requestHash !== fingerprint && cached.requestHash !== argsHash) {
+              throw new AppError({ code: 'IDEMPOTENCY_CONFLICT', statusCode: 409,
+                safeMessage: 'Idempotency key already used with different arguments or connection.' });
+            }
+            if (mutation) params.onWriteBoundary?.();
+            await writeLog({
+              status: 'success',
+              approvalId: consumedApprovalId,
+              responseSummary: { idempotentReplay: true },
+            });
+
+            return {
+              ok: true,
+              toolName: tool.name,
+              provider: tool.provider,
+              durationMs: Math.max(0, Date.now() - startedAt),
+              data: cached.responsePayload,
+              approvalId: consumedApprovalId,
+              idempotentReplay: true,
+              correlationId,
+            };
+          }
         }
       }
 
-      // 9. Obtain valid/refreshed downstream provider credentials & execute
-      const credentials = await this.tokenManager.getValidCredentials(
-        this.db,
-        adapter,
-        connection
-      );
-
+      if (mutation) {
+        dispatchedWrite = true;
+        params.onWriteBoundary?.();
+      }
       const data = await tool.execute(validatedArgs, {
         userId: params.userId,
         connectionId: connection.id,
@@ -580,18 +596,19 @@ export class ToolExecutionEngine {
           typeof data === 'object' && data !== null && !Array.isArray(data)
             ? (data as Record<string, unknown>)
             : { result: data };
-        await this.db
-          .insert(idempotencyKeys)
-          .values({
-            userId: params.userId,
-            toolName: tool.name,
-            keyHash,
-            requestHash: argsHash,
-            responseStatus: 200,
-            responsePayload: storedPayload,
-            expiresAt: new Date(Date.now() + 24 * 60 * 60_000),
-          })
-          .onConflictDoNothing();
+        const completed = {
+          responseStatus: 200, responsePayload: storedPayload, requestHash: fingerprint,
+          expiresAt: new Date(Date.now() + ttl),
+        };
+        if (claimId) {
+          const [saved] = await this.db.update(keys).set(completed)
+            .where(and(eq(keys.id, claimId), eq(keys.responseStatus, 102))).returning({ id: keys.id });
+          if (!saved) throw new AppError({ code: 'IDEMPOTENCY_CONFLICT', statusCode: 409,
+            safeMessage: 'Could not confirm write receipt. Review provider activity.' });
+        } else {
+          await this.db.insert(keys).values({ ...key, ...completed })
+            .onConflictDoUpdate({ target, set: completed, setWhere: replaceable });
+        }
       }
 
       await writeLog({
@@ -638,6 +655,13 @@ export class ToolExecutionEngine {
         internalErrorDetails: appErr.internalDetails ?? appErr.message,
       }).catch(() => undefined);
 
+      if (dispatchedWrite && (appErr.retryable || appErr.statusCode >= 500)) {
+        throw new AppError({
+          code: appErr.code, statusCode: appErr.statusCode,
+          safeMessage: 'Write outcome uncertain. Check provider activity before submitting another write.',
+          metadata: { needsReview: true, correlationId },
+        });
+      }
       throw appErr;
     }
   }

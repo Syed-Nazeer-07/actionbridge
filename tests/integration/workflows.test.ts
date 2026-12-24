@@ -488,7 +488,7 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
     }
   });
 
-  it('executes Workflow 2 (YouTube -> Notion) with transient step failure, automatic retry, and step idempotency (does not re-run step 1)', async () => {
+  it.each(['lost response', '503', 'read retry'])('handles YouTube → Notion: %s', async scenario => {
     let youtubeChannelsCallCount = 0;
     let notionCreateAttempt = 0;
 
@@ -497,6 +497,7 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
 
       if (url.startsWith('https://www.googleapis.com/youtube/v3/channels')) {
         youtubeChannelsCallCount += 1;
+        if (scenario === 'read retry' && youtubeChannelsCallCount <= 3) return Response.json({}, {status:503});
         return new Response(
           JSON.stringify({
             items: [
@@ -535,9 +536,8 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
 
       if (url === 'https://api.notion.com/v1/pages') {
         notionCreateAttempt += 1;
-        // Inject 503 failure on first attempt (and http-client retries inside + workflow retry)
-        // Return 500 on first 2 fetch attempts (http-client does not retry POST when idempotentRequest is false!)
-        if (notionCreateAttempt === 1) {
+        if (scenario === 'lost response') throw new TypeError('connection reset after accept');
+        if (scenario === '503' && notionCreateAttempt === 1) {
           return new Response(JSON.stringify({ message: 'Notion temporarily unavailable' }), {
             status: 503,
             headers: { 'Content-Type': 'application/json' },
@@ -662,14 +662,14 @@ describe('Workflow Automation Engine, Verified Webhooks & Step-Level Idempotent 
         steps: Array<{ stepId: string; status: string; attempt: number }>;
       };
 
-      expect(runData.run.status).toBe('succeeded');
-      expect(runData.run.attempt).toBe(2); // Attempt 1 failed at Notion step; Attempt 2 succeeded!
-      expect(youtubeChannelsCallCount).toBe(1); // Step 1 was NOT re-executed on retry!
-      expect(notionCreateAttempt).toBe(2);
-
+      const recovered = scenario === 'read retry';
+      expect(runData.run.status).toBe(recovered ? 'succeeded' : 'needs_review');
+      expect(runData.run.attempt).toBe(recovered ? 2 : 1);
+      expect(youtubeChannelsCallCount).toBe(recovered ? 4 : 1);
+      expect(notionCreateAttempt).toBe(1);
       const stepMap = new Map(runData.steps.map((s) => [s.stepId, s]));
-      expect(stepMap.get('fetch_yt')?.attempt).toBe(1);
-      expect(stepMap.get('save_notion')?.attempt).toBe(2);
+      expect(stepMap.get('fetch_yt')?.attempt).toBe(recovered ? 2 : 1);
+      expect(stepMap.get('save_notion')?.attempt).toBe(1);
       expect(stepMap.get('unwanted_write')?.status).toBe('skipped');
     } finally {
       await bundle.close();

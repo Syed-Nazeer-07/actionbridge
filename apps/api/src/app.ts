@@ -8,7 +8,7 @@ import { createDatabase, runMigrations, type DatabaseHandle } from '@actionbridg
 import { ToolExecutionEngine } from '@actionbridge/mcp-server/execution-engine';
 import { createDefaultProviderRegistry, TokenManager } from '@actionbridge/providers';
 import { AppError, parseKeyringFromEnv, toSafeErrorPayload } from '@actionbridge/shared';
-import { WorkflowEngine } from '@actionbridge/workflows';
+import { expirePendingApprovals, WorkflowEngine } from '@actionbridge/workflows';
 import { getAllowedOrigins } from './auth.js';
 import type { ApiContext, QueueCheckResult } from './context.js';
 import { MetricsCollector } from './metrics.js';
@@ -269,6 +269,20 @@ export async function createApiServer(
     }
     return reply.code(safe.statusCode).send(safe.body);
   });
+
+  if (queueDriver === 'memory') {
+    let sweep: Promise<void> | undefined;
+    const timer = setInterval(() => {
+      sweep ??= expirePendingApprovals(ctx.db)
+        .catch(() => { app.log.warn('Workflow approval expiry deferred'); })
+        .finally(() => { sweep = undefined; });
+    }, 5000);
+    timer.unref();
+    app.addHook('onClose', async () => {
+      clearInterval(timer);
+      await sweep;
+    });
+  }
 
   await registerHealthRoutes(app, ctx);
   await registerAuthRoutes(app, ctx);

@@ -274,6 +274,7 @@ export class WorkflowEngine {
       };
 
       let approvedWriteStarted = false;
+      let writeMayHaveExecuted = false;
       try {
         if (step.type === 'transform') {
           const resolved = resolveTemplateValue(step.outputTemplate, context) as Record<
@@ -392,6 +393,7 @@ export class WorkflowEngine {
           },
           source: 'workflow',
           workflowRunId: run.id,
+          onWriteBoundary: () => { writeMayHaveExecuted = true; },
           workflowWriteAuthorized: step.allowAutomatedWrite === true || approvedWriteStarted,
         });
 
@@ -414,7 +416,8 @@ export class WorkflowEngine {
       } catch (err) {
         const message = err instanceof AppError ? err.safeMessage : err instanceof Error ? err.message : String(err);
         const retryable = err instanceof AppError ? err.retryable : true;
-        const canRetry = !approvedWriteStarted && retryable && nextAttempt < maxAttempts;
+        const review = approvedWriteStarted || writeMayHaveExecuted;
+        const canRetry = !review && retryable && nextAttempt < maxAttempts;
 
         await this.upsertStepRun({
           workflowRunId: run.id,
@@ -429,13 +432,13 @@ export class WorkflowEngine {
           durationMs: Date.now() - stepStarted,
         });
 
-        const finalStatus = approvedWriteStarted ? 'needs_review' : canRetry ? 'retrying' : 'failed';
+        const finalStatus = review ? 'needs_review' : canRetry ? 'retrying' : 'failed';
         await this.db
           .update(workflowRuns)
           .set({
             status: finalStatus,
             finishedAt: finalStatus === 'retrying' ? null : new Date(),
-            errorMessage: approvedWriteStarted ? 'Approved write was interrupted or failed after authorization. Review provider effects before starting a new run.' : message,
+            errorMessage: review ? 'Write outcome requires verification. Review provider effects before starting a new run.' : message,
           })
           .where(and(eq(workflowRuns.id, run.id), eq(workflowRuns.status, 'running'), eq(workflowRuns.attempt, nextAttempt)));
 

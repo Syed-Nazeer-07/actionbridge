@@ -60,6 +60,16 @@ describe('Durable workflow execution with real PostgreSQL and Redis', () => {
       expect(steps).toHaveLength(1);
       expect(steps[0]?.status).toBe('succeeded');
       expect(steps[0]?.attempt).toBe(1);
+
+      // Model a worker lost after claiming a run, with no surviving Redis job.
+      const stale = new Date(Date.now() - 20 * 60_000);
+      await bundle.dbHandle.db.update(workflowRuns).set({
+        status: 'running', heartbeatAt: stale, startedAt: stale, finishedAt: null, dispatchGeneration: 1,
+      }).where(eq(workflowRuns.id, run.id));
+      await dispatcher.dispatchPending();
+      expect((await readRun())?.status).toBe('needs_review');
+      expect((await bundle.server.ctx.workflowEngine.executeRun(run.id, 1)).status).toBe('needs_review');
+      expect((await readRun())?.attempt).toBe(1);
     } finally {
       await dispatcher.stop();
       await queue.close();

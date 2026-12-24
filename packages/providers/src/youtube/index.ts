@@ -1025,7 +1025,6 @@ export class YouTubeAdapter implements ProviderAdapter {
           method: 'PUT',
           headers: { Authorization: `Bearer ${ctx.credentials.accessToken}` },
           body: payload,
-          idempotentRequest: true,
           fetchImpl: ctx.fetchImpl,
         });
 

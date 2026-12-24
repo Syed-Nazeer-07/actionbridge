@@ -1,5 +1,6 @@
 import { and, asc, eq, gt, inArray, isNull, lt, or } from 'drizzle-orm';
-import { workflowRuns, workflowStepRuns, workflows, type AppDatabase } from '@actionbridge/db';
+import { workflowRuns, workflows, type AppDatabase } from '@actionbridge/db';
+import { expirePendingApprovals } from '@actionbridge/workflows';
 import type { Logger } from 'pino';
 import type { WorkflowJobPayload } from './queue.js';
 
@@ -67,23 +68,9 @@ export class DurableWorkflowDispatcher {
     }
   }
 
-  private async expirePendingApprovals():Promise<void> {
-    const now = new Date();
-    const expired = await this.db.select({runId:workflowRuns.id,stepId:workflowStepRuns.id}).from(workflowRuns)
-      .innerJoin(workflowStepRuns,eq(workflowStepRuns.workflowRunId,workflowRuns.id))
-      .where(and(eq(workflowRuns.status,'awaiting_approval'),eq(workflowStepRuns.status,'awaiting_approval'),lt(workflowStepRuns.approvalExpiresAt,now))).limit(100);
-    for (const row of expired) await this.db.transaction(async tx=>{
-      const [run]=await tx.select({id:workflowRuns.id,status:workflowRuns.status}).from(workflowRuns).where(eq(workflowRuns.id,row.runId)).for('update').limit(1);
-      if (!run || run.status!=='awaiting_approval') return;
-      const [step]=await tx.update(workflowStepRuns).set({status:'approval_expired',approvalDecidedAt:now,finishedAt:now,errorMessage:'Workflow approval expired.'})
-        .where(and(eq(workflowStepRuns.id,row.stepId),eq(workflowStepRuns.status,'awaiting_approval'),lt(workflowStepRuns.approvalExpiresAt,now))).returning({id:workflowStepRuns.id});
-      if (step) await tx.update(workflowRuns).set({status:'failed',finishedAt:now,errorMessage:'Workflow approval expired.'}).where(eq(workflowRuns.id,run.id));
-    });
-  }
-
   private async scan(): Promise<number> {
     await this.quarantineInterrupted();
-    await this.expirePendingApprovals();
+    await expirePendingApprovals(this.db);
     const candidates = await this.db.select({ run: workflowRuns, policy: workflows.retryPolicy })
       .from(workflowRuns)
       .innerJoin(workflows, and(eq(workflowRuns.workflowId, workflows.id), eq(workflowRuns.userId, workflows.userId)))

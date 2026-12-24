@@ -632,7 +632,6 @@ export class NotionAdapter implements ProviderAdapter {
           method: 'PATCH',
           headers: notionHeaders(ctx.credentials.accessToken),
           body,
-          idempotentRequest: true,
           fetchImpl: ctx.fetchImpl,
         });
 
