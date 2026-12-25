@@ -59,8 +59,8 @@ function ConsentBody() {
   }
 
   return (
-    <div className="bg-grid-subtle flex min-h-screen items-center justify-center bg-zinc-50 px-4 dark:bg-[#09090b]">
-      <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-[#111114]">
+    <div className="bg-grid-subtle flex min-h-screen items-center justify-center bg-zinc-50 px-4 dark:bg-zinc-950">
+      <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-zinc-900">
         <div className="h-1 w-full bg-zinc-700" />
         <div className="p-8">
           <div className="flex items-center gap-3">

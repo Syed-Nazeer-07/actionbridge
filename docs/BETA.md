@@ -9,7 +9,7 @@ Record the commit, date, deployment revisions for API, web and worker, client ve
 | GitHub | Fine-grained token scoped to a disposable repo, metadata read | Check identity, list repositories | Separate grant for issues, close test issue | Pending |
 | Slack | Bot OAuth with channels:read and channels:history | Check identity, list conversations | Add chat:write only in a test channel, remove message manually | Pending |
 | Drive | OAuth drive.file, enable Docs and Sheets APIs | Inspect an app-authorized document and spreadsheet | Skip | Pending |
-| Gmail | OAuth gmail.metadata | Profile and labels | None | Pending |
+| Gmail | OAuth gmail.metadata, optional gmail.send | Profile and labels | Email yourself after approval | Pending |
 | Outlook | Delegated User.Read and Mail.ReadBasic | Profile and folders | None | Pending |
 | Vercel, Netlify, Railway | Scoped Vercel token, Netlify PAT, Railway account token | Account and project or site names | None | Pending |
 | Linear, Jira Cloud, Trello | Read API key, cloudId:email:scopedApiToken, key:token respectively | Account and teams, projects or boards | None | Pending |
@@ -26,7 +26,7 @@ Configure GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, OUTLOOK_CLIENT_ID and OUTLOOK_CL
 
 ## Cleanup and restore
 
-After building the backend set DATABASE_URL explicitly. Run `node scripts/retention.mjs` to count one batch, then use `--apply` only after checking the target and backup. Each transaction removes at most 500 expired sessions, 500 expired OAuth states and 500 expired successful replay records. Recheck until empty. Schedule daily if appropriate. The database retains unresolved writes, decisions and run history. Trigger bodies, step snapshots and logs remain until an owner-approved retention policy is applied. Minimize inputs and restrict operator access.
+After building the backend set DATABASE_URL explicitly. Run `node scripts/retention.mjs` to count one batch, then use `--apply` only after checking the target and backup. Each transaction removes at most 500 expired sessions, 500 expired OAuth states and 500 expired successful replay records. Recheck until empty. The worker now applies this cleanup itself two minutes after start and daily; set `RETENTION_CLEANUP=off` to keep it manual. The database retains unresolved writes, decisions and run history. Trigger bodies, step snapshots and logs remain until an owner-approved retention policy is applied. Minimize inputs and restrict operator access.
 
 Take an encrypted PostgreSQL custom-format backup and preserve the matching encryption key versions separately. Restore to an empty isolated database with all workers stopped, outbound calls disabled and a fresh Redis namespace. Verify migrations, compare record counts, test sign-in and confirm pending approvals and uncertain writes are preserved. Never attach a restored copy to production queues. Record recovery time and destroy the disposable copy after verification.
 

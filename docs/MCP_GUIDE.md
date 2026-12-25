@@ -74,6 +74,15 @@ Write and destructive tools (`github_create_issue`, `youtube_post_comment`, `sla
 2. The user reviews the exact tool name and canonical JSON arguments in the **Approvals** dashboard and clicks **Approve Once**.
 3. The AI client retries the exact same tool call with `_approvalId: "<uuid>"`. ActionBridge verifies the arguments hash matches byte-for-byte, atomically marks the approval `consumed`, and executes the operation.
 
+## Adding your own MCP servers
+
+On **Apps**, choose **Add server** and give a name, the server's `https://` address and, if it needs one, a token (sent as `Authorization: Bearer ...`). Its tools then appear to your clients as `mcp_<name>__<tool>` and follow the same rules, approvals and history as built-in apps.
+
+- Every tool starts blocked. A tool counts as a write unless the server marks it read-only; that label is the server's own claim.
+- If a tool's definition changes, it is turned off and waiting approvals for it are cancelled until you review it.
+- Only public HTTPS addresses are accepted. Redirects and private or reserved addresses are refused, and replies are limited to 2 MB and 30 seconds.
+- Not supported yet: servers that require browser (OAuth) sign-in, and calling these tools from automations.
+
 ## Documented Client Limitations
 
 - **Clients without dynamic OAuth 2.1 discovery (RFC 9728/7591):** Use a Personal MCP Access Token created in `/mcp` and pass `Authorization: Bearer ab_mcp_...`.

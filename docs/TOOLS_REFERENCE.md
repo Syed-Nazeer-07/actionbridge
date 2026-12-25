@@ -91,7 +91,16 @@ Requires the account owner's personal API token. Project and task listings use c
 | `todoist_create_task` | write | Create a task with optional due date and priority |
 | `todoist_complete_task` | write | Mark a task complete |
 
-## Google Drive (7 Tools)
+## Telegram (2 Tools)
+
+Requires a bot token from [@BotFather](https://t.me/BotFather). The bot can only message people who have started it, and groups or channels it has been added to.
+
+| Tool Name | Action | Description |
+| :--- | :--- | :--- |
+| `telegram_list_chats` | read | Chats that reached the bot in updates Telegram still holds (up to 24 hours). Not available while the bot has a webhook |
+| `telegram_send_message` | write | Send plain text up to 4,096 characters to one chat |
+
+## Google Drive (9 Tools)
 
 Requires a dedicated Google OAuth client and `https://www.googleapis.com/auth/drive.file`. Only files authorized for this app are available; this is not full Drive search. No Google Picker, sharing, or deletion tool is provided.
 
@@ -102,6 +111,8 @@ Requires a dedicated Google OAuth client and `https://www.googleapis.com/auth/dr
 | `drive_create_folder` | write | Create a folder |
 | `drive_create_text_file` | write | Create a plain-text file up to 50,000 characters |
 | `drive_rename_file` | write | Rename one file or folder |
+| `sheets_create_spreadsheet` | write | Create an empty spreadsheet |
+| `sheets_append_row` | write | Add one row of up to 50 values to a spreadsheet the app can access. Stored as typed, never as formulas |
 
 ## Additional read-only tools
 
@@ -112,6 +123,7 @@ These return selected metadata. Listing tools return the first page only. See [b
 | `docs_get_outline` | Google Drive, drive.file | Document title and top-level tabs for fileId |
 | `sheets_get_tabs` | Google Drive, drive.file | Spreadsheet title and sheet names for fileId |
 | `gmail_list_labels` | Gmail, gmail.metadata | Label IDs and names |
+| `gmail_send_email` | Gmail, gmail.send (opt-in) | Writes: sends plain text to one recipient after approval |
 | `outlook_list_folders` | Microsoft Graph, User.Read and Mail.ReadBasic | Folder IDs and names |
 | `vercel_list_projects` | Vercel token | Projects |
 | `netlify_list_sites` | Netlify token | Sites |

@@ -1,25 +1,19 @@
+import { WakingNotice } from '@/components/WakingNotice';
 import type { Metadata } from 'next';
-import { Inter, JetBrains_Mono } from 'next/font/google';
+import { Bricolage_Grotesque, Geist, Geist_Mono } from 'next/font/google';
 import { ThemeProvider } from '@/components/ThemeProvider';
 import { ToastProvider } from '@/components/ToastProvider';
 import './globals.css';
 
-const inter = Inter({
-  subsets: ['latin'],
-  variable: '--font-inter',
-  display: 'swap',
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ['latin'],
-  variable: '--font-jetbrains-mono',
-  display: 'swap',
-});
+const geist = Geist({ subsets: ['latin'], variable: '--font-geist', display: 'swap' });
+const geistMono = Geist_Mono({ subsets: ['latin'], variable: '--font-geist-mono', display: 'swap' });
+const bricolage = Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-bricolage', display: 'swap' });
 
 export const metadata: Metadata = {
-  title: 'ActionBridge — Universal MCP Integration & Automation Platform',
+  metadataBase: new URL(process.env.APP_BASE_URL || 'https://actionbridge-sigma.vercel.app'),
+  title: 'ActionBridge: one MCP endpoint, with your approval built in',
   description:
-    'Connect YouTube, GitHub, Notion, Slack, Google Calendar, Discord, Todoist and Google Drive behind an authenticated MCP gateway with server-enforced approvals.',
+    'Connect your apps once, give Claude Code, Cursor or VS Code a single scoped MCP endpoint, and approve writes before they happen.',
 };
 
 const themeInitScript = `
@@ -36,7 +30,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html
       lang="en"
-      className={`${inter.variable} ${jetbrainsMono.variable}`}
+      className={`${geist.variable} ${geistMono.variable} ${bricolage.variable}`}
       suppressHydrationWarning
     >
       <head>
@@ -45,6 +39,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <ThemeProvider>
           <ToastProvider>{children}</ToastProvider>
+          <WakingNotice />
         </ThemeProvider>
       </body>
     </html>

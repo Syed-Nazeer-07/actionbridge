@@ -1,6 +1,7 @@
 'use client';
 
-import { ArrowRight, Eye, EyeOff, LoaderCircle, LockKeyhole } from 'lucide-react';
+import { Eye, EyeOff, LoaderCircle } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AuthFrame } from '@/components/AuthFrame';
@@ -44,6 +45,8 @@ export function AccountForm({ initialQuery }: { initialQuery: AuthQuery }) {
   const [google,setGoogle] = useState<{enabled:boolean;origin:string|null}|null>(null);
   const [googleBusy,setGoogleBusy] = useState(false);
   useEffect(()=>{let active=true;apiFetch<{enabled:boolean;origin:string|null}>('/api/auth/google/status').then(value=>{if(active)setGoogle(value)}).catch(()=>{if(active)setGoogle({enabled:false,origin:null})});return()=>{active=false}},[]);
+  const [canReset,setCanReset] = useState(false);
+  useEffect(()=>{let active=true;apiFetch<{enabled:boolean}>('/api/auth/email').then(value=>{if(active)setCanReset(value.enabled)}).catch(()=>{});return()=>{active=false}},[]);
   const googleError = query.googleError;
   const googleMessages: Record<string,string> = {expired:'Google sign-in expired. Please try again.',cancelled:'Google sign-in was cancelled.',account_exists:'An account with this email already exists. Sign in using your password.',failed:'Google sign-in could not be completed. Please try again.'};
   const pending = useRef(false);
@@ -122,7 +125,7 @@ export function AccountForm({ initialQuery }: { initialQuery: AuthQuery }) {
     </div>
     <div className="ab-account-heading">
       <h1 ref={heading}>{signup ? 'Create your ActionBridge account' : 'Sign in to ActionBridge'}</h1>
-      <p>{signup ? 'Start connecting your tools.' : 'Welcome back to your workspace.'}</p>
+      <p>{signup ? 'Then connect your first app.' : 'Welcome back to your workspace.'}</p>
     </div>
     {(error || (googleError && googleMessages[googleError])) && <div role="alert" className="ab-account-error">{error || (googleError && googleMessages[googleError])}</div>}
     <button type="button" className="ab-google-button" disabled={submitting||!google?.enabled} onClick={continueGoogle}>
@@ -148,11 +151,11 @@ export function AccountForm({ initialQuery }: { initialQuery: AuthQuery }) {
             <button type="button" className="ab-password-toggle" aria-label={showPassword?'Hide password':'Show password'} onClick={()=>setShowPassword(v=>!v)}>{showPassword?<EyeOff size={17}/>:<Eye size={17}/>}</button>
           </div>
           {signup && <p id="password-hint" className="ab-account-hint">Use at least 8 characters.</p>}
+          {!signup && canReset && <p className="ab-account-hint"><Link href="/forgot-password">Forgot your password?</Link></p>}
         </div>
-        <button type="submit" className="ab-primary-button ab-account-submit" disabled={submitting}>{submitting&&!googleBusy?<><LoaderCircle size={17} className="ab-account-spinner"/>{signup?'Creating account…':'Signing in…'}</>:<>{signup?'Create account':'Sign in'}<ArrowRight size={17}/></>}</button>
+        <button type="submit" className="ab-primary-button ab-account-submit" disabled={submitting}>{submitting&&!googleBusy?<><LoaderCircle size={17} className="ab-account-spinner"/>{signup?'Creating account…':'Signing in…'}</>:(signup?'Create account':'Sign in')}</button>
       </fieldset>
     </form>
-    <div className="ab-account-secure"><LockKeyhole size={14}/> Secure account access</div>
   </AuthFrame>;
 }
 

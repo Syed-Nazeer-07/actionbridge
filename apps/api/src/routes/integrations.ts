@@ -4,6 +4,7 @@ import { z } from 'zod';
 import {
   buildConnectionAad,
   buildOAuthStateAad,
+  mcpEndpoints,
   oauthStates,
   providerConnections,
 } from '@actionbridge/db';
@@ -36,6 +37,32 @@ const connectTokenSchema = z.object({
   token: z.string().trim().min(6).max(4096),
   scopes: z.array(z.string()).optional(),
 });
+
+async function savedConnection(ctx: ApiContext, userId: string, provider: ProviderId) {
+  const [row] = await ctx.db.select().from(providerConnections)
+    .where(and(eq(providerConnections.userId, userId), eq(providerConnections.provider, provider))).limit(1);
+  return row;
+}
+
+/** Reconnecting the same account keeps where its approval notices go. */
+function keptSettings(existing: Awaited<ReturnType<typeof savedConnection>>, accountId: string | null | undefined) {
+  const target = existing?.metadata?.noticeTarget;
+  return typeof target === 'string' && existing!.externalAccountId === accountId ? { noticeTarget: target } : {};
+}
+
+/**
+ * A gateway keeps the list of apps that existed when it was made. Connecting an app
+ * for the first time adds it, so newer apps work for older accounts. Actions still
+ * follow the account's rules, and client tokens keep their own app lists.
+ */
+async function allowOnGateway(ctx: ApiContext, userId: string, provider: ProviderId, existing: unknown) {
+  if (existing) return;
+  const endpoints = await ctx.db.select().from(mcpEndpoints).where(eq(mcpEndpoints.userId, userId));
+  for (const endpoint of endpoints) {
+    if (!endpoint.allowedProviders.length || endpoint.allowedProviders.includes(provider)) continue;
+    await ctx.db.update(mcpEndpoints).set({ allowedProviders: [...endpoint.allowedProviders, provider] }).where(eq(mcpEndpoints.id, endpoint.id));
+  }
+}
 
 export async function registerIntegrationRoutes(app: FastifyInstance, ctx: ApiContext) {
   const allowedOrigins = getAllowedOrigins(ctx.env);
@@ -300,6 +327,9 @@ export async function registerIntegrationRoutes(app: FastifyInstance, ctx: ApiCo
             ? tokenSet.scopes
             : stateRow.requestedScopes;
 
+      const existing = await savedConnection(ctx, stateRow.userId, provider);
+      await allowOnGateway(ctx, stateRow.userId, provider, existing);
+      const metadata = { ...(tokenSet.metadata ?? {}), ...(profile.metadata ?? {}), ...keptSettings(existing, profile.externalAccountId) };
       await ctx.db
         .insert(providerConnections)
         .values({
@@ -315,7 +345,7 @@ export async function registerIntegrationRoutes(app: FastifyInstance, ctx: ApiCo
           encryptedRefreshToken: encRefresh?.ciphertext ?? null,
           encryptionKeyVersion: encAccess.keyVersion,
           tokenExpiresAt: tokenSet.expiresAt ?? null,
-          metadata: { ...(tokenSet.metadata ?? {}), ...(profile.metadata ?? {}) },
+          metadata,
           lastHealthCheckAt: now,
           lastErrorCode: null,
           lastErrorMessage: null,
@@ -333,7 +363,7 @@ export async function registerIntegrationRoutes(app: FastifyInstance, ctx: ApiCo
             encryptedRefreshToken: encRefresh?.ciphertext ?? null,
             encryptionKeyVersion: encAccess.keyVersion,
             tokenExpiresAt: tokenSet.expiresAt ?? null,
-            metadata: { ...(tokenSet.metadata ?? {}), ...(profile.metadata ?? {}) },
+            metadata,
             lastHealthCheckAt: now,
             lastErrorCode: null,
             lastErrorMessage: null,
@@ -406,6 +436,9 @@ export async function registerIntegrationRoutes(app: FastifyInstance, ctx: ApiCo
         ? profile.scopes
         : parsed.data.scopes ?? [];
 
+    const existing = await savedConnection(ctx, auth.user.id, provider);
+    await allowOnGateway(ctx, auth.user.id, provider, existing);
+    const metadata = { ...(profile.metadata ?? {}), ...keptSettings(existing, profile.externalAccountId) };
     const [saved] = await ctx.db
       .insert(providerConnections)
       .values({
@@ -421,7 +454,7 @@ export async function registerIntegrationRoutes(app: FastifyInstance, ctx: ApiCo
         encryptedRefreshToken: null,
         encryptionKeyVersion: encAccess.keyVersion,
         tokenExpiresAt: null,
-        metadata: profile.metadata ?? {},
+        metadata,
         lastHealthCheckAt: now,
         lastErrorCode: null,
         lastErrorMessage: null,
@@ -439,7 +472,7 @@ export async function registerIntegrationRoutes(app: FastifyInstance, ctx: ApiCo
           encryptedRefreshToken: null,
           encryptionKeyVersion: encAccess.keyVersion,
           tokenExpiresAt: null,
-          metadata: profile.metadata ?? {},
+          metadata,
           lastHealthCheckAt: now,
           lastErrorCode: null,
           lastErrorMessage: null,

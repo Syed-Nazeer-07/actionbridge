@@ -1,12 +1,18 @@
-import { Cloud, Mail, SquareKanban, MessageCircle, ListChecks, FolderOpen } from 'lucide-react';
+import { Globe, MessageCircle, ListChecks, FolderOpen, Server, Send } from 'lucide-react';
 
-export function ActionBridgeLogo({ className = 'h-7 w-7' }: { className?: string }) {
-  return <svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" className={className} aria-hidden="true">
-    <rect width="40" height="40" rx="6" fill="#111722" />
-    <path d="M8 27V13h6l12 14h6V13" stroke="#edf4fa" strokeWidth="3.2" strokeLinejoin="round" strokeLinecap="square" />
-    <path d="M8 27h8M24 13h8" stroke="#8be3ef" strokeWidth="3.2" strokeLinecap="square" />
-  </svg>;
-}
+export { ActionBridgeLogo } from './Logo';
+
+// Apps keep their own colour. Those branded blue use a neighbouring hue instead.
+const LETTER_TILES = {
+  netlify: ['N', '#007A70'],
+  railway: ['R', '#7B3FE4'],
+  linear: ['L', '#9D2FBF'],
+  jira: ['J', '#C2410C'],
+  trello: ['T', '#047857'],
+} as const;
+
+// Black-and-white marks follow the text colour; cut-outs use the page colour.
+const CUT = 'var(--ab-canvas)';
 
 export function ProviderIcon({
   provider,
@@ -15,6 +21,8 @@ export function ProviderIcon({
   provider: string;
   className?: string;
 }) {
+  if (provider === 'http') return <Globe className={className} strokeWidth={2.2} aria-hidden="true"/>;
+  if (provider.startsWith('mcp-')) return <Server className={className} strokeWidth={2.2} aria-hidden="true"/>;
   switch (provider) {
     case 'youtube':
       return (
@@ -28,7 +36,7 @@ export function ProviderIcon({
         <svg
           viewBox="0 0 24 24"
           fill="currentColor"
-          className={`${className} text-zinc-900 dark:text-zinc-100`}
+          className={className}
           aria-hidden="true"
         >
           <path
@@ -41,17 +49,10 @@ export function ProviderIcon({
     case 'notion':
       return (
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <rect
-            x="3"
-            y="3"
-            width="18"
-            height="18"
-            rx="3.5"
-            className="fill-zinc-900 dark:fill-zinc-100"
-          />
+          <rect x="3" y="3" width="18" height="18" rx="3.5" fill="currentColor" />
           <path
             d="M8 16.5V7.5H10.2L14 13.3V7.5H16V16.5H13.9L10 10.5V16.5H8Z"
-            className="fill-white dark:fill-zinc-900"
+            fill={CUT}
           />
         </svg>
       );
@@ -71,14 +72,14 @@ export function ProviderIcon({
     case 'google-calendar':
       return (
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-          <rect x="3" y="4" width="18" height="17" rx="3" fill="#2563EB" />
+          <rect x="3" y="4" width="18" height="17" rx="3" fill="#0F9D58" />
           <rect x="5" y="8.5" width="14" height="10.5" rx="1.5" fill="white" />
-          <path d="M8 2.5V5.5M16 2.5V5.5" stroke="#1D4ED8" strokeWidth="2" strokeLinecap="round" />
+          <path d="M8 2.5V5.5M16 2.5V5.5" stroke="#0B7A44" strokeWidth="2" strokeLinecap="round" />
           <text
             x="12"
             y="16.2"
             textAnchor="middle"
-            fill="#1D4ED8"
+            fill="#0B7A44"
             fontSize="7.5"
             fontWeight="700"
             fontFamily="system-ui, sans-serif"
@@ -87,14 +88,33 @@ export function ProviderIcon({
           </text>
         </svg>
       );
-    case 'vercel': case 'netlify': case 'railway':
-      return <Cloud className={className} aria-hidden="true"/>;
+    case 'vercel':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <path d="M12 4L22 20H2Z" fill="currentColor" />
+        </svg>
+      );
+    case 'netlify': case 'railway': case 'linear': case 'jira': case 'trello': {
+      // Lettered tiles keep these apart without imitating their logos.
+      const [letter, fill] = LETTER_TILES[provider];
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="5" fill={fill} />
+          <text x="12" y="16.5" textAnchor="middle" fill="#fff" fontSize="12.5" fontWeight="800" fontFamily="system-ui, sans-serif">{letter}</text>
+        </svg>
+      );
+    }
     case 'gmail': case 'outlook':
-      return <Mail className={className} aria-hidden="true"/>;
-    case 'jira': case 'trello': case 'linear':
-      return <SquareKanban className={className} aria-hidden="true"/>;
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="2" y="4.5" width="20" height="15" rx="3" fill={provider === 'gmail' ? '#D93025' : '#0E7490'} />
+          <path d="M5 8.5L12 13.5L19 8.5" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
     case 'discord':
-      return <MessageCircle className={className + ' text-indigo-500'} strokeWidth={2.2} aria-hidden="true"/>;
+      return <MessageCircle className={className + ' text-purple-500'} strokeWidth={2.2} aria-hidden="true"/>;
+    case 'telegram':
+      return <Send className={className + ' text-teal-500'} strokeWidth={2.2} aria-hidden="true"/>;
     case 'todoist':
       return <ListChecks className={className + ' text-red-500'} strokeWidth={2.2} aria-hidden="true"/>;
     case 'google-drive':
@@ -110,12 +130,11 @@ export function ProviderIcon({
 
 const BADGE_BG: Record<string, string> = {
   youtube: 'bg-rose-500/10 ring-rose-500/20',
-  github: 'bg-zinc-500/10 ring-zinc-500/20',
-  notion: 'bg-zinc-500/10 ring-zinc-500/20',
   slack: 'bg-fuchsia-500/10 ring-fuchsia-500/20',
-  'google-calendar': 'bg-sky-500/10 ring-sky-500/20',
-  discord: 'bg-indigo-500/10 ring-indigo-500/20',
+  'google-calendar': 'bg-emerald-500/10 ring-emerald-500/20',
+  discord: 'bg-purple-500/10 ring-purple-500/20',
   todoist: 'bg-red-500/10 ring-red-500/20',
+  telegram: 'bg-teal-500/10 ring-teal-500/20',
   'google-drive': 'bg-emerald-500/10 ring-emerald-500/20',
 };
 
@@ -130,9 +149,7 @@ export function ProviderBadge({
   const icon = size === 'sm' ? 'h-4 w-4' : 'h-5 w-5';
   return (
     <div
-      className={`flex shrink-0 items-center justify-center ring-1 ring-inset ${box} ${
-        BADGE_BG[provider] ?? 'bg-zinc-500/10 ring-zinc-500/20'
-      }`}
+      className={`flex shrink-0 items-center justify-center ring-1 ring-inset ${box} ${BADGE_BG[provider] ?? 'bg-zinc-500/10 ring-zinc-500/20'}`}
     >
       <ProviderIcon provider={provider} className={icon} />
     </div>

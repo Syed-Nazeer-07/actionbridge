@@ -1,13 +1,14 @@
 'use client';
 
-import { ArrowDown, ArrowUp, Braces, ChevronLeft, ChevronRight, CircleStop, GitBranch, List, Play, Plug, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Braces, ChevronLeft, ChevronRight, CircleStop, GitBranch, Globe, List, Play, Plug, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 type Step = Record<string, unknown>;
 
-const typeLabel = (step: Step) => step.type === 'action' ? 'Provider action' : step.type === 'condition' ? 'Condition' : step.type === 'transform' ? 'Transform' : String(step.type ?? 'Step');
+const typeLabel = (step: Step) => step.type === 'action' ? 'Provider action' : step.type === 'condition' ? 'Condition' : step.type === 'transform' ? 'Transform' : step.type === 'http' ? 'API call' : String(step.type ?? 'Step');
 const fieldCount = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value).length : 0;
 function summary(step: Step) {
   if (step.type === 'action') return String(step.toolName || 'Choose provider tool');
+  if (step.type === 'http') return String(step.method ?? 'GET') + ' ' + String(step.url || 'Choose a URL');
   if (step.type === 'condition') return (Array.isArray(step.rules) ? step.rules.length : 0) + ' rule(s) · ' + (step.matchMode === 'any' ? 'OR' : 'AND');
   if (step.type === 'transform') return fieldCount(step.outputTemplate) + ' output field(s)';
   return 'Review in Advanced JSON';
@@ -56,7 +57,7 @@ export function WorkflowCanvas({ steps, trigger, selectedIndex, onSelect, onMove
         <div className="ws-studio-track">
           <div className="ws-studio-trigger"><span className="ws-studio-node-icon"><Play size={18}/></span><div className="min-w-0"><span className="ws-studio-kicker">Start · Trigger</span><p className="break-words text-sm font-semibold">{trigger}</p></div></div>
           {steps.map((step, index) => {
-            const Icon = step.type === 'action' ? Plug : step.type === 'condition' ? GitBranch : Braces;
+            const Icon = step.type === 'action' ? Plug : step.type === 'http' ? Globe : step.type === 'condition' ? GitBranch : Braces;
             const current = selectedIndex === index;
             return <div key={String(step.id ?? index) + ':' + index} ref={current ? selectedNode : undefined} className="ws-studio-segment">
               <div className="ws-studio-edge"><span/><small>{steps[index-1]?.type === 'condition' ? 'True · continue' : 'Next'}</small><ArrowDown size={14}/></div>
@@ -74,7 +75,7 @@ export function WorkflowCanvas({ steps, trigger, selectedIndex, onSelect, onMove
                 </div>}
               </div>
               {step.type === 'condition' && <div className="ws-studio-branch"><GitBranch size={15}/><span><strong>False · </strong>{falsePath(step,index,steps.length)}</span></div>}
-              {current && steps.length < 20 && <div className="ws-studio-insert"><Plus size={14}/><span>Insert after</span>{['transform','condition','action'].map(type => <button key={type} type="button" onClick={() => onAdd(type,index)} className="rounded-md border border-[var(--ab-border)] bg-[var(--ab-surface)] px-2 py-1 capitalize">{type}</button>)}</div>}
+              {current && steps.length < 20 && <div className="ws-studio-insert"><Plus size={14}/><span>Insert after</span>{['transform','condition','action','http'].map(type => <button key={type} type="button" onClick={() => onAdd(type,index)} className="rounded-md border border-[var(--ab-border)] bg-[var(--ab-surface)] px-2 py-1 capitalize">{type === 'http' ? 'API call' : type}</button>)}</div>}
             </div>;
           })}
           {steps.length === 0 && <button type="button" onClick={() => onAdd('transform',-1)} className="ab-secondary-button mt-4 w-full">Add first step</button>}

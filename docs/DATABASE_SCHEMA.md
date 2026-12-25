@@ -4,7 +4,7 @@ The application defines 16 tables in `packages/db/src/schema.ts`. SQL migrations
 
 | Table | Purpose | Key Indexes / Constraints |
 | :--- | :--- | :--- |
-| `users` | Password or Google identity accounts | Unique email and Google subject |
+| `users` | Password or Google identity accounts, and when the email was confirmed | Unique email and Google subject |
 | `google_signin_states` | Expiring, browser-bound Google login state | State hash primary key |
 | `sessions` | Cookie session hashes (`SHA-256`), CSRF tokens, user-agent/IP metadata | `token_hash` unique, `user_id` idx |
 | `provider_connections` | Encrypted downstream OAuth/PAT/API credentials + granted scopes + health status | `(user_id, provider)` unique |

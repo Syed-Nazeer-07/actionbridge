@@ -107,7 +107,7 @@ export async function registerGoogleSigninRoutes(app:FastifyInstance,ctx:ApiCont
         const result=await ctx.db.transaction(async tx=>{
           const [existing]=await tx.select({id:users.id}).from(users).where(eq(users.email,email)).limit(1);
           if(existing) return null;
-          const [created]=await tx.insert(users).values({email,name:profile.name?.trim().slice(0,120)||email.split('@')[0]!,passwordHash:'google-only',googleSubject:profile.sub}).onConflictDoNothing().returning({id:users.id});
+          const [created]=await tx.insert(users).values({email,name:profile.name?.trim().slice(0,120)||email.split('@')[0]!,passwordHash:'google-only',googleSubject:profile.sub,emailVerifiedAt:new Date()}).onConflictDoNothing().returning({id:users.id});
           if(!created) return null;
           const [endpoint]=await tx.insert(mcpEndpoints).values({userId:created.id,slug:'u-'+randomBytes(5).toString('hex'),name:'Default MCP Gateway',enabled:true,allowedProviders:[...PROVIDER_IDS],requireApprovalForWrites:true}).returning({id:mcpEndpoints.id});
           const tools=ctx.registry.listTools();

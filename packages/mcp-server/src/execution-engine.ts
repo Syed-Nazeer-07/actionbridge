@@ -20,6 +20,7 @@ import {
   AppError,
   hashArguments,
   hashToken,
+  isCustomProvider,
   parseKeyringFromEnv,
   redactSecrets,
   redactString,
@@ -29,6 +30,9 @@ import {
   type KeyringConfig,
   type ProviderId,
 } from '@actionbridge/shared';
+import { registryFor, type RemoteFetch } from './custom-servers.js';
+import { createHttpAdapter } from './http-tool.js';
+import { ApprovalNotices } from './approval-notices.js';
 import { InMemoryToolRateLimiter } from './rate-limiter.js';
 
 export interface ExecuteToolParams {
@@ -80,10 +84,14 @@ function summarizeForLog(value: unknown, maxBytes = 8192): Record<string, unknow
 export class ToolExecutionEngine {
   private readonly db: AppDatabase;
   private readonly registry: ProviderRegistry;
+  /** The registry plus the HTTP step, which only automations may call. */
+  private readonly workflowRegistry: ProviderRegistry;
   private readonly tokenManager: TokenManager;
   private readonly rateLimiter: InMemoryToolRateLimiter;
   private readonly fetchImpl: typeof fetch;
   private readonly env: NodeJS.ProcessEnv;
+  private readonly remoteFetch: RemoteFetch | undefined;
+  readonly notices: ApprovalNotices;
 
   constructor(options: {
     db: AppDatabase;
@@ -93,9 +101,12 @@ export class ToolExecutionEngine {
     rateLimiter?: InMemoryToolRateLimiter;
     fetchImpl?: typeof fetch;
     env?: NodeJS.ProcessEnv;
+    /** How to reach an account's own MCP servers. Defaults to the guarded public-HTTPS fetch. */
+    remoteFetch?: RemoteFetch;
   }) {
     this.db = options.db;
     this.registry = options.registry;
+    this.remoteFetch = options.remoteFetch;
     this.env = options.env ?? process.env;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
     const keyring = options.keyring ?? parseKeyringFromEnv(this.env);
@@ -103,13 +114,15 @@ export class ToolExecutionEngine {
       options.tokenManager ??
       new TokenManager({ keyring, fetchImpl: this.fetchImpl, env: this.env });
     this.rateLimiter = options.rateLimiter ?? new InMemoryToolRateLimiter();
+    this.notices = new ApprovalNotices({ db: this.db, registry: this.registry, tokenManager: this.tokenManager, fetchImpl: this.fetchImpl, env: this.env });
+    this.workflowRegistry = options.registry.extend([createHttpAdapter(options.db, keyring, options.remoteFetch)]);
   }
 
   // Side-effect-free, schema-validated preview for a persisted workflow write gate.
   prepareWorkflowApproval(params: {toolName:string;expectedProvider:ProviderId;rawArguments:Record<string,unknown>}): {
     argumentsHash:string;preview:Record<string,unknown>;summary:string;
   } {
-    const tool = this.registry.getTool(params.toolName);
+    const tool = this.workflowRegistry.getTool(params.toolName);
     if (!tool || tool.provider !== params.expectedProvider || tool.actionType !== 'write') {
       throw new AppError({code:'FORBIDDEN',statusCode:403,safeMessage:'Only registered non-destructive writes can use run approval.'});
     }
@@ -126,7 +139,10 @@ export class ToolExecutionEngine {
   async executeTool(params: ExecuteToolParams): Promise<ExecuteToolResult> {
     const startedAt = Date.now();
     const correlationId = params.correlationId ?? randomUUID();
-    const tool = this.registry.getTool(params.toolName);
+    const registry = params.toolName.startsWith('mcp_')
+      ? await registryFor(this.db, this.registry, params.userId, this.remoteFetch)
+      : params.source === 'workflow' ? this.workflowRegistry : this.registry;
+    const tool = registry.getTool(params.toolName);
 
     if (!tool) {
       throw new AppError({
@@ -139,7 +155,7 @@ export class ToolExecutionEngine {
     if (params.expectedProvider && params.expectedProvider !== tool.provider) {
       throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Workflow action provider does not match its registered tool.' });
     }
-    const adapter = this.registry.getProvider(tool.provider);
+    const adapter = registry.getProvider(tool.provider);
     if (!adapter) {
       throw new AppError({
         code: 'INTERNAL_ERROR',
@@ -227,6 +243,7 @@ export class ToolExecutionEngine {
           });
         }
         if (
+          !isCustomProvider(tool.provider) &&
           endpoint.allowedProviders.length > 0 &&
           !endpoint.allowedProviders.includes(tool.provider)
         ) {
@@ -338,17 +355,21 @@ export class ToolExecutionEngine {
       const validatedArgs = parsed.data as Record<string, unknown>;
       const argsHash = hashArguments(validatedArgs);
 
-      // 6. Load tenant-isolated provider connection and validate scopes
-      const [connection] = await this.db
-        .select()
-        .from(providerConnections)
-        .where(
-          and(
-            eq(providerConnections.userId, params.userId),
-            eq(providerConnections.provider, tool.provider)
+      // 6. Load tenant-isolated provider connection and validate scopes.
+      // The HTTP step has no account to connect; it looks up its own saved key.
+      const isHttp = tool.provider === 'http';
+      const [connection] = isHttp
+        ? [{ id: 'http', status: 'connected' as const, scopes: [] as string[], externalAccountId: null }]
+        : await this.db
+          .select()
+          .from(providerConnections)
+          .where(
+            and(
+              eq(providerConnections.userId, params.userId),
+              eq(providerConnections.provider, tool.provider)
+            )
           )
-        )
-        .limit(1);
+          .limit(1);
 
       if (!connection || connection.status !== 'connected') {
         throw new AppError({
@@ -501,6 +522,9 @@ export class ToolExecutionEngine {
             safeErrorMessage: `Explicit approval required before executing "${tool.name}".`,
           });
 
+          // Someone using Try a tool is already looking at the screen.
+          if (params.source !== 'explorer') this.notices.notify(params.userId, { summary, page: 'approvals' });
+
           const appBaseUrl = (this.env.APP_BASE_URL ?? 'http://127.0.0.1:3000').replace(/\/$/, '');
           throw new AppError({
             code: 'APPROVAL_REQUIRED',
@@ -528,7 +552,9 @@ export class ToolExecutionEngine {
       const replaceable = and(eq(keys.responseStatus, 200), lte(keys.expiresAt, now));
       const ttl = 24 * 60 * 60_000;
       // Refresh before reserving so a failed token refresh cannot strand a write.
-      const credentials = await this.tokenManager.getValidCredentials(this.db, adapter, connection);
+      const credentials = isHttp
+        ? { accessToken: '', authMethod: 'api_key' as const, scopes: [], metadata: {} }
+        : await this.tokenManager.getValidCredentials(this.db, adapter, connection as typeof providerConnections.$inferSelect);
       let claimId: string | undefined;
       if (keyHash) {
         if (mutation) {

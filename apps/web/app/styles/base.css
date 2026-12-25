@@ -1,0 +1,64 @@
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    accent-color: var(--ab-brand);
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background: var(--ab-canvas);
+    color: var(--ab-text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--ab-brand) 35%, transparent);
+  }
+
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--ab-accent);
+    outline-offset: 3px;
+  }
+
+  :where(button, a) {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Tailwind v4 Preflight leaves buttons with the default cursor.
+     Give native and semantic action controls consistent pointer feedback. */
+  :where(button:not(:disabled), a[href], summary, input[type="button"]:not(:disabled),
+    input[type="submit"]:not(:disabled), input[type="reset"]:not(:disabled),
+    input[type="checkbox"]:not(:disabled), input[type="radio"]:not(:disabled),
+    select:not(:disabled), [role="button"], [role="tab"], [role="menuitem"],
+    [role="switch"], [role="checkbox"], [role="radio"]) {
+    cursor: pointer;
+  }
+
+  :where(input:not([type]), input[type="text"], input[type="email"],
+    input[type="password"], input[type="search"], input[type="url"],
+    input[type="tel"], input[type="number"], textarea):not(:disabled) {
+    cursor: text;
+  }
+
+  :where(button:disabled, input:disabled, select:disabled, [aria-disabled="true"]) {
+    cursor: not-allowed;
+  }
+
+  :where([aria-busy="true"]:is(button, [role="button"])) {
+    cursor: wait;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+
+    *, *::before, *::after {
+      scroll-behavior: auto !important;
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}

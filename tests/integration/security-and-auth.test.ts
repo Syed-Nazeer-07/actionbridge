@@ -126,6 +126,13 @@ describe('Security, Authentication, Encryption, SSRF & Tenant Isolation', () => 
       });
       expect(created.status).toBe(201);
       const { workflow } = await created.json();
+      const minted = await fetch(bundle.baseUrl + '/api/mcp/tokens', {
+        method: 'POST',
+        headers: { Cookie: alice.cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': alice.csrfToken },
+        body: JSON.stringify({ name: 'Private client' }),
+      });
+      expect(minted.ok).toBe(true);
+      const { plainToken } = await minted.json();
       await bundle.dbHandle.db.insert(workflowRuns).values([0, 1, 2].map(days => ({
         userId: alice.userId, workflowId: workflow.id, status: 'succeeded' as const,
         triggerSource: 'manual', finishedAt: new Date(Date.now() - days * 86400000),
@@ -133,8 +140,15 @@ describe('Security, Authentication, Encryption, SSRF & Tenant Isolation', () => 
       const aliceView = await fetch(bundle.baseUrl + '/api/workspace/overview', { headers: { Cookie: alice.cookie } });
       const bobView = await fetch(bundle.baseUrl + '/api/workspace/overview', { headers: { Cookie: bob.cookie } });
       expect(aliceView.headers.get('cache-control')).toBe('private, no-store');
-      expect(await aliceView.json()).toMatchObject({ repeatedWorkflows7d: 1, firstReadSeconds: null, workflows: { active: 1, total: 1 } });
-      expect(await bobView.json()).toMatchObject({ repeatedWorkflows7d: 0, workflows: { active: 0, total: 0 } });
+      const alicePayload = await aliceView.json();
+      expect(alicePayload).toMatchObject({
+        repeatedWorkflows7d: 1, firstReadSeconds: null, workflows: { active: 1, total: 1 },
+        clients: [{ name: 'Private client', lastUsedAt: null }],
+        automations: [{ name: 'Private workflow', triggerType: 'manual', lastRun: { status: 'succeeded' } }],
+      });
+      // Home lists names only: no token secret, prefix or step contents.
+      expect(JSON.stringify(alicePayload)).not.toContain(plainToken.slice(0, 16));
+      expect(await bobView.json()).toMatchObject({ repeatedWorkflows7d: 0, workflows: { active: 0, total: 0 }, clients: [], automations: [] });
     } finally {
       await bundle.close();
     }

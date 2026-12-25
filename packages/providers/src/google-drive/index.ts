@@ -16,6 +16,11 @@ const tokenSchema=z.object({access_token:z.string().min(1),refresh_token:z.strin
 function credentials(env:NodeJS.ProcessEnv){return {clientId:env.GOOGLE_DRIVE_CLIENT_ID?.trim()||'',clientSecret:env.GOOGLE_DRIVE_CLIENT_SECRET?.trim()||''};}
 function scopeError(){return new ProviderError({provider:'google-drive',code:'FORBIDDEN_SCOPE',statusCode:403,safeMessage:'Google Drive requires the limited drive.file permission. Reconnect with the supported scope.'});}
 function configError(){return new ProviderError({provider:'google-drive',code:'CONFIG_ERROR',statusCode:400,safeMessage:'Google Drive OAuth must be configured by the operator.'});}
+const SHEETS='https://sheets.googleapis.com/v4/spreadsheets';
+const cell=z.union([z.string().max(5000),z.number(),z.boolean()]);
+async function sheets(path:string,ctx:ToolExecutionContext,body:Record<string,unknown>){
+  return (await requestProviderJson({provider:'google-drive',url:SHEETS+path,method:'POST',body,headers:{Authorization:'Bearer '+ctx.credentials.accessToken},fetchImpl:ctx.fetchImpl,redirect:'error',maxRetries:0})).data;
+}
 function quoteQuery(value:string){return value.replace(/\\/g,'\\\\').replace(/'/g,"\\'");}
 async function request(path:string,ctx:ToolExecutionContext,method:'GET'|'POST'|'PATCH'='GET',body?:Record<string,unknown>){
   return requestProviderJson({provider:'google-drive',url:BASE+path,method,body,headers:{Authorization:'Bearer '+ctx.credentials.accessToken},fetchImpl:ctx.fetchImpl,redirect:'error',...(method!=='GET'?{maxRetries:0}:{})});
@@ -75,6 +80,21 @@ export class GoogleDriveAdapter implements ProviderAdapter {
         summarizeAction:()=> 'Inspect Google Sheets tabs',execute:async(input,ctx)=>{
           const response=await requestProviderJson({provider:this.id,url:'https://sheets.googleapis.com/v4/spreadsheets/'+input.fileId+'?fields=spreadsheetId,properties(title),sheets(properties(sheetId,title))',headers:{Authorization:'Bearer '+ctx.credentials.accessToken},fetchImpl:ctx.fetchImpl,redirect:'error'});
           return validatedResponse(z.object({spreadsheetId:id,properties:z.object({title:z.string()}),sheets:z.array(z.object({properties:z.object({sheetId:z.number(),title:z.string()})}))}).safeParse(response.data),this.id);
+        }}),
+      defineTool({...common,name:'sheets_create_spreadsheet',title:'Create Google spreadsheet',description:'Create an empty spreadsheet in My Drive. Rows can be added to spreadsheets created this way.',actionType:'write',requiresApprovalByDefault:true,idempotent:false,inputSchema:z.object({title:filename}).strict(),
+        summarizeAction:input=>'Create spreadsheet: '+input.title,execute:async(input,ctx)=>{
+          const made=validatedResponse(z.object({spreadsheetId:id,spreadsheetUrl:z.string().optional()}).safeParse(await sheets('',ctx,{properties:{title:input.title}})),this.id);
+          return {fileId:made.spreadsheetId,url:made.spreadsheetUrl};
+        }}),
+      defineTool({...common,name:'sheets_append_row',title:'Add a row to Google Sheets',description:'Add one row below the existing data in a spreadsheet ActionBridge created. Values are stored exactly as sent and are never read as formulas.',actionType:'write',requiresApprovalByDefault:true,idempotent:false,
+        inputSchema:z.object({fileId:id.describe('Spreadsheet ID'),sheetName:z.string().min(1).max(100).optional().describe('Tab name. Leave empty for the first tab.'),values:z.array(cell).min(1).max(50).describe('One value for each column')}).strict(),
+        summarizeAction:input=>'Add a row of '+input.values.length+' value'+(input.values.length===1?'':'s')+' to spreadsheet '+input.fileId,
+        execute:async(input,ctx)=>{
+          const range=input.sheetName?"'"+input.sheetName.replace(/'/g,"''")+"'!A1":'A1';
+          // RAW: text such as "=IMPORTXML(...)" stays text instead of running as a formula.
+          const data=await sheets('/'+input.fileId+'/values/'+encodeURIComponent(range)+':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS',ctx,{values:[input.values]});
+          const done=validatedResponse(z.object({updates:z.object({updatedRange:z.string(),updatedCells:z.number().optional()})}).safeParse(data),this.id).updates;
+          return {fileId:input.fileId,updatedRange:done.updatedRange,updatedCells:done.updatedCells??0};
         }}),
       defineTool({...common,name:'drive_list_files',title:'List accessible Drive files',description:'List only files authorized to ActionBridge, optionally by name or folder. This is not a full Drive search.',actionType:'read',requiresApprovalByDefault:false,idempotent:true,inputSchema:z.object({nameContains:z.string().trim().min(1).max(160).optional(),folderId:id.optional(),pageSize:z.number().int().min(1).max(100).default(30),pageToken:z.string().min(1).max(4096).optional()}).strict(),summarizeAction:()=> 'List accessible Drive files',
         execute:async(input,ctx)=>{const conditions=['trashed = false'];if(input.nameContains)conditions.push("name contains '"+quoteQuery(input.nameContains)+"'");if(input.folderId)conditions.push("'"+input.folderId+"' in parents");const q=new URLSearchParams({q:conditions.join(' and '),pageSize:String(input.pageSize),fields:'nextPageToken,files('+fields+')',orderBy:'modifiedTime desc'});if(input.pageToken)q.set('pageToken',input.pageToken);const res=await request('/files?'+q,ctx);return validatedResponse(z.object({files:z.array(file).default([]),nextPageToken:z.string().optional()}).safeParse(res.data),'google-drive');}}),

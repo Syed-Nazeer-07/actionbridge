@@ -9,6 +9,7 @@ import { DiscordAdapter } from './discord/index.js';
 import { TodoistAdapter } from './todoist/index.js';
 import { GoogleDriveAdapter } from './google-drive/index.js';
 import { YouTubeAdapter } from './youtube/index.js';
+import { TelegramAdapter } from './telegram/index.js';
 
 export * from './core/types.js';
 export * from './core/http-client.js';
@@ -22,6 +23,8 @@ export * from './google-calendar/index.js';
 export * from './discord/index.js';
 export * from './todoist/index.js';
 export * from './google-drive/index.js';
+export * from './telegram/index.js';
+export { GMAIL_SEND_SCOPE } from './catalog/mail.js';
 
 export function createDefaultProviderRegistry(): ProviderRegistry {
   const registry = new ProviderRegistry();
@@ -36,5 +39,6 @@ export function createDefaultProviderRegistry(): ProviderRegistry {
   for (const id of ['vercel','netlify','railway','linear','trello','jira'] as const) registry.registerAdapter(catalogAdapter(id));
   registry.registerAdapter(mailAdapter('gmail'));
   registry.registerAdapter(mailAdapter('outlook'));
+  registry.registerAdapter(new TelegramAdapter());
   return registry;
 }

@@ -1,10 +1,10 @@
 'use client';
 
+import { useCustomServers } from '@/lib/custom-servers';
 import { PROVIDERS } from '@/lib/provider-directory';
 
-import { Check, ChevronDown, ChevronRight, Copy, FilterX, RefreshCw, Search, Terminal } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ProviderBadge } from '@/components/ProviderIcon';
+import { AppIcon, PageHeader, Tag, actionLabel, type Tone } from '@/components/app/ui';
 import { useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
 import { PageSkeleton } from '@/components/Skeleton';
 import { useToast } from '@/components/ToastProvider';
@@ -34,15 +34,17 @@ function executionMetadata(log:ExecutionLogItem) {
   return {provider,toolName,source,agentId:agentId??null,agentName:agentName??null,status,durationMs,errorCode,correlationId,createdAt};
 }
 
-const STATUS_BADGE: Record<string, string> = {
-  success: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
-  approval_required: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
-  denied: 'bg-rose-500/15 text-rose-700 dark:text-rose-300',
-  failed: 'bg-rose-500/15 text-rose-700 dark:text-rose-300',
-  rate_limited: 'bg-orange-500/15 text-orange-700 dark:text-orange-300',
+const STATUS: Record<string, { label: string; tone: Tone }> = {
+  success: { label: 'Succeeded', tone: 'ok' },
+  approval_required: { label: 'Needs approval', tone: 'wait' },
+  rate_limited: { label: 'Rate limited', tone: 'wait' },
+  denied: { label: 'Denied', tone: 'deny' },
+  failed: { label: 'Failed', tone: 'deny' },
 };
+const SOURCES: Record<string, string> = { mcp: 'AI client', explorer: 'Try a tool', workflow: 'Automation' };
 
 export default function ActivityPage() {
+  const { servers } = useCustomServers();
   const { toast } = useToast();
   const [snapshot, saveSnapshot] = useWorkspaceSnapshot<ExecutionLogItem[]>('activity');
   const [result, setResult] = useState<{ search: string; logs: ExecutionLogItem[] } | null>(null);
@@ -149,229 +151,90 @@ export default function ActivityPage() {
   };
 
   return (
-    <div className="ws-page space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Activity Log</h1>
-          <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-            Review execution history across your tools. Secrets are redacted.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" disabled={loading||refreshing||!currentLogs?.length} onClick={exportLoaded}
-            className="rounded-xl border border-zinc-200 px-3.5 py-2 text-xs font-medium hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-800 dark:hover:bg-zinc-800">Export loaded metadata</button>
-          <button
-            type="button"
-            disabled={loading || refreshing}
-            onClick={() => void loadLogs(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium shadow-xs transition hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:bg-zinc-800"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} /> Refresh
-          </button>
-        </div>
-      </div>
+    <div className="ws-page">
+      <PageHeader title="Activity" intro="Every call your AI clients and automations make. Secrets are redacted.">
+        <button type="button" className="ws-btn" disabled={loading || refreshing || !currentLogs?.length} onClick={exportLoaded}>Export</button>
+        <button type="button" className="ws-btn" disabled={loading || refreshing} onClick={() => void loadLogs(true)}>{refreshing ? 'Refreshing…' : 'Refresh'}</button>
+      </PageHeader>
 
       {currentLogs && (
-        <dl className="ab-panel grid grid-cols-3 gap-3 p-4 text-xs text-[var(--ab-muted-text)]" aria-label="Activity summary">
-          <div><dt>Loaded events</dt><dd className="mt-1 text-lg font-semibold text-[var(--ab-text)]">{logs.length}</dd></div>
-          <div><dt>Succeeded</dt><dd className="mt-1 text-lg font-semibold text-[var(--ab-text)]">{succeeded}</dd></div>
-          <div><dt>Avg. latency</dt><dd className="mt-1 text-lg font-semibold text-[var(--ab-text)]">{averageLatency === null ? '—' : `${averageLatency} ms`}</dd></div>
+        <dl className="ws-stats" aria-label="Activity summary">
+          <div><dt>Loaded events</dt><dd>{logs.length}</dd></div>
+          <div><dt>Succeeded</dt><dd>{succeeded}</dd></div>
+          <div><dt>Avg. latency</dt><dd>{averageLatency === null ? '—' : `${averageLatency} ms`}</dd></div>
         </dl>
       )}
 
-      <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs dark:border-zinc-800 dark:bg-zinc-900/60">
-        <div className="relative min-w-0 basis-full sm:flex-1">
-          <Search className="absolute top-2.5 left-3 h-3.5 w-3.5 text-zinc-400" />
-          <input
-            type="search"
-            aria-label="Search execution logs"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search tools, agents, errors or IDs..."
-            className="w-full rounded-xl border border-zinc-200 bg-zinc-50/70 py-2 pr-3 pl-8 text-xs outline-none focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 dark:border-zinc-700 dark:bg-zinc-950 dark:focus:bg-zinc-950"
-          />
-        </div>
-
-        <select
-          aria-label="Filter by provider"
-          value={provider}
-          onChange={(e) => setProvider(e.target.value)}
-          className="rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs outline-none focus:border-indigo-500 dark:border-zinc-700 dark:bg-zinc-950"
-        >
-          <option value="all">All providers</option>
-          {PROVIDERS.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+      <div className="ws-row">
+        <input className="ws-input ws-grow !w-auto !min-w-[220px]" type="search" aria-label="Search execution logs" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search tools, clients, errors or IDs" />
+        <select className="ws-input !w-auto" aria-label="Filter by provider" value={provider} onChange={(e) => setProvider(e.target.value)}>
+          <option value="all">All apps</option>
+          {PROVIDERS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          {servers.map((server) => <option key={server.id} value={server.id}>{server.name}</option>)}
         </select>
-
-        <select
-          aria-label="Filter by status"
-          value={status}
-          onChange={(e) => setStatus(e.target.value)}
-          className="rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs outline-none focus:border-indigo-500 dark:border-zinc-700 dark:bg-zinc-950"
-        >
-          <option value="all">All statuses</option>
-          <option value="success">success</option>
-          <option value="approval_required">approval_required</option>
-          <option value="denied">denied</option>
-          <option value="failed">failed</option>
-          <option value="rate_limited">rate_limited</option>
+        <select className="ws-input !w-auto" aria-label="Filter by status" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <option value="all">All results</option>
+          {Object.entries(STATUS).map(([value, item]) => <option key={value} value={value}>{item.label}</option>)}
         </select>
-
-        <select
-          aria-label="Filter by source"
-          value={source}
-          onChange={(e) => setSource(e.target.value)}
-          className="rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs outline-none focus:border-indigo-500 dark:border-zinc-700 dark:bg-zinc-950"
-        >
+        <select className="ws-input !w-auto" aria-label="Filter by source" value={source} onChange={(e) => setSource(e.target.value)}>
           <option value="all">All sources</option>
-          <option value="mcp">mcp</option>
-          <option value="explorer">explorer</option>
-          <option value="workflow">workflow</option>
+          {Object.entries(SOURCES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
-
-        <select aria-label="Filter by agent credential" value={agentId} onChange={e=>setAgentId(e.target.value)}
-          className="max-w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs outline-none focus:border-indigo-500 dark:border-zinc-700 dark:bg-zinc-950">
-          <option value="all">All agent credentials</option>
-          {agents.map(agent=><option key={agent.id} value={agent.id}>{agent.name}{agent.revokedAt?' (revoked)':''}</option>)}
-          {agentId!=='all'&&!agents.some(agent=>agent.id===agentId)&&<option value={agentId}>Selected credential</option>}
+        <select className="ws-input !w-auto max-w-full" aria-label="Filter by agent credential" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
+          <option value="all">All client tokens</option>
+          {agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}{agent.revokedAt ? ' (revoked)' : ''}</option>)}
+          {agentId !== 'all' && !agents.some((agent) => agent.id === agentId) && <option value={agentId}>Selected token</option>}
         </select>
-
-        {hasFilters && (
-          <button
-            type="button"
-            onClick={clearFilters}
-            className="inline-flex items-center gap-1 rounded-xl border border-zinc-200 px-3 py-2 text-xs font-medium text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-          >
-            <FilterX className="h-3.5 w-3.5" /> Clear
-          </button>
-        )}
+        {hasFilters && <button type="button" className="ws-btn ws-btn-sm" onClick={clearFilters}>Clear</button>}
       </div>
 
-      {loadError && <div role="alert" className="ab-panel p-4 text-sm text-rose-600 dark:text-rose-300">{loadError} <button type="button" onClick={() => void loadLogs(true)} className="ml-2 underline">Retry</button></div>}
+      {loadError && <div role="alert" className="ws-notice" data-tone="deny">{loadError} <button type="button" className="ws-btn ws-btn-sm" onClick={() => void loadLogs(true)}>Retry</button></div>}
       {loading && !currentLogs ? (
         <PageSkeleton rows={4} />
       ) : loadError && !currentLogs ? null : logs.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-zinc-300 bg-white/80 p-12 text-center dark:border-zinc-800 dark:bg-zinc-900/40">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
-            <Terminal className="h-6 w-6" />
-          </div>
-          <div className="mt-3 text-sm font-semibold">No matching execution logs found</div>
-          <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-            Invoke tools from the Tool Explorer, Workflows, or a connected MCP client to inspect
-            auditable traces here.
-          </p>
+        <div className="ws-card ws-empty">
+          <h2>{hasFilters ? 'No matching activity' : 'No activity yet'}</h2>
+          <p>{hasFilters ? 'Try a wider search or clear the filters.' : 'The first call from your AI client, an automation or Try a tool shows up here.'}</p>
+          {hasFilters ? <button type="button" className="ws-btn" onClick={clearFilters}>Clear filters</button> : <a className="ws-btn" href="/mcp">Connect a client</a>}
         </div>
       ) : (
-        <div className="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xs dark:border-zinc-800 dark:bg-zinc-900/60">
-          <div className="divide-y divide-zinc-100 dark:divide-zinc-800/80">
-            {logs.map((log) => {
-              const isOpen = expandedId === log.id;
-              return (
-                <div key={log.id} className="p-4 transition hover:bg-zinc-50/70 dark:hover:bg-zinc-900">
-                  <button
-                    type="button"
-                    aria-expanded={isOpen}
-                    aria-controls={`execution-${log.id}`}
-                    onClick={() => setExpandedId(isOpen ? null : log.id)}
-                    className="flex w-full flex-wrap items-center justify-between gap-2 text-left text-xs"
-                  >
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      {isOpen ? (
-                        <ChevronDown className="h-4 w-4 text-zinc-400" />
-                      ) : (
-                        <ChevronRight className="h-4 w-4 text-zinc-400" />
-                      )}
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 font-medium ${
-                          STATUS_BADGE[log.status] ??
-                          'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
-                        }`}
-                      >
-                        {log.status.replaceAll('_', ' ')}
-                      </span>
-                      <span className="min-w-0 break-all font-mono font-semibold text-zinc-900 dark:text-zinc-100">
-                        {log.toolName}
-                      </span>
-                      <ProviderBadge provider={log.provider} size="sm" />
-                      <span className="rounded-md bg-zinc-100 px-2 py-0.5 font-mono text-[11px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">
-                        {log.source}
-                      </span>
-                      {log.source === 'mcp' && (
-                        <span className="max-w-60 truncate rounded-md border border-zinc-200 px-2 py-0.5 text-[11px] dark:border-zinc-700">
-                          {log.agentName ?? 'Unknown credential'}
-                        </span>
-                      )}
-                    </div>
+        <div className="ws-card ws-list">
+          {logs.map((log) => {
+            const isOpen = expandedId === log.id;
+            const state = STATUS[log.status];
+            return (
+              <div key={log.id} className="!block !p-0">
+                <button type="button" className="ws-log" aria-expanded={isOpen} aria-controls={`execution-${log.id}`} onClick={() => setExpandedId(isOpen ? null : log.id)}>
+                  <AppIcon provider={log.provider} size={30} />
+                  <span className="ws-grow min-w-[180px]">
+                    <strong>{actionLabel(log.toolName)}</strong>
+                    <span className="block ws-small ws-muted ws-break"><code>{log.toolName}</code> from {log.source === 'mcp' ? log.agentName ?? 'an unknown token' : SOURCES[log.source] ?? log.source}</span>
+                  </span>
+                  <Tag tone={state?.tone}>{state?.label ?? log.status.replaceAll('_', ' ')}</Tag>
+                  <span className="ws-small ws-muted tabular-nums">{log.durationMs} ms</span>
+                  <time className="ws-small ws-muted" dateTime={log.createdAt}>{new Date(log.createdAt).toLocaleString()}</time>
+                </button>
 
-                    <div className="flex items-center gap-3 font-mono text-[11px] text-zinc-500">
-                      <span className="rounded-md bg-zinc-100 px-2 py-0.5 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-                        {log.durationMs}ms
-                      </span>
-                      <time dateTime={log.createdAt}>{new Date(log.createdAt).toLocaleString()}</time>
-                    </div>
-                  </button>
+                {log.safeErrorMessage && <p className="ws-small ws-break px-[18px] pb-3 text-[var(--ab-deny)]">{log.errorCode ? `[${log.errorCode}] ` : ''}{log.safeErrorMessage}</p>}
 
-                  {log.safeErrorMessage && (
-                    <div className="mt-2 ml-6.5 rounded-lg border border-rose-500/20 bg-rose-500/5 px-3 py-1.5 text-xs text-rose-600 dark:text-rose-400">
-                      {log.errorCode ? <span className="font-mono font-semibold">[{log.errorCode}] </span> : null}
-                      {log.safeErrorMessage}
+                {isOpen && (
+                  <div id={`execution-${log.id}`} className="ws-stack border-t border-[var(--ab-border)] bg-[var(--ab-surface-muted)] p-4">
+                    <div className="ws-row ws-small">
+                      <span className="ws-break">Correlation: <code>{log.correlationId}</code></span>
+                      {log.approvalId && <span className="ws-break">Approval: <code>{log.approvalId}</code></span>}
+                      {log.agentId && <button type="button" className="ws-btn ws-btn-sm" onClick={() => { setAgentId(log.agentId!); setSource('mcp'); setExpandedId(null); }}>Filter this agent</button>}
+                      <button type="button" className="ws-btn ws-btn-sm" onClick={() => copyCorrelation(log.correlationId)}>{copiedId === log.correlationId ? 'Copied' : 'Copy ID'}</button>
+                      <button type="button" className="ws-btn ws-btn-sm" onClick={() => void copyExecution(log)}>Copy execution metadata</button>
                     </div>
-                  )}
-
-                  {isOpen && (
-                    <div id={`execution-${log.id}`} className="mt-3 min-w-0 space-y-3 border-t border-zinc-100 pt-3 dark:border-zinc-800">
-                      <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-zinc-500">
-                        <span>Correlation: {log.correlationId}</span>
-                        {log.agentId && <button type="button" onClick={()=>{setAgentId(log.agentId!);setSource('mcp');setExpandedId(null);}} className="rounded border border-zinc-200 px-1.5 py-0.5 text-xs dark:border-zinc-700">Filter this agent</button>}
-                        <button
-                          type="button"
-                          onClick={() => copyCorrelation(log.correlationId)}
-                          className="inline-flex items-center gap-1 rounded border border-zinc-200 px-1.5 py-0.5 text-[10px] text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                        >
-                          {copiedId === log.correlationId ? (
-                            <>
-                              <Check className="h-2.5 w-2.5 text-emerald-500" /> Copied
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="h-2.5 w-2.5" /> Copy ID
-                            </>
-                          )}
-                        </button>
-                        <button type="button" className="ab-secondary-button" onClick={() => void copyExecution(log)}>
-                          Copy execution metadata
-                        </button>
-                        {log.approvalId && (
-                          <span className="rounded bg-amber-500/15 px-2 py-0.5 text-amber-700 dark:text-amber-300">
-                            Approval: {log.approvalId}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="grid min-w-0 gap-3 md:grid-cols-2">
-                        <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950">
-                          <div className="border-b border-zinc-800/80 px-3 py-1.5 font-mono text-[11px] text-zinc-400">
-                            Request Summary
-                          </div>
-                          <pre className="overflow-x-auto p-3 font-mono text-[11px] leading-relaxed text-zinc-200">
-                            {JSON.stringify(log.requestSummary, null, 2)}
-                          </pre>
-                        </div>
-                        <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950">
-                          <div className="border-b border-zinc-800/80 px-3 py-1.5 font-mono text-[11px] text-zinc-400">
-                            Response Summary
-                          </div>
-                          <pre className="overflow-x-auto p-3 font-mono text-[11px] leading-relaxed text-zinc-200">
-                            {JSON.stringify(log.responseSummary ?? { errorCode: log.errorCode }, null, 2)}
-                          </pre>
-                        </div>
-                      </div>
+                    <div className="ws-two">
+                      <div className="min-w-0"><h3 className="ws-small mb-1">Sent</h3><pre className="ws-code">{JSON.stringify(log.requestSummary, null, 2)}</pre></div>
+                      <div className="min-w-0"><h3 className="ws-small mb-1">Returned</h3><pre className="ws-code">{JSON.stringify(log.responseSummary ?? { errorCode: log.errorCode }, null, 2)}</pre></div>
                     </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

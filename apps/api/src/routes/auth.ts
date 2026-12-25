@@ -25,6 +25,7 @@ import {
   verifyBrowserOrigin,
 } from '../auth.js';
 import type { ApiContext } from '../context.js';
+import { emailSender, verificationEmail } from '../account-email.js';
 
 const registerSchema = z.object({
   email: z.string().email().max(255),
@@ -102,6 +103,10 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext) 
         return { user, endpoint: endpoint!, session };
       });
       setAuthCookies(reply, session.rawToken, session.csrfToken, session.expiresAt, ctx.env);
+      if (emailSender(ctx.env)) {
+        // Signing up never waits for, or depends on, the mail service.
+        void verificationEmail(ctx, user).catch(() => { app.log.warn('Verification email could not be sent'); });
+      }
 
       return reply.code(201).send({
         user,

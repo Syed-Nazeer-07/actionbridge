@@ -1,38 +1,33 @@
 'use client';
 
-import {
-  ArrowRight,
-  ChevronDown,
-  ChevronRight,
-  Clock,
-  Pause,
-  Play,
-  Plus,
-  Search,
-  RefreshCcw,
-  Sparkles,
-  Trash2,
-  Workflow as WorkflowIcon,
-} from 'lucide-react';
+import { lateRun, overdueBy } from '@/lib/late';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useConfirm } from '@/components/app/ConfirmProvider';
+import { PageHeader, Tag, ago } from '@/components/app/ui';
+import { MoreMenu } from '@/components/app/MoreMenu';
 import { useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
 import { PageSkeleton } from '@/components/Skeleton';
 import { GitHubWebhookSetup } from '@/components/GitHubWebhookSetup';
+import { IncomingWebhookSetup } from '@/components/IncomingWebhookSetup';
 import { WorkflowStepEditor } from '@/components/WorkflowStepEditor';
 import { useToast } from '@/components/ToastProvider';
 import { ApiClientError, apiFetch } from '@/lib/api';
+import {
+  TRIGGER_OPTIONS, WEEKDAYS, describeSteps, describeTrigger, readSchedule, sampleFor, variablesFor, writeSchedule, type TriggerType,
+} from '@/lib/workflow-triggers';
 
 interface WorkflowTemplate {
   key: string;
   name: string;
   description: string;
-  triggerType: 'manual' | 'schedule' | 'webhook_github' | 'webhook_slack';
+  triggerType: TriggerType;
   triggerConfig: Record<string, unknown>;
   steps: unknown[];
   retryPolicy: { maxAttempts: number; backoffMs: number; backoffType: 'exponential' | 'fixed' };
 }
 
 interface WorkflowItem {
+  nextRunAt?: string | null;
   id: string;
   name: string;
   description: string;
@@ -46,6 +41,8 @@ interface WorkflowItem {
 }
 
 interface WorkflowRunItem {
+  startedAt?: string | null;
+  triggerPayload?: Record<string, unknown>;
   id: string;
   status: string;
   triggerSource: string;
@@ -69,46 +66,28 @@ interface WorkflowRunItem {
   }>;
 }
 
-interface ParsedStepSummary {
-  id: string;
-  label: string;
-  type: string;
-  detail: string | null;
+function readPath(value: unknown, path: string): string {
+  const found = path.split('.').reduce<unknown>((node, key) => (node && typeof node === 'object' ? (node as Record<string, unknown>)[key] : undefined), value);
+  return found === undefined || found === null ? '' : String(found);
 }
 
-function parseStepSummary(raw: unknown, idx: number): ParsedStepSummary {
-  if (raw && typeof raw === 'object') {
-    const obj = raw as Record<string, unknown>;
-    const id = typeof obj.id === 'string' && obj.id ? obj.id : `step-${idx + 1}`;
-    const label = typeof obj.name === 'string' && obj.name ? obj.name : id;
-    const type = typeof obj.type === 'string' && obj.type ? obj.type : 'step';
-    const detail =
-      typeof obj.toolName === 'string'
-        ? obj.toolName
-        : typeof obj.expression === 'string'
-          ? obj.expression
-          : null;
-    return { id, label, type, detail };
+// Returns the sample with one field changed, keeping anything else typed into the raw JSON.
+function writePath(source: Record<string, unknown>, path: string, value: string | number) {
+  const next = structuredClone(source);
+  const keys = path.split('.');
+  let node = next;
+  for (const key of keys.slice(0, -1)) {
+    if (!node[key] || typeof node[key] !== 'object') node[key] = {};
+    node = node[key] as Record<string, unknown>;
   }
-  return { id: `step-${idx + 1}`, label: `Step ${idx + 1}`, type: 'step', detail: null };
+  node[keys.at(-1)!] = value;
+  return next;
 }
-
-const TRIGGER_LABELS: Record<string, string> = {
-  manual: 'Manual Trigger',
-  schedule: 'Cron Schedule',
-  webhook_github: 'GitHub Webhook',
-  webhook_slack: 'Slack Webhook',
-};
-
-const STEP_TYPE_STYLES: Record<string, string> = {
-  transform: 'border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300',
-  action: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-  condition: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
-  delay: 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300',
-};
 
 export default function WorkflowsPage() {
   const { toast } = useToast();
+  const confirm = useConfirm();
+  const [cronCustom, setCronCustom] = useState(false);
   const [snapshot, saveSnapshot] = useWorkspaceSnapshot<WorkflowItem[]>('workflows');
   const [templateSnapshot, saveTemplates] = useWorkspaceSnapshot<WorkflowTemplate[]>('workflow-templates');
   const [workflows, setWorkflows] = useState(() => snapshot ?? []);
@@ -142,9 +121,7 @@ export default function WorkflowsPage() {
   // Builder state
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [triggerType, setTriggerType] = useState<
-    'manual' | 'schedule' | 'webhook_github' | 'webhook_slack'
-  >('manual');
+  const [triggerType, setTriggerType] = useState<TriggerType>('manual');
   const [triggerConfigJson, setTriggerConfigJson] = useState('{}');
   let scheduleConfig: Record<string, unknown> | null = null;
   try {
@@ -209,7 +186,7 @@ export default function WorkflowsPage() {
   }, []);
 
   const resetConsent = (steps: unknown[]) => steps.map((step) => {
-    if (step && typeof step === 'object' && (step as Record<string, unknown>).type === 'action') return { ...step, allowAutomatedWrite: false };
+    if (step && typeof step === 'object' && ['action', 'http'].includes(String((step as Record<string, unknown>).type))) return { ...step, allowAutomatedWrite: false };
     return step;
   });
   useEffect(() => {
@@ -218,9 +195,12 @@ export default function WorkflowsPage() {
     return () => { previewRequest.current += 1; };
   }, [stepsJson, samplePayload, fixtures, showBuilder]);
 
-  const mayReplaceDraft = () => !savingDraft.current && (
-    !showBuilder || !draftChanged || window.confirm('Discard your unsaved workflow changes?')
-  );
+  const closeBuilder = async () => {
+    if (savingDraft.current) return;
+    if (draftChanged && !(await confirm({ title: 'Discard changes?', body: 'Discard your unsaved workflow changes?', action: 'Discard', cancel: 'Keep editing', danger: true }))) return;
+    setDraftChanged(false);
+    setShowBuilder(false);
+  };
 
   useEffect(() => {
     if (!showBuilder || !draftChanged) return;
@@ -249,8 +229,10 @@ export default function WorkflowsPage() {
     };
   }, [showBuilder, draftChanged]);
 
+  // These open the editor from the list, which is hidden while a draft is open.
   const openNewWorkflow = () => {
-    if (!mayReplaceDraft()) return;
+    setCronCustom(false);
+    setSamplePayload(JSON.stringify(sampleFor('manual'), null, 2));
     setDraftChanged(false);
     setEditingId(null);
     setFixtures('{}');
@@ -263,14 +245,15 @@ export default function WorkflowsPage() {
     setShowBuilder(true);
   };
   const editWorkflow = (wf: WorkflowItem, duplicate = false) => {
-    if (!mayReplaceDraft()) return;
+    setCronCustom(false);
+    setSamplePayload(JSON.stringify(sampleFor(wf.triggerType), null, 2));
     setDraftChanged(false);
     setFixtures('{}');
     setEditingId(duplicate ? null : wf.id);
     setName(duplicate ? 'Copy of ' + wf.name : wf.name);
     if (duplicate) setDraftChanged(true);
     setDescription(wf.description);
-    setTriggerType(wf.triggerType as WorkflowTemplate['triggerType']);
+    setTriggerType(wf.triggerType as TriggerType);
     setTriggerConfigJson(JSON.stringify(wf.triggerConfig, null, 2));
     setStepsJson(JSON.stringify(resetConsent(wf.steps), null, 2));
     setRetryPolicy(wf.retryPolicy);
@@ -279,12 +262,10 @@ export default function WorkflowsPage() {
   };
 
   const loadTemplateIntoBuilder = (tpl: WorkflowTemplate) => {
-    if (!mayReplaceDraft()) return;
+    setCronCustom(false);
     setDraftChanged(true);
     setEditingId(null);
-    setSamplePayload(JSON.stringify(tpl.triggerType === 'webhook_github' ? {
-      repository:{full_name:'demo/project'},issue:{number:12,title:'Review onboarding',html_url:'https://example.org/issues/12'}
-    } : {note:'Review onboarding'},null,2));
+    setSamplePayload(JSON.stringify(sampleFor(tpl.triggerType), null, 2));
     setFixtures(tpl.key === 'youtube-stats-to-notion' ? JSON.stringify({
       fetch_videos:{channelTitle:'Sample channel',videos:[{title:'Demo video',viewCount:120,likeCount:8,url:'https://example.org/video'}]}
     },null,2) : '{}');
@@ -375,8 +356,9 @@ export default function WorkflowsPage() {
 
   const decideRunApproval = async (workflowId:string,runId:string,stepId:string,decision:'approve'|'deny')=>{
     if (decidingApproval) return;
-    if (decision==='approve' && !window.confirm('Approve this exact write once and resume the workflow? An external action may not be reversible.')) return;
-    if (decision==='deny' && !window.confirm('Decline this write and stop the remaining workflow? Previously completed actions are not undone.')) return;
+    if (!(await confirm(decision === 'approve'
+      ? { title: 'Approve and resume?', body: 'Approve this exact write once and resume the workflow? An external action may not be reversible.', action: 'Approve', cancel: 'Go back' }
+      : { title: 'Decline and stop?', body: 'Decline this write and stop the remaining workflow? Previously completed actions are not undone.', action: 'Decline and stop', cancel: 'Go back', danger: true }))) return;
     setDecidingApproval(runId);
     try {
       const {run}=await apiFetch<{run:WorkflowRunItem}>(`/api/workflows/${workflowId}/runs/${runId}/approval`,{method:'POST',body:JSON.stringify({stepId,decision})});
@@ -457,7 +439,8 @@ export default function WorkflowsPage() {
 
   const runNow = async (wf: WorkflowItem, payload: Record<string, unknown> = { note: 'Manual run from ActionBridge UI' }) => {
     if (runningId) return;
-    if (wf.steps.some((step) => step && typeof step === 'object' && (step as Record<string, unknown>).allowAutomatedWrite === true) && !window.confirm('Run this workflow with authorized provider writes? This may change external resources.')) return;
+    if (wf.steps.some((step) => step && typeof step === 'object' && (step as Record<string, unknown>).allowAutomatedWrite === true)
+      && !(await confirm({ title: `Run "${wf.name}"?`, body: 'Run this workflow with authorized provider writes? This may change external resources.', action: 'Run', cancel: 'Go back' }))) return;
     setRunPayloadId(null);
     setError(null);
     setMessage(null);
@@ -491,7 +474,7 @@ export default function WorkflowsPage() {
   };
 
   const deleteWorkflow = async (id: string, wfName: string) => {
-    if (!window.confirm(`Delete "${wfName}" and its execution history? This cannot be undone.`)) return;
+    if (!(await confirm({ title: `Delete "${wfName}"?`, body: `Delete "${wfName}" and its execution history? This cannot be undone.`, action: 'Delete', cancel: 'Keep it', danger: true }))) return;
     setError(null);
     try {
       await apiFetch(`/api/workflows/${id}`, { method: 'DELETE' });
@@ -509,7 +492,7 @@ export default function WorkflowsPage() {
   const normalizedQuery = query.trim().toLowerCase();
   const visibleWorkflows = workflows.filter(wf =>
     (statusFilter === 'all' || workflowStatus(wf) === statusFilter) &&
-    (!normalizedQuery || [wf.name, wf.description, TRIGGER_LABELS[wf.triggerType] ?? wf.triggerType].some(value => value.toLowerCase().includes(normalizedQuery)))
+    (!normalizedQuery || [wf.name, wf.description, describeTrigger(wf.triggerType, wf.triggerConfig), describeSteps(wf.steps)].some(value => value.toLowerCase().includes(normalizedQuery)))
   );
   const refreshList = async () => {
     if (listRefreshing) return;
@@ -520,475 +503,329 @@ export default function WorkflowsPage() {
     finally { setListRefreshing(false); }
   };
 
-  return (
-    <div className="ws-page space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Workflows</h1>
-          <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-            Build and manage event-driven or scheduled automations.
-          </p>
+  const patchTrigger = (patch: Record<string, unknown>) => {
+    if (!scheduleConfig) return;
+    const next: Record<string, unknown> = { ...scheduleConfig, ...patch };
+    for (const key of Object.keys(next)) if (next[key] === '') delete next[key];
+    setTriggerConfigJson(JSON.stringify(next, null, 2));
+    setDraftChanged(true);
+  };
+  const chooseTrigger = (value: TriggerType) => {
+    setTriggerType(value);
+    setSamplePayload(JSON.stringify(sampleFor(value), null, 2));
+    // A schedule with no time would be saved and then never run.
+    if (value === 'schedule' && scheduleConfig && typeof scheduleConfig.cron !== 'string') {
+      setTriggerConfigJson(JSON.stringify({ ...scheduleConfig, cron: writeSchedule('daily') }, null, 2));
+    }
+  };
+  const cron = typeof scheduleConfig?.cron === 'string' ? scheduleConfig.cron : '';
+  const schedule = cronCustom ? { kind: 'custom' as const } : readSchedule(cron);
+  const scheduleTime = 'time' in schedule ? schedule.time : '09:00';
+  const scheduleDay = 'day' in schedule ? schedule.day : 1;
+  let sample: Record<string, unknown> | null = null;
+  try {
+    const value: unknown = JSON.parse(samplePayload);
+    if (value && typeof value === 'object' && !Array.isArray(value)) sample = value as Record<string, unknown>;
+  } catch { /* The raw box keeps what was typed until it parses again. */ }
+
+  const builder = (
+    <form
+      onSubmit={createWorkflow}
+      onChangeCapture={(event) => {
+        if (!(event.target instanceof HTMLElement) || !event.target.closest('[data-testing]')) setDraftChanged(true);
+      }}
+      className="ws-stack"
+    >
+      <div className="ws-between">
+        <div><h2>{editingId ? 'Edit automation' : 'New automation'}</h2><p className="ws-muted ws-small">Nothing changes until you save.</p></div>
+        <div className="ws-row">
+          <button type="button" className="ws-btn" onClick={() => void closeBuilder()}>Cancel</button>
+          <button type="submit" className="ws-btn ws-btn-pri" disabled={saving}>{saving ? 'Saving...' : 'Save automation'}</button>
         </div>
-        <button
-          type="button"
-          onClick={openNewWorkflow}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-500"
-        >
-          <Plus className="h-4 w-4" />
-          New Workflow
-        </button>
+      </div>
+      {error && <div role="alert" className="ws-notice" data-tone="deny">{error}</div>}
+
+      <div className="ws-two !gap-3">
+        <label className="ws-field" htmlFor="workflow-name">Automation name
+          <input className="ws-input" type="text" required id="workflow-name" placeholder="Tell the team about new issues" value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label className="ws-field">Description (optional)
+          <input className="ws-input" type="text" placeholder="What it is for" value={description} onChange={(e) => setDescription(e.target.value)} />
+        </label>
       </div>
 
-      {message && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
-          {message}
-        </div>
-      )}
-
-      {error && (
-        <div
-          role="alert"
-          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300"
-        >
-          {error}
-        </div>
-      )}
-
-      {templateLoadFailed && <p role="status" className="text-sm text-[var(--ab-muted-text)]">Workflow templates are temporarily unavailable. <button type="button" className="underline" onClick={() => void loadTemplates()}>Retry templates</button></p>}
-      {templates.length > 0 && (
-        <div className="space-y-2.5">
-          <div className="flex items-center gap-1.5 text-xs font-medium tracking-wide text-zinc-500 uppercase dark:text-zinc-400">
-            <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
-            Starter Templates {templates.length>2 && <button type="button" className="underline" onClick={()=>setExpandedTemplates(v=>!v)}>{expandedTemplates?"Show fewer":"View all "+templates.length}</button>}
-          </div>
-          <div className="grid gap-3 md:grid-cols-2">
-            {templates.slice(0, expandedTemplates ? templates.length : 2).map((tpl) => (
-              <div
-                key={tpl.key}
-                className="flex items-center justify-between gap-4 rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs transition hover:border-indigo-300 dark:border-zinc-800 dark:bg-zinc-900/60 dark:hover:border-indigo-500/40"
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
-                    <span>{TRIGGER_LABELS[tpl.triggerType] ?? tpl.triggerType}</span>
-                    <span className="text-zinc-400">·</span>
-                    <span className="font-mono text-zinc-500 dark:text-zinc-400">
-                      {tpl.steps.length} steps
-                    </span>
-                  </div>
-                  <div className="mt-0.5 text-sm font-semibold">{tpl.name}</div>
-                  <div className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-                    {tpl.description}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => loadTemplateIntoBuilder(tpl)}
-                  className="shrink-0 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-medium transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 dark:border-zinc-700 dark:bg-zinc-800/70 dark:hover:border-indigo-500/40 dark:hover:bg-indigo-500/15 dark:hover:text-indigo-300"
-                >
-                  Use Template
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {showBuilder && (
-        <form
-          onSubmit={createWorkflow}
-          onChangeCapture={(event) => {
-            if (!(event.target instanceof HTMLElement) || event.target.id !== 'workflow-preview-payload') setDraftChanged(true);
-          }}
-          className="space-y-4 rounded-2xl border border-indigo-200 bg-white p-6 shadow-sm dark:border-indigo-500/30 dark:bg-zinc-900"
-        >
-          <div className="flex items-center justify-between border-b border-zinc-100 pb-3 dark:border-zinc-800">
-            <div>
-              <h2 className="text-base font-semibold">{editingId ? 'Edit workflow' : 'Create workflow'}</h2>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                Supports <code className="font-mono">{'{{trigger.*}}'}</code> and{' '}
-                <code className="font-mono">{'{{steps.<id>.*}}'}</code> template bindings across
-                transform, action, and condition steps.
-              </p>
-            </div>
-          </div>
-
-          <div className="grid gap-4 md:grid-cols-2">
-            <div>
-              <label htmlFor="workflow-name" className="block text-xs font-medium">Workflow Name</label>
-              <input
-                type="text"
-                required
-                id="workflow-name"
-                placeholder="e.g. Daily GitHub Issues Digest"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-zinc-700 dark:bg-zinc-950"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="workflow-trigger-type" className="block text-xs font-medium">Trigger Type</label>
-              <select id="workflow-trigger-type"
-                value={triggerType}
-                onChange={(e) =>
-                  setTriggerType(
-                    e.target.value as 'manual' | 'schedule' | 'webhook_github' | 'webhook_slack'
-                  )
-                }
-                className="mt-1.5 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-zinc-700 dark:bg-zinc-950"
-              >
-                <option value="manual">Manual Trigger</option>
-                <option value="schedule">Cron Schedule</option>
-                <option value="webhook_github">GitHub Webhook (X-Hub-Signature-256)</option>
-                <option value="webhook_slack">Slack Webhook (X-Slack-Signature)</option>
+      <div className="ws-builder">
+        <div className="ws-stack">
+          <section className="ws-card ws-pad ws-stack" aria-label="Trigger">
+            <div><span className="ws-when">When</span></div>
+            <label className="ws-field" htmlFor="workflow-trigger-type">This happens
+              <select className="ws-input" id="workflow-trigger-type" value={triggerType} onChange={(e) => chooseTrigger(e.target.value as TriggerType)}>
+                {TRIGGER_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
               </select>
-            </div>
-          </div>
+            </label>
+            {!scheduleConfig && <p className="ws-notice" data-tone="deny">Correct the trigger JSON under Advanced to change these settings.</p>}
 
-          <div>
-            <label className="block text-xs font-medium">Description</label>
-            <input
-              type="text"
-              placeholder="Optional summary of what this automation executes..."
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              className="mt-1.5 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-zinc-700 dark:bg-zinc-950"
-            />
-          </div>
+            {triggerType === 'schedule' && <>
+              <div className="ws-two !gap-3">
+                <label className="ws-field">How often
+                  <select className="ws-input" value={schedule.kind} disabled={!scheduleConfig}
+                    onChange={(event) => {
+                      const kind = event.target.value as 'hourly' | 'daily' | 'weekly' | 'custom';
+                      setCronCustom(kind === 'custom');
+                      if (kind !== 'custom') patchTrigger({ cron: writeSchedule(kind, scheduleTime, scheduleDay) });
+                    }}>
+                    <option value="hourly">Every hour</option><option value="daily">Every day</option><option value="weekly">Every week</option><option value="custom">Custom (cron)</option>
+                  </select>
+                </label>
+                {(schedule.kind === 'daily' || schedule.kind === 'weekly') && <label className="ws-field">At (UTC)
+                  <input className="ws-input" type="time" value={scheduleTime} disabled={!scheduleConfig}
+                    onChange={(event) => { if (event.target.value) patchTrigger({ cron: writeSchedule(schedule.kind, event.target.value, scheduleDay) }); }} />
+                </label>}
+                {schedule.kind === 'weekly' && <label className="ws-field">On
+                  <select className="ws-input" value={scheduleDay} disabled={!scheduleConfig} onChange={(event) => patchTrigger({ cron: writeSchedule('weekly', scheduleTime, Number(event.target.value)) })}>
+                    {WEEKDAYS.map((day, index) => <option key={day} value={index}>{day}</option>)}
+                  </select>
+                </label>}
+                {schedule.kind === 'custom' && <label className="ws-field">Cron expression (UTC)
+                  <input className="ws-input ws-mono" type="text" value={cron} disabled={!scheduleConfig} placeholder="*/15 * * * *" onChange={(event) => patchTrigger({ cron: event.target.value })} />
+                </label>}
+              </div>
+              <label className="ws-field" htmlFor="missed-schedule-policy">If a run is missed
+                <select className="ws-input" id="missed-schedule-policy" value={String(scheduleConfig?.missedPolicy ?? 'skip')} disabled={!scheduleConfig} onChange={(event) => patchTrigger({ missedPolicy: event.target.value })}>
+                  <option value="skip">Skip it (default)</option>
+                  <option value="run_latest">Run the latest missed one</option>
+                  <option value="catch_up">Catch up, up to 10 recent ones</option>
+                </select>
+              </label>
+              <p className="ws-small ws-muted">Times are UTC. Recovery is limited to the previous 24 hours and can run late after the server sleeps. Opt in only if a delayed run is acceptable, including any authorized writes. Paused or disabled schedules do not backfill.</p>
+            </>}
 
-          <div className="space-y-4">
-            <div>
-              <label className="block text-xs font-medium">Trigger Config (JSON)</label>
-              <textarea
-                rows={7}
-                value={triggerConfigJson}
-                onChange={(e) => setTriggerConfigJson(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-zinc-300 bg-zinc-950 p-3 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-500 dark:border-zinc-700"
-              />
-            </div>
-            {(triggerType === 'webhook_github' || triggerType === 'webhook_slack') && <div className="ab-panel space-y-3 p-3">
-              <p className="text-xs font-medium">Restrict incoming events to a source</p>
-              {triggerType==='webhook_github'&&<div>
-                <label htmlFor="github-source-mode" className="block text-xs font-medium">GitHub source</label>
-                <select id="github-source-mode" value={String(scheduleConfig?.sourceMode??'operator')} disabled={!scheduleConfig}
-                  onChange={event=>{if(!scheduleConfig)return;const next:Record<string,unknown>={...scheduleConfig,sourceMode:event.target.value};if(event.target.value==='registered')next.event='issues';setTriggerConfigJson(JSON.stringify(next,null,2));setDraftChanged(true);}}
-                  className="mt-1 w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700">
+            {triggerType === 'webhook_incoming' && <p className="ws-small ws-muted">Save the automation, then create its address from the list. The JSON your app sends becomes the trigger data: a field named "status" is {'{{trigger.status}}'}.</p>}
+
+            {triggerType === 'webhook_github' && <div>
+              <label className="ws-field" htmlFor="github-source-mode">GitHub source
+                <select className="ws-input" id="github-source-mode" aria-label="GitHub source" value={String(scheduleConfig?.sourceMode ?? 'operator')} disabled={!scheduleConfig}
+                  onChange={(event) => patchTrigger({ sourceMode: event.target.value, ...(event.target.value === 'registered' ? { event: 'issues' } : {}) })}>
                   <option value="operator">Operator-managed GitHub webhook</option>
                   <option value="registered">Registered GitHub Issues webhook</option>
                 </select>
-                <p className="mt-1 text-xs text-[var(--ab-muted-text)]">Registered sources require GitHub administrator access. Save the workflow, then use Manage webhook to generate its signing credential.</p>
-              </div>}
-              {(triggerType === 'webhook_github' ? [{key:'repositoryId',label:'GitHub repository ID',placeholder:'123456789'}] : [{key:'teamId',label:'Slack workspace ID',placeholder:'T12345678'},{key:'channelId',label:'Slack channel ID (optional)',placeholder:'C12345678'}]).map(field=><div key={field.key}>
-                <label htmlFor={'workflow-source-'+field.key} className="block text-xs font-medium">{field.label}</label>
-                <input id={'workflow-source-'+field.key} value={String(scheduleConfig?.[field.key]??'')} disabled={!scheduleConfig}
-                  onChange={event=>{if(!scheduleConfig)return;const next={...scheduleConfig};const value=event.target.value.trim();if(value)next[field.key]=value;else delete next[field.key];setTriggerConfigJson(JSON.stringify(next,null,2));setDraftChanged(true);}}
-                  placeholder={field.placeholder} className="mt-1 w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700" />
-              </div>)}
-              <p className="text-xs text-[var(--ab-muted-text)]">Blank IDs match the selected registered repository or, in operator mode, sources assigned to your account. Filters do not authorize new sources.</p>
+              </label>
+              <p className="ws-small ws-muted mt-1">Registered sources need GitHub administrator access. Save first, then use Manage webhook to create the signing secret.</p>
             </div>}
-            {triggerType === 'schedule' && <div className="ab-panel space-y-2 p-3">
-              <label htmlFor="missed-schedule-policy" className="block text-xs font-medium">Missed scheduled occurrences (UTC)</label>
-              <select id="missed-schedule-policy" value={String(scheduleConfig?.missedPolicy ?? 'skip')} disabled={!scheduleConfig}
-                onChange={event=>{ if (scheduleConfig) { setTriggerConfigJson(JSON.stringify({...scheduleConfig,missedPolicy:event.target.value},null,2)); setDraftChanged(true); } }}
-                className="w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700">
-                <option value="skip">Skip missed occurrences (default)</option>
-                <option value="run_latest">Run latest missed occurrence</option>
-                <option value="catch_up">Catch up to 10 recent occurrences</option>
-              </select>
-              <p className="text-xs text-[var(--ab-muted-text)]">Cron uses UTC. Recovery is limited to the previous 24 hours and can run late after server sleep. Opt in only if delayed execution is acceptable, including any authorized external writes. Paused or disabled schedules do not backfill when resumed.</p>
-              {!scheduleConfig && <p className="text-xs text-[var(--ab-muted-text)]">Correct the trigger configuration JSON to change this policy.</p>}
-            </div>}
-            <WorkflowStepEditor value={stepsJson} onChange={(value) => { setStepsJson(value); setDraftChanged(true); }} trigger={TRIGGER_LABELS[triggerType] ?? triggerType} />
-          </div>
+            {(triggerType === 'webhook_github' || triggerType === 'webhook_slack') && <>
+              {(triggerType === 'webhook_github'
+                ? [{ key: 'repositoryId', label: 'Only this repository (GitHub ID, optional)', placeholder: '123456789' }]
+                : [{ key: 'teamId', label: 'Slack workspace ID', placeholder: 'T12345678' }, { key: 'channelId', label: 'Only this channel (ID, optional)', placeholder: 'C12345678' }]
+              ).map((field) => (
+                <label key={field.key} className="ws-field" htmlFor={'workflow-source-' + field.key}>{field.label}
+                  <input className="ws-input" id={'workflow-source-' + field.key} value={String(scheduleConfig?.[field.key] ?? '')} disabled={!scheduleConfig} placeholder={field.placeholder} onChange={(event) => patchTrigger({ [field.key]: event.target.value.trim() })} />
+                </label>
+              ))}
+              <p className="ws-small ws-muted">Blank IDs match the registered repository or, in operator mode, sources assigned to your account. Filters do not authorize new sources.</p>
+            </>}
+          </section>
+          <div className="ws-flow-link" aria-hidden="true" />
+          <WorkflowStepEditor value={stepsJson} onChange={(value) => { setStepsJson(value); setDraftChanged(true); }} trigger={TRIGGER_OPTIONS.find((option) => option.value === triggerType)?.short ?? triggerType} triggerType={triggerType} />
+        </div>
 
-          <section className="ab-panel space-y-3 p-4" aria-label="Workflow preview">
-            <div><h3 className="text-sm font-semibold">Test without executing</h3><p className="text-xs text-zinc-500">Evaluate transforms and conditions with sample data. Sample read results let you preview downstream mappings. Preview stops at writes or reads without samples. No provider calls or saved runs.</p></div>
-            <label className="block text-xs font-medium">Sample trigger payload<textarea rows={3} id="workflow-preview-payload" value={samplePayload} onChange={(event) => setSamplePayload(event.target.value)} className="mt-1 w-full rounded-lg border border-zinc-300 bg-zinc-950 p-3 font-mono text-xs text-zinc-100 dark:border-zinc-700" /></label>
-            <details><summary className="cursor-pointer text-sm">Sample read results · preview only</summary>
-              <label className="block text-xs">JSON keyed by read step ID<textarea rows={5} className="mt-2 block w-full rounded-lg bg-zinc-950 p-3 font-mono text-white" value={fixtures} onChange={e=>setFixtures(e.target.value)} /></label>
+        <div className="ws-stack">
+          <section className="ws-card ws-pad ws-stack" aria-label="Workflow preview" data-testing>
+            <div><h3>Try it without sending</h3><p className="ws-small ws-muted">Runs your steps on made-up data. Nothing leaves ActionBridge, and it stops before any write.</p></div>
+            {variablesFor(triggerType).map((variable) => (
+              <label key={variable.path} className="ws-field">Sample: {variable.label.toLowerCase()}
+                <input className="ws-input" disabled={!sample} value={sample ? readPath(sample, variable.path) : ''}
+                  onChange={(event) => { if (sample) setSamplePayload(JSON.stringify(writePath(sample, variable.path, typeof variable.sample === 'number' && event.target.value !== '' && Number.isFinite(Number(event.target.value)) ? Number(event.target.value) : event.target.value), null, 2)); }} />
+              </label>
+            ))}
+            <details className="ws-small">
+              <summary className="font-semibold">Sample data as JSON</summary>
+              <label className="ws-field mt-2">Sample trigger payload<textarea className="ws-input ws-mono" rows={6} id="workflow-preview-payload" value={samplePayload} onChange={(event) => setSamplePayload(event.target.value)} /></label>
+              <label className="ws-field mt-2">Sample read results, keyed by read step ID<textarea className="ws-input ws-mono" rows={5} value={fixtures} onChange={(e) => setFixtures(e.target.value)} /></label>
             </details>
-            <button type="button" disabled={previewBusy} onClick={() => void previewWorkflow()} className="rounded-lg bg-zinc-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900">{previewBusy ? 'Previewing…' : 'Preview workflow'}</button>
-            {previewError && <p role="alert" className="text-sm text-rose-600 dark:text-rose-300">{previewError}</p>}
-            {preview && <div className="space-y-2" aria-live="polite"><p className="text-xs font-medium">Preview results · no provider calls</p>{preview.map((step) => <div key={step.id} className="rounded-lg border border-zinc-200 p-3 dark:border-zinc-800"><div className="flex flex-wrap justify-between gap-2 text-xs"><span className="font-semibold">{step.name}</span><span className="font-mono">{step.status.replaceAll('_', ' ')}</span></div>{step.detail !== undefined && <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(step.detail, null, 2)}</pre>}</div>)}</div>}
+            <button type="button" className="ws-btn" disabled={previewBusy} onClick={() => void previewWorkflow()}>{previewBusy ? 'Testing…' : 'Test steps'}</button>
+            {previewError && <p role="alert" className="ws-notice" data-tone="deny">{previewError}</p>}
+            {preview && <div className="ws-stack !gap-2" aria-live="polite">
+              <p className="ws-small font-semibold">Test results. Nothing was sent.</p>
+              {preview.map((step) => <div key={step.id} className="rounded-[10px] border border-[var(--ab-border)] p-3">
+                <div className="ws-between ws-small"><strong>{step.name}</strong><Tag>{step.status.replaceAll('_', ' ')}</Tag></div>
+                {step.detail !== undefined && <pre className="ws-code mt-2">{JSON.stringify(step.detail, null, 2)}</pre>}
+              </div>)}
+            </div>}
           </section>
 
-          <fieldset className="grid gap-3 rounded-xl border border-zinc-200 p-4 sm:grid-cols-3 dark:border-zinc-800">
-            <legend className="px-2 text-xs font-semibold">Retry policy</legend>
-            <label className="text-xs font-medium">Maximum attempts<input type="number" min={1} max={10} required className="mt-1 w-full rounded-lg border border-zinc-300 p-2 dark:border-zinc-700 dark:bg-zinc-950" value={retryPolicy.maxAttempts} onChange={(e) => setRetryPolicy({ ...retryPolicy, maxAttempts: Number(e.target.value) })} /></label>
-            <label className="text-xs font-medium">Backoff (milliseconds)<input type="number" min={10} max={60000} required className="mt-1 w-full rounded-lg border border-zinc-300 p-2 dark:border-zinc-700 dark:bg-zinc-950" value={retryPolicy.backoffMs} onChange={(e) => setRetryPolicy({ ...retryPolicy, backoffMs: Number(e.target.value) })} /></label>
-            <label className="text-xs font-medium">Backoff type<select className="mt-1 w-full rounded-lg border border-zinc-300 p-2 dark:border-zinc-700 dark:bg-zinc-950" value={retryPolicy.backoffType} onChange={(e) => setRetryPolicy({ ...retryPolicy, backoffType: e.target.value })}><option value="exponential">Exponential</option><option value="fixed">Fixed</option></select></label>
-          </fieldset>
-          <div className="flex justify-end gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => { if (mayReplaceDraft()) setShowBuilder(false); }}
-              className="rounded-xl border border-zinc-300 px-4 py-2 text-xs font-medium transition hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-500 disabled:opacity-50"
-            >
-              {saving ? 'Saving...' : 'Save Workflow'}
-            </button>
-          </div>
-        </form>
-      )}
+          <details className="ws-card ws-pad">
+            <summary className="font-semibold">Advanced</summary>
+            <div className="ws-stack mt-3">
+              <fieldset className="ws-stack !gap-3">
+                <legend className="ws-small font-semibold mb-2">If a step fails</legend>
+                <label className="ws-field">Maximum attempts<input className="ws-input" type="number" min={1} max={10} required value={retryPolicy.maxAttempts} onChange={(e) => setRetryPolicy({ ...retryPolicy, maxAttempts: Number(e.target.value) })} /></label>
+                <label className="ws-field">Wait between tries (milliseconds)<input className="ws-input" type="number" min={10} max={60000} required value={retryPolicy.backoffMs} onChange={(e) => setRetryPolicy({ ...retryPolicy, backoffMs: Number(e.target.value) })} /></label>
+                <label className="ws-field">How the wait grows<select className="ws-input" value={retryPolicy.backoffType} onChange={(e) => setRetryPolicy({ ...retryPolicy, backoffType: e.target.value })}><option value="exponential">Longer each time</option><option value="fixed">Always the same</option></select></label>
+              </fieldset>
+              <label className="ws-field">Trigger settings (JSON)<textarea className="ws-input ws-mono" rows={6} value={triggerConfigJson} onChange={(e) => setTriggerConfigJson(e.target.value)} /></label>
+            </div>
+          </details>
+        </div>
+      </div>
+    </form>
+  );
 
-      {<section className="ws-workflow-toolbar" aria-label="Workflow library">
-        <div className="ws-workflow-toolbar-head"><div><h2>Workflow library</h2><p>{loading ? 'Workflow library' : listLoadFailed ? 'List may be out of date' : visibleWorkflows.length + ' of ' + counts.all + ' workflows'}</p></div><button type="button" className="ab-secondary-button" disabled={loading || listRefreshing} onClick={() => void refreshList()}><RefreshCcw size={15} className={listRefreshing ? 'animate-spin' : ''}/> Refresh workflows</button></div>
-        <div className="ws-workflow-filters"><label className="ws-workflow-search"><Search size={16}/><input aria-label="Search workflows" placeholder="Search name, description or trigger" value={query} onChange={e=>setQuery(e.target.value)}/></label>
-        <div className="ws-workflow-tabs" role="group" aria-label="Filter workflow status">{(['all','active','paused','disabled'] as const).map(status=><button key={status} type="button" aria-pressed={statusFilter===status} onClick={()=>setStatusFilter(status)}>{status[0]?.toUpperCase()+status.slice(1)} <span>{loading ? '—' : counts[status]}</span></button>)}</div></div>
-      </section>}
-      {loading ? (
-        <PageSkeleton rows={3} />
-      ) : listLoadFailed && workflows.length === 0 ? (
-        <div className="ab-panel p-6 text-center" role="status">Workflow library unavailable. Use Refresh workflows to retry.</div>
-      ) : workflows.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-zinc-300 bg-white/80 p-12 text-center dark:border-zinc-800 dark:bg-zinc-900/40">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
-            <WorkflowIcon className="h-6 w-6" />
+  const history = (wf: WorkflowItem) => {
+    const runs = runsByWorkflow[wf.id];
+    return (
+      <div className="ws-stack w-full !gap-3 border-t border-[var(--ab-border)] pt-3">
+        <div className="ws-between">
+          <div>
+            <h4 className="font-semibold">Execution history</h4>
+            {activeHistoryKey.split(',').includes(wf.id) && <p className="ws-small ws-muted">Active runs refresh for up to one minute while this history is open.</p>}
           </div>
-          <div className="mt-3 text-sm font-semibold">No workflows configured</div>
-          <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-            Load one of the templates above or create a custom multi-step workflow.
+          <button type="button" className="ws-btn ws-btn-sm" disabled={historyLoading[wf.id]} onClick={() => void loadRuns(wf.id, false)}>Refresh runs</button>
+        </div>
+        {cursors[wf.id] && <button type="button" className="ws-btn ws-btn-sm justify-self-start" disabled={historyLoading[wf.id]} onClick={() => void loadRuns(wf.id, false, false, cursors[wf.id]!)}>Load older runs</button>}
+        {historyErrors[wf.id] && <p role="alert" className="ws-notice" data-tone="deny">{historyErrors[wf.id]}{runs ? ' Showing the last loaded history.' : ' Use Refresh runs to retry.'}</p>}
+        {historyLoading[wf.id] && <p role="status" className="ws-small ws-muted">Loading execution history…</p>}
+        {runs && runs.length === 0 && !historyErrors[wf.id] && !historyLoading[wf.id] ? <p className="ws-small ws-muted">No runs recorded yet.</p> : (runs ?? []).map((run) => (
+          <div key={run.id} id={'run-' + run.id} className="ws-stack !gap-2 rounded-[10px] border border-[var(--ab-border)] p-3">
+            <div className="ws-between">
+              <div className="ws-row">
+                <Tag tone={run.status === 'succeeded' ? 'ok' : run.status === 'failed' ? 'deny' : 'wait'}>{run.status.replaceAll('_', ' ')}</Tag>
+                <span className="ws-small">Run {run.id.slice(0, 8)}, attempt {run.attempt}, {run.triggerSource}</span>
+                {lateRun(run.triggerPayload?.scheduledAt, run.startedAt) && <Tag tone="wait">ran {lateRun(run.triggerPayload?.scheduledAt, run.startedAt)} late</Tag>}
+              </div>
+              <span className="ws-small ws-muted">{new Date(run.createdAt).toLocaleString()}</span>
+            </div>
+            {run.errorMessage && <div className="ws-notice" data-tone="deny">{run.errorMessage}</div>}
+            {run.status === 'awaiting_approval' && run.steps.filter((step) => step.status === 'awaiting_approval').map((step) => (
+              <div key={step.stepId} className="ws-notice ws-stack !gap-2" data-tone="wait">
+                <p className="font-semibold">Approval required · {step.stepId}</p>
+                <p>{step.approvalSummary ?? 'Review the resolved action before resuming.'}</p>
+                <p className="ws-small ws-muted">Expires: {step.approvalExpiresAt ? new Date(step.approvalExpiresAt).toLocaleString() : 'Unavailable'}</p>
+                <details open><summary className="ws-small font-semibold">Resolved inputs (redacted)</summary><pre className="ws-code mt-2">{JSON.stringify(step.inputSnapshot ?? {}, null, 2)}</pre></details>
+                <p className="ws-small">Approval authorizes this exact write once. Declining stops remaining steps; previously completed actions are not undone.</p>
+                <div className="ws-row">
+                  <button type="button" className="ws-btn ws-btn-pri ws-btn-sm" disabled={decidingApproval !== null} onClick={() => void decideRunApproval(wf.id, run.id, step.stepId, 'approve')}>Approve and resume</button>
+                  <button type="button" className="ws-btn ws-btn-bad ws-btn-sm" disabled={decidingApproval !== null} onClick={() => void decideRunApproval(wf.id, run.id, step.stepId, 'deny')}>Decline and stop</button>
+                </div>
+              </div>
+            ))}
+            {run.status === 'needs_review' && (
+              <div className="ws-notice ws-stack !gap-2" data-tone="wait">
+                <p className="font-semibold">External effects need review</p>
+                <p className="ws-small">Inspect the connected app and activity log. An interrupted action may already have executed. Recording this review does not replay or undo anything.</p>
+                <label className="ws-field" htmlFor={`review-${run.id}`}>What did you find?
+                  <textarea className="ws-input" id={`review-${run.id}`} rows={3} maxLength={2000} value={reviewNotes[run.id] ?? ''} onChange={(event) => setReviewNotes((prev) => ({ ...prev, [run.id]: event.target.value }))} />
+                </label>
+                <label className="ws-check"><input type="checkbox" checked={reviewConfirmed[run.id] ?? false} onChange={(event) => setReviewConfirmed((prev) => ({ ...prev, [run.id]: event.target.checked }))} />I reviewed the external effects and understand this does not rerun the workflow.</label>
+                <button type="button" className="ws-btn ws-btn-sm justify-self-start" disabled={reconcilingId !== null || !reviewConfirmed[run.id] || (reviewNotes[run.id]?.trim().length ?? 0) < 10} onClick={() => void reconcileRun(wf.id, run.id)}>Record reconciliation</button>
+              </div>
+            )}
+            {run.reconciliationNote && <div className="ws-small"><p className="font-semibold">Recorded review {run.reconciledAt ? new Date(run.reconciledAt).toLocaleString() : ''}</p><p className="ws-muted ws-break">{run.reconciliationNote}</p></div>}
+            <div className="ws-chips">
+              {run.steps.map((step) => <span key={step.stepId} className="ws-chip"><strong>{step.stepId}</strong>{step.status.replaceAll('_', ' ')}{step.durationMs !== null ? `, ${step.durationMs}ms` : ''}</span>)}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  };
+
+  const row = (wf: WorkflowItem) => {
+    const status = workflowStatus(wf);
+    const isRunsOpen = Boolean(openRuns[wf.id]);
+    const blocked = runningId !== null || wf.paused || !wf.enabled;
+    return (
+      <article key={wf.id}>
+        <div className="ws-grow min-w-[240px]">
+          <h3>{wf.name}</h3>
+          <p className="ws-small">{describeTrigger(wf.triggerType, wf.triggerConfig)}: {describeSteps(wf.steps)}</p>
+          {wf.triggerType === 'schedule' && wf.enabled && !wf.paused && overdueBy(wf.nextRunAt) && <p className="ws-small ws-notice" data-tone="wait">A run is {overdueBy(wf.nextRunAt)} overdue. The server was asleep or its worker is not running.</p>}
+          {wf.description && <p className="ws-small ws-muted ws-break">{wf.description}</p>}
+          <p className="ws-small ws-muted flex flex-wrap gap-x-3">
+            <span>{wf.steps.length} step{wf.steps.length === 1 ? '' : 's'}</span>
+            <span>Retries: {wf.retryPolicy.maxAttempts}x {wf.retryPolicy.backoffType}</span>
+            <span>{wf.lastRunAt ? `Last run ${ago(wf.lastRunAt)}` : 'Never run'}</span>
           </p>
         </div>
-      ) : visibleWorkflows.length === 0 ? (
-        <div className="ab-panel space-y-3 p-8 text-center"><h3 className="text-sm font-semibold">No matching workflows</h3><p className="text-xs text-[var(--ab-muted-text)]">Try a different search or status.</p><button type="button" className="ab-secondary-button" onClick={()=>{setQuery('');setStatusFilter('all');}}>Clear filters</button></div>
-      ) : (
-        <div className="space-y-4">
-          {visibleWorkflows.map((wf) => {
-            const runs = runsByWorkflow[wf.id];
-            const isRunsOpen = Boolean(openRuns[wf.id]);
-            const parsedSteps = wf.steps.map(parseStepSummary);
-
-            return (
-              <div
-                key={wf.id}
-                className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs transition hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900/60 dark:hover:border-zinc-700"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-base font-semibold">{wf.name}</h3>
-                      <span className="rounded-md bg-zinc-100 px-2 py-0.5 font-mono text-[11px] text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
-                        {wf.triggerType}
-                      </span>
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                          !wf.enabled
-                            ? 'bg-zinc-500/15 text-zinc-700 dark:text-zinc-300'
-                            : wf.paused
-                            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                            : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                        }`}
-                      >
-                        {!wf.enabled ? 'Disabled' : wf.paused ? 'Paused' : 'Active'}
-                      </span>
-                    </div>
-                    {wf.description && (
-                      <p className="text-xs text-zinc-600 dark:text-zinc-400">{wf.description}</p>
-                    )}
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-zinc-500">
-                      <span>{wf.steps.length} step(s)</span>
-                      <span>
-                        Retries: {wf.retryPolicy.maxAttempts}x {wf.retryPolicy.backoffType}
-                      </span>
-                      {wf.lastRunAt && (
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="h-3 w-3" />
-                          Last run: {new Date(wf.lastRunAt).toLocaleString()}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
-                    <button type="button" onClick={() => editWorkflow(wf)} className="rounded-xl border border-zinc-200 px-3 py-1.5 text-xs font-medium hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800" aria-label={'Edit ' + wf.name}>Edit</button>
-                    <button type="button" onClick={() => editWorkflow(wf, true)} className="rounded-xl border border-zinc-200 px-3 py-1.5 text-xs font-medium hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800" aria-label={'Duplicate ' + wf.name}>Duplicate</button>
-                    <button
-                      type="button"
-                      disabled={runningId !== null || wf.paused || !wf.enabled}
-                      onClick={() => void runNow(wf)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-500 disabled:opacity-50"
-                    >
-                      <Play className="h-3.5 w-3.5" />
-                      {runningId === wf.id ? 'Running...' : 'Run Now'}
-                    </button>
-                    <button type="button" disabled={runningId !== null || wf.paused || !wf.enabled} onClick={() => { setManualPayload('{"note":"Manual run from ActionBridge UI"}'); setRunPayloadId(runPayloadId === wf.id ? null : wf.id); }} className="ab-secondary-button text-xs disabled:opacity-40">Run with payload</button>
-                    <button
-                      type="button"
-                      onClick={() => togglePaused(wf)}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-950 dark:hover:bg-zinc-800"
-                    >
-                      <Pause className="h-3.5 w-3.5" /> {wf.paused ? 'Resume' : 'Pause'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void toggleRuns(wf.id)}
-                      className="inline-flex items-center gap-1 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-950 dark:hover:bg-zinc-800"
-                    >
-                      {isRunsOpen ? (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      )}
-                      View Runs
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => deleteWorkflow(wf.id, wf.name)}
-                      className="rounded-xl border border-rose-200 px-2.5 py-1.5 text-xs text-rose-600 transition hover:bg-rose-50 dark:border-rose-500/30 dark:text-rose-400 dark:hover:bg-rose-500/10"
-                      aria-label={`Delete ${wf.name}`}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                {runPayloadId === wf.id && <section aria-label="Manual run payload" className="ab-panel mt-4 space-y-3 p-4"><label className="block text-xs font-medium">Trigger payload<textarea aria-label="Trigger payload" rows={4} value={manualPayload} onChange={(e) => setManualPayload(e.target.value)} className="mt-2 w-full rounded-lg bg-zinc-950 p-3 font-mono text-xs text-white" /></label><p className="text-xs text-[var(--ab-muted-text)]">This is a real execution, not a preview. The supplied JSON becomes trigger data.</p><div className="flex gap-2"><button type="button" className="ab-primary-button" onClick={() => runCustom(wf)} disabled={runningId !== null}>Execute with payload</button><button type="button" className="ab-secondary-button" onClick={() => setRunPayloadId(null)}>Cancel run</button></div></section>}
-                {wf.triggerType==='webhook_github'&&<GitHubWebhookSetup workflowId={wf.id} registeredMode={wf.triggerConfig.sourceMode==='registered'}/>}
-                {/* Visual Step Pipeline Diagram */}
-                <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-zinc-100 bg-zinc-50/80 px-3.5 py-2.5 dark:border-zinc-800/80 dark:bg-zinc-950/60">
-                  <div className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
-                    <span className="h-1.5 w-1.5 rounded-full bg-indigo-500" />
-                    {TRIGGER_LABELS[wf.triggerType] ?? wf.triggerType}
-                  </div>
-                  {parsedSteps.map((step) => (
-                    <div key={step.id} className="flex items-center gap-2">
-                      <ArrowRight className="h-3.5 w-3.5 text-zinc-400" />
-                      <div
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] ${
-                          STEP_TYPE_STYLES[step.type] ??
-                          'border-zinc-200 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'
-                        }`}
-                      >
-                        <span className="font-mono text-[10px] uppercase opacity-75">
-                          {step.type}
-                        </span>
-                        <span className="font-medium">{step.label}</span>
-                        {step.detail && (
-                          <span className="font-mono text-[10px] opacity-80">({step.detail})</span>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {isRunsOpen && (
-                  <div className="mt-4 space-y-2.5 border-t border-zinc-100 pt-4 dark:border-zinc-800">
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <h3 className="text-sm font-semibold">Execution history</h3>
-                        {activeHistoryKey.split(',').includes(wf.id) && (
-                          <p className="mt-1 text-xs text-[var(--ab-muted-text)]">Active runs refresh for up to one minute while this history is open.</p>
-                        )}
-                      </div>
-                      <button type="button" className="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs dark:border-zinc-700" disabled={historyLoading[wf.id]} onClick={() => void loadRuns(wf.id, false)}>Refresh runs</button>
-                    </div>
-                    {cursors[wf.id] && <button type="button" className="ab-secondary-button" disabled={historyLoading[wf.id]} onClick={()=>void loadRuns(wf.id,false,false,cursors[wf.id]!)}>Load older runs</button>}
-                    {historyErrors[wf.id] && <p role="alert" className="text-xs text-rose-600 dark:text-rose-300">{historyErrors[wf.id]}{runs ? ' Showing the last loaded history.' : ' Use Refresh runs to retry.'}</p>}
-                    {historyLoading[wf.id] && <p role="status" className="text-xs text-[var(--ab-muted-text)]">Loading execution history…</p>}
-                    {runs && runs.length === 0 && !historyErrors[wf.id] && !historyLoading[wf.id] ? (
-                      <div className="text-xs text-zinc-500">No runs recorded yet.</div>
-                    ) : (
-                      (runs ?? []).map((run) => {
-                        const isSuccess = run.status === 'succeeded';
-                        return (
-                          <div
-                            key={run.id} id={'run-'+run.id}
-                            className="rounded-xl border border-zinc-200 bg-zinc-50/90 p-3.5 text-xs dark:border-zinc-800 dark:bg-zinc-950"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex items-center gap-2">
-                                <span
-                                  className={`h-2 w-2 rounded-full ${
-                                    isSuccess ? 'bg-emerald-500' : run.status === 'failed' ? 'bg-rose-500' : 'bg-amber-500'
-                                  }`}
-                                />
-                                <span className="font-mono font-semibold">
-                                  Run {run.id.slice(0, 8)} · {run.status} (attempt {run.attempt})
-                                </span>
-                                <span className="rounded bg-zinc-200/70 px-1.5 py-0.5 font-mono text-[10px] text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
-                                  {run.triggerSource}
-                                </span>
-                              </div>
-                              <span className="font-mono text-[11px] text-zinc-500">
-                                {new Date(run.createdAt).toLocaleString()}
-                              </span>
-                            </div>
-
-                            {run.errorMessage && (
-                              <div className="mt-2 rounded-lg border border-rose-500/20 bg-rose-500/10 px-2.5 py-1.5 text-rose-700 dark:text-rose-300">
-                                {run.errorMessage}
-                              </div>
-                            )}
-
-                            {run.status === 'awaiting_approval' && run.steps.filter(step=>step.status==='awaiting_approval').map(step=>(
-                              <div key={step.stepId} className="mt-3 space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
-                                <p className="font-semibold">Approval required · {step.stepId}</p>
-                                <p>{step.approvalSummary ?? 'Review the resolved action before resuming.'}</p>
-                                <p className="text-xs font-medium">Expires: {step.approvalExpiresAt?new Date(step.approvalExpiresAt).toLocaleString():'Unavailable'}</p>
-                                <details open><summary className="cursor-pointer font-medium">Resolved inputs (redacted)</summary>
-                                  <pre className="mt-2 max-h-48 overflow-auto rounded-lg bg-white p-3 text-xs dark:bg-zinc-950">{JSON.stringify(step.inputSnapshot??{},null,2)}</pre>
-                                </details>
-                                <p className="text-xs">Approval authorizes this exact write once. Declining stops remaining steps; previously completed actions are not undone.</p>
-                                <div className="flex flex-wrap gap-2">
-                                  <button type="button" disabled={decidingApproval!==null} onClick={()=>void decideRunApproval(wf.id,run.id,step.stepId,'approve')} className="rounded-lg bg-zinc-900 px-3 py-2 font-semibold text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900">Approve and resume</button>
-                                  <button type="button" disabled={decidingApproval!==null} onClick={()=>void decideRunApproval(wf.id,run.id,step.stepId,'deny')} className="rounded-lg border border-amber-400 px-3 py-2 font-medium disabled:opacity-50">Decline and stop</button>
-                                </div>
-                              </div>
-                            ))}
-                            {run.status === 'needs_review' && (
-                              <div className="mt-3 space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-950 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
-                                <p className="font-semibold">External effects need review</p>
-                                <p>Inspect the connected provider and activity log. An interrupted action may already have executed. Recording this review does not replay or undo anything.</p>
-                                <label className="block" htmlFor={`review-${run.id}`}>What did you find?</label>
-                                <textarea id={`review-${run.id}`} rows={3} maxLength={2000} value={reviewNotes[run.id] ?? ''} onChange={(event) => setReviewNotes((prev) => ({ ...prev, [run.id]: event.target.value }))} className="w-full rounded-lg border border-amber-400 bg-white p-2 text-zinc-900 dark:bg-zinc-900 dark:text-zinc-100" />
-                                <label className="flex items-start gap-2"><input type="checkbox" checked={reviewConfirmed[run.id] ?? false} onChange={(event) => setReviewConfirmed((prev) => ({ ...prev, [run.id]: event.target.checked }))} /> I reviewed the external effects and understand this does not rerun the workflow.</label>
-                                <button type="button" disabled={reconcilingId !== null || !reviewConfirmed[run.id] || (reviewNotes[run.id]?.trim().length ?? 0) < 10} onClick={() => void reconcileRun(wf.id, run.id)} className="rounded-lg bg-amber-800 px-3 py-2 font-semibold text-white disabled:opacity-50">Record reconciliation</button>
-                              </div>
-                            )}
-                            {run.reconciliationNote && (
-                              <div className="mt-2 rounded-lg border border-zinc-200 p-2 dark:border-zinc-700">
-                                <p className="font-semibold">Recorded review {run.reconciledAt ? new Date(run.reconciledAt).toLocaleString() : ''}</p>
-                                <p className="whitespace-pre-wrap break-words">{run.reconciliationNote}</p>
-                              </div>
-                            )}
-
-                            <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                              {run.steps.map((s) => (
-                                <span
-                                  key={s.stepId}
-                                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 font-mono text-[11px] dark:border-zinc-800 dark:bg-zinc-900"
-                                >
-                                  <span
-                                    className={`h-1.5 w-1.5 rounded-full ${
-                                      s.status === 'succeeded' ? 'bg-emerald-500' : 'bg-rose-500'
-                                    }`}
-                                  />
-                                  <span>{s.stepId}:</span>
-                                  <span className="font-medium">{s.status}</span>
-                                  {s.durationMs !== null && (
-                                    <span className="text-zinc-400">({s.durationMs}ms)</span>
-                                  )}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
+        <Tag tone={status === 'active' ? 'ok' : status === 'paused' ? 'wait' : undefined}>{status === 'active' ? 'Active' : status === 'paused' ? 'Paused' : 'Disabled'}</Tag>
+        <div className="ws-row">
+          <button type="button" className="ws-btn ws-btn-sm ws-btn-pri" disabled={blocked} onClick={() => void runNow(wf)}>{runningId === wf.id ? 'Running…' : 'Run'}</button>
+          <button type="button" className="ws-btn ws-btn-sm" onClick={() => editWorkflow(wf)} aria-label={'Edit ' + wf.name}>Edit</button>
+          <MoreMenu label={`More actions for ${wf.name}`}>
+            <button type="button" className="ws-btn ws-btn-sm" aria-expanded={isRunsOpen} onClick={() => void toggleRuns(wf.id)}>History</button>
+            <button type="button" className="ws-btn ws-btn-sm" disabled={blocked} onClick={() => { setManualPayload(JSON.stringify(wf.triggerType === 'manual' ? { note: 'Manual run from ActionBridge UI' } : sampleFor(wf.triggerType))); setRunPayloadId(runPayloadId === wf.id ? null : wf.id); }}>Run with custom data</button>
+            <button type="button" className="ws-btn ws-btn-sm" onClick={() => editWorkflow(wf, true)} aria-label={'Duplicate ' + wf.name}>Duplicate</button>
+            <button type="button" className="ws-btn ws-btn-sm" onClick={() => togglePaused(wf)}>{wf.paused ? 'Resume' : 'Pause'}</button>
+            <button type="button" className="ws-btn ws-btn-sm ws-btn-bad" onClick={() => void deleteWorkflow(wf.id, wf.name)} aria-label={`Delete ${wf.name}`}>Delete</button>
+          </MoreMenu>
         </div>
-      )}
+
+        {runPayloadId === wf.id && (
+          <section aria-label="Manual run payload" className="ws-stack w-full !gap-2 border-t border-[var(--ab-border)] pt-3">
+            <label className="ws-field">Trigger payload<textarea className="ws-input ws-mono" aria-label="Trigger payload" rows={4} value={manualPayload} onChange={(e) => setManualPayload(e.target.value)} /></label>
+            <p className="ws-small ws-muted">This is a real run, not a test. The JSON above becomes the trigger data.</p>
+            <div className="ws-row">
+              <button type="button" className="ws-btn ws-btn-pri ws-btn-sm" onClick={() => runCustom(wf)} disabled={runningId !== null}>Run with this data</button>
+              <button type="button" className="ws-btn ws-btn-sm" onClick={() => setRunPayloadId(null)}>Close</button>
+            </div>
+          </section>
+        )}
+        {wf.triggerType === 'webhook_incoming' && <IncomingWebhookSetup workflowId={wf.id} createdAt={typeof wf.triggerConfig.hookCreatedAt === 'string' ? wf.triggerConfig.hookCreatedAt : null} onChanged={() => void loadWorkflows().catch(() => setListLoadFailed(true))} />}
+        {wf.triggerType === 'webhook_github' && <GitHubWebhookSetup workflowId={wf.id} registeredMode={wf.triggerConfig.sourceMode === 'registered'} />}
+        {isRunsOpen && history(wf)}
+      </article>
+    );
+  };
+
+  const starters = templates.length > 0 && (
+    <section className="ws-stack !gap-3" aria-label="Ready-made automations">
+      <div className="ws-between">
+        <h2>Ready-made</h2>
+        {templates.length > 2 && <button type="button" className="ws-link ws-small" onClick={() => setExpandedTemplates((v) => !v)}>{expandedTemplates ? 'Show fewer' : `View all ${templates.length}`}</button>}
+      </div>
+      <div className="ws-two !gap-3">
+        {templates.slice(0, expandedTemplates ? templates.length : 2).map((tpl) => (
+          <div key={tpl.key} className="ws-card ws-pad ws-between !flex-nowrap">
+            <div className="min-w-0">
+              <h3>{tpl.name}</h3>
+              <p className="ws-small ws-muted">{tpl.description}</p>
+            </div>
+            <button type="button" className="ws-btn ws-btn-sm shrink-0" onClick={() => loadTemplateIntoBuilder(tpl)}>Use this<span className="sr-only">: {tpl.name}</span></button>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+
+  return (
+    <div className="ws-page">
+      <PageHeader title="Automations" intro="When something happens, do something.">
+        {!showBuilder && <button type="button" className="ws-btn ws-btn-pri" onClick={openNewWorkflow}>New automation</button>}
+      </PageHeader>
+
+      {showBuilder ? builder : <>
+        {message && <div role="status" className="ws-notice" data-tone="ok">{message}</div>}
+        {error && <div role="alert" className="ws-notice" data-tone="deny">{error}</div>}
+        {templateLoadFailed && <p role="status" className="ws-notice">Ready-made automations are unavailable right now. <button type="button" className="ws-btn ws-btn-sm" onClick={() => void loadTemplates()}>Retry templates</button></p>}
+
+        <section aria-label="Your automations" className="ws-card">
+          <div className="ws-card-head">
+            <div><h2>Your automations</h2><p>{loading ? 'Loading…' : listLoadFailed ? 'List may be out of date' : `${visibleWorkflows.length} of ${counts.all}`}</p></div>
+            <div className="ws-row">
+              <input className="ws-input !w-56 max-w-full" type="search" aria-label="Search automations" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} />
+              <div className="ws-seg" role="group" aria-label="Filter automation status">
+                {(['all', 'active', 'paused', 'disabled'] as const).map((value) => <button key={value} type="button" aria-pressed={statusFilter === value} onClick={() => setStatusFilter(value)}>{value[0]?.toUpperCase() + value.slice(1)} <span>{loading ? '—' : counts[value]}</span></button>)}
+              </div>
+              <button type="button" className="ws-btn ws-btn-sm" disabled={loading || listRefreshing} onClick={() => void refreshList()}>{listRefreshing ? 'Refreshing…' : 'Refresh'}</button>
+            </div>
+          </div>
+          {loading ? <div className="ws-pad"><PageSkeleton rows={3} /></div>
+            : listLoadFailed && workflows.length === 0 ? <div className="ws-empty" role="status"><p>Your automations could not be loaded. Use Refresh to retry.</p></div>
+            : workflows.length === 0 ? <div className="ws-empty"><h3>No automations yet</h3><p>Start from a ready-made one, or build your own in a few choices.</p><button type="button" className="ws-btn" onClick={openNewWorkflow}>Build an automation</button></div>
+            : visibleWorkflows.length === 0 ? <div className="ws-empty"><h3>No matching automations</h3><p>Try a different search or status.</p><button type="button" className="ws-btn" onClick={() => { setQuery(''); setStatusFilter('all'); }}>Clear filters</button></div>
+            : <div className="ws-list">{visibleWorkflows.map(row)}</div>}
+        </section>
+        {starters}
+      </>}
     </div>
   );
 }

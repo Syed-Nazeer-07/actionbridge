@@ -29,3 +29,21 @@ Once a write enters the adapter, failures conservatively require investigation, 
 Deploy API and worker together after draining old processes. Older binaries do not understand pending reservations. Before rollback, suspend writes and reconcile pending records. Avoid mixed-version writers.
 
 Memory API and durable worker both sweep expired workflow approvals every five seconds in batches of 100. Decisions also check expiry under a lock.
+
+## Incoming web address
+
+An automation can start when another service sends a `POST` to its own address, `/api/hooks/<automation id>/<secret>`.
+
+- The address is shown once. Creating a new one or removing it stops the old one at once. Only a hash of the secret is stored, and application request logs hide it. Proxy or host logs in front of the API may still record full addresses.
+- Accepts JSON or form data up to 256 KB, at most 30 calls a minute per address and caller. The body becomes the trigger data.
+- A repeated `Idempotency-Key`, `webhook-id` or `X-GitHub-Delivery` header runs the automation once. Calls without one are separate events.
+- Anyone holding the address can start the automation and choose its data. Keep "ask me on each run" for writes that matter.
+
+## HTTP request step
+
+A step can call a public HTTPS API with `GET`, `POST`, `PUT` or `PATCH`. `DELETE` is not offered, because automations never run destructive actions.
+
+- Anything other than `GET` needs the same explicit consent as an app write.
+- The host must be typed as fixed text. Variables may fill the path, query and body, and are URL-encoded in the URL.
+- Private and reserved addresses and redirects are refused. Responses are limited to 256 KB and 30 seconds.
+- An API key is saved encrypted for one host, sent only to that host, never returned by ActionBridge and removed from responses before they are stored.

@@ -1,35 +1,18 @@
 'use client';
 
-import {
-  Activity,
-  AlertTriangle,
-  ArrowRight,
-  Blocks,
-  Check,
-  CheckCircle2,
-  Copy,
-  RefreshCcw,
-  Server,
-  Workflow,
-  ShieldAlert,
-  XCircle,
-} from 'lucide-react';
+import { ArrowRight, Check, Copy, RefreshCcw } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { MetricTile } from '@/components/MetricTile';
-import { ProviderBadge } from '@/components/ProviderIcon';
-import { useWorkspaceRuntime, useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
+import { AppIcon, PageHeader, Tag, actionLabel, ago, type Tone } from '@/components/app/ui';
+import { useVerifiedWorkspaceUser, useWorkspaceRuntime, useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
 import { useToast } from '@/components/ToastProvider';
 import { apiFetch, recentExecutionsPath } from '@/lib/api';
+import { providerName } from '@/lib/provider-directory';
 
 interface IntegrationItem {
   provider: string;
   displayName: string;
-  connection: {
-    status: string;
-    externalAccountName: string | null;
-    lastErrorMessage: string | null;
-  };
+  connection: { status: string; externalAccountName: string | null; lastErrorMessage: string | null };
   toolsAvailableCount: number;
 }
 
@@ -46,18 +29,46 @@ interface ActivityLog {
 
 interface OverviewSnapshot {
   automation?: string;
-  usage?: {attempts:number; successes:number; activeDays:number};
-  backlog?: {queued:number; review:number; oldest:string|null};
+  usage?: { attempts: number; successes: number; activeDays: number };
+  backlog?: { queued: number; review: number; oldest: string | null };
   firstReadSeconds?: number | null;
   repeatedWorkflows7d?: number;
   firstRead?: string | null;
   integrations: IntegrationItem[];
   activeTokens: number;
   workflows: { active: number; total: number };
+  // Absent from an API that has not been redeployed yet.
+  clients?: Array<{ name: string; lastUsedAt: string | null }>;
+  automations?: Array<{ name: string; triggerType: string; enabled: boolean; paused: boolean; lastRun: { status: string; createdAt: string } | null }>;
 }
+
+interface Waiting {
+  id: string;
+  title: string;
+  app: string | null;
+  detail: string;
+}
+
+const STATUS: Record<string, [Tone | undefined, string]> = {
+  success: ['ok', 'Succeeded'], succeeded: ['ok', 'Succeeded'],
+  failed: ['deny', 'Failed'], denied: ['deny', 'Denied'], rate_limited: ['deny', 'Rate limited'],
+  approval_required: ['wait', 'Needs approval'], awaiting_approval: ['wait', 'Needs approval'], needs_review: ['wait', 'Needs review'],
+};
+const statusTag = (status: string) => {
+  const [tone, label] = STATUS[status] ?? [undefined, status.replaceAll('_', ' ')];
+  return <Tag tone={tone}>{label}</Tag>;
+};
+
+const TRIGGERS: Record<string, string> = {
+  manual: 'When you press Run',
+  schedule: 'On a schedule',
+  webhook_github: 'When GitHub sends an event',
+  webhook_slack: 'When Slack sends an event',
+};
 
 export default function OverviewPage() {
   const { toast } = useToast();
+  const user = useVerifiedWorkspaceUser();
   const { status, health: platformStatus, refresh: refreshStatus } = useWorkspaceRuntime();
   const [snapshot, saveSnapshot] = useWorkspaceSnapshot<OverviewSnapshot>('overview');
   const [recent, saveRecent] = useWorkspaceSnapshot<ActivityLog[]>('recent-executions');
@@ -67,7 +78,7 @@ export default function OverviewPage() {
   const [overviewError, setOverviewError] = useState<string | null>(null);
   const [activityError, setActivityError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [waiting, setWaiting] = useState<Waiting[]>([]);
   const request = useRef<AbortController | null>(null);
 
   const loadOverview = useCallback(async () => {
@@ -86,7 +97,7 @@ export default function OverviewPage() {
         setLastUpdated(new Date());
       })
       .catch((err) => {
-        if (!controller.signal.aborted) setOverviewError(err instanceof Error ? err.message : 'Unable to load workspace metrics.');
+        if (!controller.signal.aborted) setOverviewError(err instanceof Error ? err.message : 'Unable to load your workspace.');
       });
     const activity = apiFetch<{ logs: ActivityLog[] }>(recentExecutionsPath, { signal: controller.signal })
       .then((data) => {
@@ -113,80 +124,178 @@ export default function OverviewPage() {
     };
   }, [loadOverview]);
 
+  const pendingApprovals = status?.pendingApprovals ?? 0;
+  useEffect(() => {
+    if (!pendingApprovals) { setWaiting([]); return; }
+    const controller = new AbortController();
+    apiFetch<{
+      approvals: Array<{ id: string; provider: string; toolName: string; summary: string }>;
+      workflowApprovals?: Array<{ id: string; workflowName: string; summary: string }>;
+    }>('/api/approvals?status=pending', { signal: controller.signal })
+      .then((data) => setWaiting([
+        ...data.approvals.map((a) => ({ id: a.id, title: actionLabel(a.toolName), app: providerName(a.provider), detail: a.summary })),
+        ...(data.workflowApprovals ?? []).map((a) => ({ id: a.id, title: a.workflowName, app: null, detail: a.summary })),
+      ]))
+      .catch(() => undefined); // The count and the link to Approvals still show.
+    return () => controller.abort();
+  }, [pendingApprovals]);
+
   const integrations = overview?.integrations ?? [];
-  const pendingApprovals = status?.pendingApprovals;
+  const connected = integrations.filter((item) => item.connection.status === 'connected');
+  const activeTokens = overview?.activeTokens ?? 0;
   const endpoint = status?.endpoint;
-  const activeTokens = overview?.activeTokens;
-  const connectedCount = integrations.filter((item) => item.connection.status === 'connected').length;
-  const totalToolsReady = integrations.reduce((sum, item) => sum + item.toolsAvailableCount, 0);
-  const failedCount = logs?.filter((log) => log.status === 'failed' || log.status === 'denied').length;
-  const attentionCount = pendingApprovals !== undefined && failedCount !== undefined
-    ? pendingApprovals + failedCount : undefined;
-  const progressPct = integrations.length ? Math.round((connectedCount / integrations.length) * 100) : 0;
+  const firstName = user?.name.split(/\s+/)[0];
+
+  const steps = [
+    { title: 'Connect an app', href: '/integrations', done: connected.length > 0 },
+    { title: 'Connect your AI client', href: '/mcp', done: activeTokens > 0 },
+    { title: 'Make the first call', href: '/explorer', done: Boolean(overview?.firstRead) || logs?.some((log) => log.status === 'success') === true },
+  ];
+  const doneCount = steps.filter((step) => step.done).length;
+  const nextStep = steps.findIndex((step) => !step.done);
+  // Only the last step depends on recent activity, so earlier steps do not wait for it.
+  const showSetup = Boolean(overview && nextStep !== -1 && (nextStep < 2 || logs));
+  const showBridge = Boolean(overview && (connected.length || activeTokens || pendingApprovals));
 
   const copyUrl = async () => {
     if (!endpoint) return;
     try {
       await navigator.clipboard.writeText(endpoint.url);
-      setCopied(true);
       toast.success('Copied MCP endpoint URL.');
-      setTimeout(() => setCopied(false), 1800);
     } catch {
-      toast.error('Could not access clipboard. You can select the URL directly.');
+      toast.error('Could not access the clipboard. Copy the address from AI clients instead.');
     }
   };
 
-  const setupSteps = [
-    { title: 'Connect an app', detail: 'Link a provider account.', href: '/integrations', done: connectedCount > 0, icon: Blocks },
-    { title: 'Create an access token', detail: 'Give an MCP client scoped access.', href: '/mcp', done: (activeTokens ?? 0) > 0, icon: Server },
-    { title: 'Try a tool', detail: 'Inspect and run a provider tool.', href: '/explorer', done: logs?.some(log => log.status === 'success') === true, icon: Activity },
-  ];
-  const setupCount = setupSteps.filter(step => step.done).length;
-  const showSetup = overview && logs && setupCount < setupSteps.length;
-  const nextStep = setupSteps.find(step => !step.done);
+  return (
+    <div className="ws-page">
+      <PageHeader title="Home" intro={pendingApprovals ? `${pendingApprovals} request${pendingApprovals === 1 ? ' is' : 's are'} waiting for you.` : 'Nothing is waiting for you.'}>
+        <button type="button" className="ws-btn" aria-label="Refresh overview" disabled={refreshing} onClick={() => { refreshStatus(); void loadOverview(); }}>
+          <RefreshCcw size={15} className={refreshing ? 'animate-spin' : ''} aria-hidden="true" />Refresh
+        </button>
+      </PageHeader>
 
-  return <div className="ws-overview">
-    <div className="ws-overview-heading">
-      <div><h1>Overview</h1><p>Manage your connections and automation.</p></div>
-      <div className="ws-heading-actions"><button type="button" onClick={() => { refreshStatus(); void loadOverview(); }} disabled={refreshing} aria-label="Refresh overview" className="ab-secondary-button"><RefreshCcw size={15} className={refreshing?'animate-spin':''}/> Refresh</button><Link href="/workflows" className="ab-primary-button"><Workflow size={16}/> Workflows <ArrowRight size={15}/></Link></div>
+      {overviewError && <div role="alert" className="ws-notice" data-tone="deny"><span>{overviewError}</span><button type="button" className="ws-btn ws-btn-sm" onClick={() => void loadOverview()}>Retry</button></div>}
+      {!overview && !overviewError && <div className="ws-card ws-empty" role="status"><p>Loading your workspace…</p></div>}
+
+      {showSetup && (
+        <section className="ws-card ws-pad ws-stack" aria-label="Getting Started Checklist">
+          <div className="ws-between">
+            <ol className="ws-steps">
+              {steps.map((step, i) => (
+                <li key={step.title} data-state={step.done ? 'done' : i === nextStep ? 'now' : 'later'}>
+                  <i>{step.done ? <Check size={12} aria-label="Done" /> : i + 1}</i>
+                  <Link href={step.href}>{step.title}</Link>
+                </li>
+              ))}
+            </ol>
+            <div role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={doneCount} className="ws-small ws-muted">{doneCount} of {steps.length} done</div>
+          </div>
+          {nextStep === 0 && (
+            <div className="ws-stack">
+              <div><h2>{firstName ? `Welcome, ${firstName}. ` : ''}Start by connecting one app</h2><p className="ws-muted">GitHub is the quickest: paste a token and you are done. {connected.length} of {integrations.length} apps connected.</p></div>
+              <div className="ws-row">
+                {['github', 'slack', 'notion'].map((id) => <Link key={id} href={`/integrations?app=${id}`} className="ws-btn"><AppIcon provider={id} size={22} />Connect {providerName(id)}</Link>)}
+                <Link href="/integrations" className="ws-btn">See all {integrations.length}</Link>
+              </div>
+            </div>
+          )}
+          {nextStep === 1 && <div className="ws-between"><div><h2>Now connect your AI client</h2><p className="ws-muted">Create a token and paste the setup into Claude Code, Cursor or VS Code.</p></div><Link href="/mcp" className="ws-btn ws-btn-pri">Connect a client</Link></div>}
+          {nextStep === 2 && <div className="ws-between"><div><h2>Make the first call</h2><p className="ws-muted">Ask your client to list your GitHub repositories, or try a read here. It shows up in Activity.</p></div><Link href="/explorer" className="ws-btn ws-btn-pri">Try a tool</Link></div>}
+        </section>
+      )}
+
+      {showBridge && (
+        <section className="ws-card ws-bridge" aria-label="Your bridge">
+          <div>
+            <h2>Your AI clients</h2>
+            {overview?.clients?.map((client) => (
+              <Link key={client.name} href="/mcp" className="ws-node">
+                <span className="ws-avatar" aria-hidden="true">{client.name.charAt(0).toUpperCase()}</span>
+                <span><strong>{client.name}</strong><small>{client.lastUsedAt ? `Last call ${ago(client.lastUsedAt)}` : 'No calls yet'}</small></span>
+              </Link>
+            ))}
+            {!overview?.clients?.length && <p className="ws-muted ws-small">{activeTokens ? `${activeTokens} active token${activeTokens === 1 ? '' : 's'}` : 'No client connected yet.'}</p>}
+            <Link href="/mcp" className="ws-btn ws-btn-sm mt-1">Add a client</Link>
+          </div>
+          <div className="ws-wire" data-live={activeTokens > 0} aria-hidden="true" />
+          <div className="ws-gate">
+            <h2>{pendingApprovals ? 'Waiting for your approval' : 'Your rules are applied here'}</h2>
+            {waiting.slice(0, 3).map((item) => (
+              <div key={item.id} className="ws-request">
+                <div className="ws-row"><strong>{item.title}</strong>{item.app && <Tag>{item.app}</Tag>}</div>
+                <p className="ws-small ws-muted ws-break">{item.detail}</p>
+              </div>
+            ))}
+            {pendingApprovals > 0
+              ? <Link href="/approvals" className="ws-btn ws-btn-pri ws-btn-sm mt-3">Review {pendingApprovals} request{pendingApprovals === 1 ? '' : 's'}</Link>
+              : <p className="ws-muted ws-small">Writes are blocked until you allow them, and can stop here to ask you first.</p>}
+            {endpoint && (
+              <div className="ws-row ws-small ws-muted mt-3">
+                <span>{endpoint.enabled ? 'Endpoint on' : 'Endpoint off'}{platformStatus === 'ok' ? '' : `, API ${platformStatus}`}</span>
+                <button type="button" className="ws-btn ws-btn-sm" onClick={copyUrl}><Copy size={13} aria-hidden="true" />Copy endpoint</button>
+              </div>
+            )}
+          </div>
+          <div className="ws-wire" data-live={connected.length > 0} aria-hidden="true" />
+          <div>
+            <h2>Connected apps</h2>
+            {connected.slice(0, 4).map((item) => (
+              <Link key={item.provider} href={`/integrations?app=${item.provider}`} className="ws-node">
+                <AppIcon provider={item.provider} size={32} />
+                <span><strong>{item.displayName}</strong><small>{item.toolsAvailableCount} action{item.toolsAvailableCount === 1 ? '' : 's'}</small></span>
+              </Link>
+            ))}
+            <p className="ws-muted ws-small">{connected.length} of {integrations.length} apps connected</p>
+            <Link href="/integrations" className="ws-btn ws-btn-sm mt-1">Add an app</Link>
+          </div>
+        </section>
+      )}
+
+      <div className="ws-two">
+        <section className="ws-card" aria-label="Recent executions">
+          <div className="ws-card-head"><h2>Recent activity</h2><Link href="/activity" className="ws-btn ws-btn-sm">View all</Link></div>
+          {activityError && <div role="alert" className="ws-notice mx-4 mb-4" data-tone="deny"><span>{activityError}</span><button type="button" className="ws-btn ws-btn-sm" onClick={() => void loadOverview()}>Retry</button></div>}
+          {logs && (logs.length === 0
+            ? <div className="ws-empty"><h3>No activity yet</h3><p>The first call from your AI client or a test run shows up here.</p><Link href="/explorer" className="ws-btn">Try a tool</Link></div>
+            : <div className="ws-list">{logs.slice(0, 5).map((log) => (
+                <div key={log.id}>
+                  <AppIcon provider={log.provider} size={30} />
+                  <div className="ws-grow"><strong>{actionLabel(log.toolName)}</strong><p className="ws-small ws-muted">{log.source}, {ago(log.createdAt)}</p></div>
+                  {statusTag(log.status)}
+                </div>
+              ))}</div>)}
+        </section>
+
+        <section className="ws-card" aria-label="Automations">
+          <div className="ws-card-head"><h2>Automations</h2><Link href="/workflows" className="ws-btn ws-btn-sm">Manage</Link></div>
+          {overview && (overview.workflows.total === 0
+            ? <div className="ws-empty"><h3>No automations yet</h3><p>When something happens, do something: start from a ready-made one.</p><Link href="/workflows" className="ws-btn">Build an automation</Link></div>
+            : overview.automations
+              ? <div className="ws-list">{overview.automations.map((item) => (
+                  <div key={item.name}>
+                    <div className="ws-grow"><strong className="ws-break">{item.name}</strong><p className="ws-small ws-muted">{TRIGGERS[item.triggerType] ?? item.triggerType}{item.enabled && !item.paused ? '' : ', turned off'}</p></div>
+                    {item.lastRun ? <>{statusTag(item.lastRun.status)}<span className="ws-small ws-muted">{ago(item.lastRun.createdAt)}</span></> : <Tag>Never run</Tag>}
+                  </div>
+                ))}</div>
+              : <p className="ws-pad ws-muted">{overview.workflows.active} of {overview.workflows.total} turned on.</p>)}
+          {Boolean(overview?.backlog?.review) && <div className="ws-notice mx-4 mb-4"><span>{overview!.backlog!.review} run{overview!.backlog!.review === 1 ? '' : 's'} need review</span><Link href="/workflows" className="ws-btn ws-btn-sm">Review <ArrowRight size={13} aria-hidden="true" /></Link></div>}
+        </section>
+      </div>
+
+      {overview?.usage && overview.backlog && (
+        <details className="ws-card ws-pad ws-small">
+          <summary className="font-semibold">Usage and automation details</summary>
+          <dl className="ws-kv mt-3">
+            <dt>Automation</dt><dd>{overview.automation === 'local' ? 'Manual runs only' : overview.automation}</dd>
+            <dt>Queued runs</dt><dd>{overview.backlog.queued}{overview.backlog.oldest ? `, oldest ${new Date(overview.backlog.oldest).toLocaleString()}` : ''}</dd>
+            <dt>This month (UTC)</dt><dd>{overview.usage.successes} successful of {overview.usage.attempts} logged attempts, {overview.usage.activeDays} active days</dd>
+            {overview.repeatedWorkflows7d != null && <><dt>Repeat automations</dt><dd>{overview.repeatedWorkflows7d} succeeded on multiple UTC days in the last 7 days</dd></>}
+            <dt>First MCP read</dt><dd>{overview.firstRead ? `${new Date(overview.firstRead).toLocaleString()}${overview.firstReadSeconds != null ? ` (${Math.ceil(overview.firstReadSeconds / 60)} min after signup)` : ''}` : 'Not yet'}</dd>
+          </dl>
+        </details>
+      )}
+      {lastUpdated && <p className="ws-small ws-muted">Last updated at {lastUpdated.toLocaleTimeString()}</p>}
     </div>
-    {overviewError && <div role="alert" className="ws-notice"><span>{overviewError}</span><button onClick={() => void loadOverview()} type="button">Retry</button></div>}
-    {Boolean(pendingApprovals) && <div className="ws-notice"><ShieldAlert size={18}/><span><strong>{pendingApprovals}</strong> pending approval{pendingApprovals===1?'':'s'}</span><Link href="/approvals">Review requests <ArrowRight size={15}/></Link></div>}
-    {showSetup && <section className="ws-setup" aria-label="Getting Started Checklist">
-      <div className="ws-setup-intro"><div><span className="ws-section-kicker">Workspace setup</span><h2>Getting Started Checklist</h2><p>Connect your first tools in a few simple steps.</p></div><div className="ws-setup-progress"><span>{setupCount} of 3 ready</span><div role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={3} aria-valuenow={setupCount}><i style={{width:(setupCount/3*100)+'%'}}/></div></div></div>
-      <div className="ws-setup-steps">{setupSteps.map((step,i)=><Link key={step.href} href={step.href} className="ws-setup-step" data-done={step.done} data-next={step===nextStep}><span className="ws-setup-index">{step.done?<Check size={17}/>:<step.icon size={18} strokeWidth={1.7}/>}</span><div><small>Step {i+1}{step.done?' · Ready':''}</small><strong>{step.title}</strong><p>{step.detail}</p></div><ArrowRight size={16} className="ws-step-arrow"/></Link>)}</div>
-      <p className="ws-setup-note">For a first client test, connect GitHub, allow only github_list_repositories on a read-only token and copy the MCP configuration into your client. Ask it to list repositories, then confirm the read in <Link href="/activity" className="underline">Activity</Link>.</p>
-    </section>}
-    {overview?.usage && overview.backlog && <section className="ab-panel flex flex-wrap items-center justify-between gap-4 p-4 text-sm" aria-label="Automation and usage">
-      <div><strong>Automation · {overview.automation === 'local' ? 'Manual runs only' : overview.automation}</strong>
-        <p>{overview.backlog.queued} queued · <Link className="underline" href="/workflows">{overview.backlog.review} need review</Link></p>
-        {overview.backlog.oldest && <p>Oldest queued run {new Date(overview.backlog.oldest).toLocaleString()}</p>}</div>
-      <div><strong>Month to date · UTC</strong><p>{overview.usage.successes} successful of {overview.usage.attempts} logged attempts · {overview.usage.activeDays} active days</p>
-        {overview.repeatedWorkflows7d != null && <p>Workflows successful on multiple UTC days in the last 7 days · {overview.repeatedWorkflows7d}</p>}</div>
-      <div><strong>First MCP read</strong><p>{overview.firstRead ? new Date(overview.firstRead).toLocaleString() : <Link className="underline" href="/mcp">Inspect a read-only agent, then call a tool from your client</Link>}</p>
-        {overview.firstReadSeconds != null && <p>{Math.ceil(overview.firstReadSeconds / 60)} min after signup</p>}</div>
-    </section>}
-    <section aria-label="Workspace metrics"  className="ws-stats">
-      <MetricTile label="Connected providers" value={overview ? `${connectedCount} / ${integrations.length}` : '—'} detail={overview ? `${totalToolsReady} authorized tools` : 'Authorized tools'} icon={Blocks}><div className="ws-mini-progress" aria-hidden="true"><i style={{width:progressPct+'%'}}/></div></MetricTile>
-      <MetricTile label="MCP gateway" value={endpoint?.enabled ? 'Enabled' : endpoint ? 'Disabled' : status ? 'Not configured' : '—'} detail={activeTokens === undefined ? `API ${platformStatus}` : `${activeTokens} active token${activeTokens === 1 ? '' : 's'} · API ${platformStatus}`} icon={Server} tone={platformStatus === 'ok' && endpoint?.enabled ? 'positive' : 'caution'}/>
-      <MetricTile label="Active workflows" value={overview ? `${overview.workflows.active} / ${overview.workflows.total}` : '—'} detail="Enabled and not paused" icon={Workflow}/>
-      <MetricTile label="Attention needed" value={attentionCount ?? '—'} detail={attentionCount === undefined ? 'Approvals and recent failures' : `${pendingApprovals} approvals · ${failedCount} recent failures/denials`} icon={ShieldAlert} tone={attentionCount === undefined ? undefined : attentionCount > 0 ? 'caution' : 'positive'}/>
-    </section>
-    <section className="ws-quick-actions" aria-label="Quick actions">
-      <div className="ws-quick-intro"><h2>Quick actions</h2><p>Jump straight into your next task.</p></div>
-      <Link href="/workflows" className="ws-quick-action"><Workflow size={20} strokeWidth={1.7}/><span><strong>Build a workflow</strong><small>Automate a sequence of steps</small></span><ArrowRight size={15}/></Link>
-      <Link href="/explorer" className="ws-quick-action"><Activity size={20} strokeWidth={1.7}/><span><strong>Explore tools</strong><small>Inspect available operations</small></span><ArrowRight size={15}/></Link>
-      <Link href="/mcp" className="ws-quick-action"><Server size={20} strokeWidth={1.7}/><span><strong>Manage AI access</strong><small>Configure scoped MCP access</small></span><ArrowRight size={15}/></Link>
-    </section>
-    <div className="ws-overview-grid">
-      <section className="ws-section" aria-label="Provider connections"><div className="ws-section-head"><div><h2>Connections</h2><p>{overview ? `${connectedCount} of ${integrations.length} apps connected` : 'Provider connections'}</p></div><Link href="/integrations">Manage <ArrowRight size={14}/></Link></div>
-      <div className="ws-connection-list">{integrations.map(item=>{const connected=item.connection.status==='connected';return <Link href="/integrations" key={item.provider} className="ws-connection-row"><ProviderBadge provider={item.provider} size="sm"/><div className="ws-row-name"><strong>{item.displayName}</strong><small>{connected?item.connection.externalAccountName||'Connected':item.connection.lastErrorMessage||'Not connected'}</small></div><span className="ws-connection-state" data-connected={connected}><i/>{connected?'Connected':item.connection.status}</span><ArrowRight size={14} className="ws-row-arrow"/></Link>})}</div></section>
-      <section className="ws-section" aria-label="Recent executions"><div className="ws-section-head"><div><h2>Recent executions</h2><p>Latest activity across your tools</p></div><Link href="/activity">View log <ArrowRight size={14}/></Link></div>
-      {activityError && <p role="alert" className="text-sm px-4 py-2">{activityError} <button type="button" className="underline" onClick={() => void loadOverview()}>Retry</button></p>}
-      {logs && (logs.length===0?<div className="ws-empty"><div className="ws-empty-visual" aria-hidden="true"><Activity size={27} strokeWidth={1.4}/><span/><span/></div><h3>No executions yet</h3><p>Run a tool or workflow to see the results here.</p><Link href="/explorer" className="ab-secondary-button">Explore tools <ArrowRight size={14}/></Link></div>:<div className="ws-execution-list">{logs.slice(0,7).map(log=><Link href="/activity" key={log.id} className="ws-execution-row"><div className="ws-execution-icon">{log.status==='success'?<CheckCircle2 size={18} className="text-emerald-600 dark:text-emerald-400"/>:log.status==='approval_required'?<AlertTriangle size={18} className="text-amber-600 dark:text-amber-400"/>:<XCircle size={18} className="text-rose-600 dark:text-rose-400"/>}</div><div className="ws-row-name"><strong>{log.toolName}</strong><small>{log.source} · {log.durationMs}ms{log.safeErrorMessage?' · '+log.safeErrorMessage:''}</small></div><time dateTime={log.createdAt}>{new Date(log.createdAt).toLocaleTimeString()}</time></Link>)}</div>)}
-      </section>
-    </div>
-    {endpoint && <section className="ws-endpoint"><div className="ws-endpoint-icon"><Server size={20} strokeWidth={1.7}/></div><div className="ws-endpoint-copy"><h2>MCP endpoint</h2><code>{endpoint.url}</code></div><button type="button" className="ab-secondary-button" onClick={copyUrl} aria-label={copied ? "Copied endpoint URL" : "Copy URL for MCP endpoint"}>{copied?<Check size={15}/>:<Copy size={15}/>} {copied?'Copied':'Copy URL'}</button><Link href="/mcp" className="ws-endpoint-link">Configure <ArrowRight size={15}/></Link></section>}
-    {lastUpdated&&<p className="ws-snapshot">Last updated at {lastUpdated.toLocaleTimeString()}</p>}
-  </div>;
+  );
 }

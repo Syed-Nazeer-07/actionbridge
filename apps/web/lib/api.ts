@@ -52,6 +52,23 @@ export function consumeSignIn(): VerifiedWorkspaceUser | undefined {
   }
 }
 
+export const slowServerEvent = 'actionbridge:slow-server';
+/** Long enough for the free host to wake up. */
+export const READ_TIMEOUT_MS = 75_000;
+let slowRequests = 0;
+
+/** Reports when a request has gone unanswered for a while, and when it no longer is. */
+function watchForSlowServer() {
+  if (typeof window === 'undefined') return () => {};
+  let counted = false;
+  const tell = () => window.dispatchEvent(new CustomEvent(slowServerEvent, { detail: slowRequests > 0 }));
+  const timer = setTimeout(() => { counted = true; slowRequests++; tell(); }, 6_000);
+  return () => {
+    clearTimeout(timer);
+    if (counted) { slowRequests--; tell(); }
+  };
+}
+
 export const sessionIdentityPath = '/api/auth/me?view=identity';
 export const workspaceSessionEvent = 'actionbridge:session-transition';
 export const workspaceMutationEvent = 'actionbridge:workspace-changed';
@@ -103,10 +120,10 @@ function currentRead(path: string, csrf: string) {
 function startRead(path: string, csrf: string, consumed: boolean): WorkspaceRead {
   const controller = new AbortController();
   const entry: WorkspaceRead = {
-    csrf, expires: Date.now() + 30_000, controller, ready: false, consumed,
+    csrf, expires: Date.now() + READ_TIMEOUT_MS, controller, ready: false, consumed,
     promise: requestApi(path, {
       cache: 'no-store',
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(READ_TIMEOUT_MS)]),
     }, false),
   };
   workspaceReads.set(path, entry);
@@ -215,10 +232,12 @@ async function requestApi<T = unknown>(
   }
 
   const read = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
-  const timeout = AbortSignal.timeout(read ? 30_000 : 120_000);
+  const timeout = AbortSignal.timeout(read ? READ_TIMEOUT_MS : 120_000);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   let res: Response;
   let body: string;
+  // Actions that call another app can be slow for their own reasons, so only reads and sign-in count.
+  const settled = read || path.startsWith('/api/auth/') ? watchForSlowServer() : () => {};
   try {
     res = await fetch(path, {
       ...options, method, headers, signal,
@@ -234,6 +253,8 @@ async function requestApi<T = unknown>(
       message: read ? 'The server did not respond. Check your connection and try again.'
         : 'The request result could not be confirmed. Verify the result before retrying.',
     });
+  } finally {
+    settled();
   }
   let json: any = null;
   if (body) {
