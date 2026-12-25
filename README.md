@@ -1,106 +1,184 @@
 <div align="center">
-  <img src="apps/web/app/icon.svg" width="72" alt="ActionBridge logo" />
 
-  <h1>ActionBridge</h1>
-  <p><strong>A controlled gateway between AI clients and external applications.</strong></p>
-  <p>Connect services, expose scoped MCP tools, and run deterministic workflows with human approval where required.</p>
-  <p><a href="https://actionbridge-sigma.vercel.app">Hosted workspace</a> &nbsp;·&nbsp; <a href="#local-development">Quick start</a> &nbsp;·&nbsp; <a href="docs/MCP_GUIDE.md">MCP guide</a> &nbsp;·&nbsp; <a href="docs/TOOLS_REFERENCE.md">Tool reference</a></p>
-  <p><sub>Next.js · Fastify · TypeScript · PostgreSQL · Redis · MCP</sub></p>
-  <a href="https://github.com/Syed-Nazeer-07/actionbridge/actions/workflows/ci.yml"><img alt="Main branch CI" src="https://github.com/Syed-Nazeer-07/actionbridge/actions/workflows/ci.yml/badge.svg?branch=main" /></a>
+<img src="apps/web/app/icon.svg" width="72" alt="" />
+
+# ActionBridge
+
+**One MCP endpoint for all your tools. You approve what matters.**
+
+Connect Claude Code, Cursor or VS Code to your apps. Reads go straight through; writes wait for you.
+
+[![CI](https://github.com/Syed-Nazeer-07/actionbridge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Syed-Nazeer-07/actionbridge/actions/workflows/ci.yml)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
+![Next.js](https://img.shields.io/badge/Next.js-000000?logo=nextdotjs&logoColor=white)
+![Node.js](https://img.shields.io/badge/Node.js-24-5FA04E?logo=nodedotjs&logoColor=white)
+![MCP](https://img.shields.io/badge/MCP-Streamable_HTTP-19E68C)
+
+[**Live app**](https://actionbridge-app.vercel.app) · [Quick start](#quick-start) · [Documentation](#documentation)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/landing-dark.png">
+  <img src="docs/images/landing-light.png" alt="ActionBridge landing page with a request waiting for approval" width="900">
+</picture>
+
 </div>
 
----
+## Why
 
-## Overview
+AI clients are useful when they can act, and risky when they can act unchecked. ActionBridge sits between them and your apps: your credentials stay on the server, each client gets its own revocable token, and anything that changes something can stop and ask you first.
 
-ActionBridge connects AI clients to third-party services through an authenticated Model Context Protocol (MCP) gateway. Instead of handing third-party credentials to a client, it issues scoped access tokens and enforces permissions on the server.
+## Features
 
-The same workspace supports tool exploration, provider connections, approvals, run history and deterministic workflows that do not require a language model. It can message you on Telegram or Slack when something waits for approval, and, once an email sender is configured, offers password reset and email confirmation.
+| | |
+| --- | --- |
+| **One endpoint** | 17 built-in apps and 70 actions behind a single MCP URL |
+| **Allow, Ask or Block** | A rule for every action, and new writes are blocked by default |
+| **Single-use approvals** | Bound to the exact arguments, expiring, and refused if replayed |
+| **Any MCP server** | Add a remote server by URL and its tools follow the same rules |
+| **Automations** | Manual, schedule, web address, GitHub or Slack triggers, with HTTP request steps |
+| **Activity log** | Every call, with secrets redacted |
+| **Notifications** | A Telegram or Slack message when something is waiting |
+
+## Screenshots
+
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.png">
+  <img src="docs/images/home-light.png" alt="Home: AI clients, the request waiting for approval, and connected apps" width="900">
+</picture>
+</div>
+
+| Approvals | Apps |
+| :---: | :---: |
+| <img src="docs/images/approvals-dark.png" alt="Reviewing a GitHub issue before it is created" width="440"> | <img src="docs/images/apps-dark.png" alt="Connected and available apps" width="440"> |
+
+| Automations |
+| :---: |
+| <img src="docs/images/automations-dark.png" alt="Saved automations and ready-made templates" width="900"> |
+
+<sub>Screenshots use demo data.</sub>
+
+## How it works
+
+```mermaid
+sequenceDiagram
+    participant AI as AI client
+    participant AB as ActionBridge
+    participant You
+    participant App as App (e.g. GitHub)
+
+    AI->>AB: List repositories
+    AB->>App: Allowed, run it
+    App-->>AI: Result
+
+    AI->>AB: Create an issue
+    AB-->>AI: Approval required
+    You->>AB: Review and approve
+    AI->>AB: Same request with the approval
+    AB->>App: Run once
+    App-->>AI: Issue created
+```
+
+## Connect your AI client
+
+Create an account, connect an app, then create a token on the **AI clients** page. The page fills in your endpoint and token for you.
+
+```bash
+claude mcp add --transport http actionbridge <YOUR_ENDPOINT>/mcp \
+  --header "Authorization: Bearer <YOUR_TOKEN>"
+```
+
+<details>
+<summary><b>Cursor</b> (<code>~/.cursor/mcp.json</code>)</summary>
+
+```json
+{
+  "mcpServers": {
+    "actionbridge": {
+      "url": "<YOUR_ENDPOINT>/mcp",
+      "headers": { "Authorization": "Bearer <YOUR_TOKEN>" }
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><b>VS Code</b> (<code>.vscode/mcp.json</code>)</summary>
+
+```json
+{
+  "servers": {
+    "actionbridge": {
+      "type": "http",
+      "url": "<YOUR_ENDPOINT>/mcp",
+      "headers": { "Authorization": "Bearer <YOUR_TOKEN>" }
+    }
+  }
+}
+```
+
+</details>
+
+Keep files that contain a token out of version control. OAuth 2.1 sign-in is supported for clients that use it; see the [MCP guide](docs/MCP_GUIDE.md).
 
 ## Integrations
 
-The [tool reference](docs/TOOLS_REFERENCE.md) documents 70 tools across 17 providers. A valid connection and the relevant provider scopes are required.
-
-| Provider | Tools | Example capabilities |
+| App | Actions | Examples |
 | --- | ---: | --- |
-| YouTube | 13 | Search videos, inspect channel analytics, manage playlists |
-| GitHub | 10 | Inspect repositories, read files, create issues |
-| Google Calendar | 7 | List calendars and events |
-| Notion | 6 | Search pages, query data sources, update properties |
+| YouTube | 13 | Search videos, read analytics, manage playlists |
+| GitHub | 10 | Read files and commits, create issues and branches |
+| Google Drive | 9 | Create documents and spreadsheets, add rows |
+| Google Calendar | 7 | List calendars, create and update events |
+| Notion | 6 | Search pages, create pages, update properties |
 | Slack | 5 | Read conversations, send messages |
-| Discord | 4 | List bot servers and text channels, send approved messages |
-| Telegram | 2 | List chats that reached your bot, send approved messages |
-| Todoist | 5 | List projects and tasks, create and complete tasks |
-| Google Drive | 9 | Inspect Docs and Sheets metadata. List app-authorized files, create folders, text files and spreadsheets, add spreadsheet rows, rename files |
-| Gmail and Outlook | 3 | List labels or folders, send approved email with Gmail |
-| Vercel, Netlify and Railway | 3 | List projects or sites |
-| Linear, Jira and Trello | 3 | List teams, projects or boards |
+| Todoist | 5 | List, create and complete tasks |
+| Discord | 4 | List channels, send messages |
+| Gmail, Outlook | 3 | List labels and folders, send with Gmail |
+| Vercel, Netlify, Railway | 3 | List projects and sites |
+| Linear, Jira, Trello | 3 | List teams, projects and boards |
+| Telegram | 2 | List chats, send messages |
 
-See the [beta operations guide](docs/BETA.md) for verification status, consent setup, monitoring and cleanup.
-
-Write and destructive operations default to disabled on new MCP endpoints and require explicit approval.
-
-## How the gateway works
-
-1. **Connect** a provider account with the permissions required for your use case.
-2. **Configure** an MCP endpoint and its allowed tools, or create a workflow.
-3. **Execute** permitted operations; approval policies gate sensitive actions.
-4. **Review** redacted execution history, workflow status and interrupted runs.
-
-| Workspace capability | Implementation |
-| --- | --- |
-| MCP gateway | Streamable HTTP, OAuth 2.1 with PKCE, scoped client tokens |
-| Tool explorer | Inspect input schemas and execute permitted operations |
-| Workflows | Visual and JSON editing, triggers, transformations, conditions and actions |
-| Approvals | Argument-bound, expiring, single-use records |
-| Account | Email/password and optional Google OpenID Connect |
-
-> The hosted workspace is a free portfolio-stage environment. Cold starts and deployment-specific provider configuration apply.
+Some apps need the server owner to [configure an OAuth client](docs/PROVIDERS_OAUTH_SETUP.md). Full list: [tool reference](docs/TOOLS_REFERENCE.md).
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    Web["Next.js workspace"] --> API["Fastify API"]
-    AI["MCP client"] --> API
-    API --> Engine["Policy and execution engine"]
-    Engine --> Providers["Provider adapters"]
+    Client["AI client"] -->|MCP| API["API (Fastify)"]
+    Web["Web app (Next.js)"] --> API
+    API --> Engine["Rules, approvals, execution"]
+    Worker["Worker (BullMQ)"] --> Engine
+    Engine --> Apps["Apps and MCP servers"]
     API --> DB[("PostgreSQL")]
-    DB --> Worker["Workflow worker"]
-    Worker <--> Queue[("Redis / BullMQ")]
-    Worker --> Engine
+    Worker --> DB
+    API --> Queue[("Redis")]
+    Queue --> Worker
 ```
 
-The web application handles account and workspace interactions. The API authenticates requests and applies permissions, approvals and provider scopes. The worker executes persisted workflow runs and scheduled jobs. PostgreSQL stores account and execution state; Redis supports durable background dispatch.
+**Stack:** TypeScript, Next.js, React, Tailwind CSS, Fastify, PostgreSQL, Drizzle ORM, Redis, BullMQ, the official MCP SDK, Vitest and Playwright.
 
-**Stack:** TypeScript, Next.js, React, Tailwind CSS, Fastify, PostgreSQL, Drizzle ORM, Redis, BullMQ, official MCP SDK, Vitest and Playwright.
+## Quick start
 
-## Local development
-
-### Requirements
-
-- Node.js 24 recommended (minimum declared version: 22.12)
-- npm and Git
-- Docker with Compose for the full stack
+You need Node.js 24 and Docker.
 
 ```bash
 git clone https://github.com/Syed-Nazeer-07/actionbridge.git
 cd actionbridge
 cp .env.example .env
+node -e "console.log('1:' + require('node:crypto').randomBytes(32).toString('hex'))"
 ```
 
-Generate a unique encryption key and replace the example value of `ENCRYPTION_MASTER_KEYS` in `.env`:
+Put the printed key in `ENCRYPTION_MASTER_KEYS` in `.env`, then:
 
 ```bash
-node -e "console.log('1:' + require('node:crypto').randomBytes(32).toString('hex'))"
 docker compose up --build
 ```
 
-Open http://127.0.0.1:3000. The API is available on port 4000. Docker provides PostgreSQL and Redis. Configure provider OAuth credentials separately if you want to connect real accounts.
+Open http://127.0.0.1:3000. To run without Docker, see [local development](docs/DEPLOYMENT.md#local-development-without-docker).
 
-For lightweight local development without Docker, use the embedded PGlite database with the memory queue. See [local setup and deployment](docs/DEPLOYMENT.md#local-development-without-docker). Do not run multiple processes against the same embedded database directory.
-
-## Quality checks
+## Testing
 
 ```bash
 npm ci
@@ -111,45 +189,40 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-CI also provisions PostgreSQL 16 and Redis 7 for real-service integration coverage. The December 11, 2026 [verified release baseline](https://github.com/Syed-Nazeer-07/actionbridge/actions/runs/48803149761) passed the production build, type checks, integration suite and browser suite. See [testing](docs/TESTING.md) for coverage and limitations.
-
-## Repository structure
+## Project structure
 
 ```text
 apps/
-  api/          HTTP API, OAuth and MCP endpoints
-  web/          Public site, authentication and workspace
-  worker/       Workflow dispatch, execution and scheduling
+  web/          Landing page, sign-in and workspace
+  api/          REST API, OAuth and MCP endpoints
+  worker/       Scheduled and queued automation runs
 packages/
-  db/           Schema, migrations and database access
-  shared/       Types, cryptography and security utilities
-  providers/    External application adapters
-  mcp-server/   Protocol gateway and policy enforcement
-  workflows/    Workflow definitions and execution engine
+  mcp-server/   Rules, approvals and tool execution
+  providers/    App adapters
+  workflows/    Automation engine
+  db/           Schema and migrations
+  shared/       Types, encryption and safety checks
 tests/          Integration and browser tests
-docs/           Engineering and operation guides
-scripts/        Hosted service startup
+docs/           Guides
 ```
 
 ## Documentation
 
-| Guide | Purpose |
+| Guide | Covers |
 | --- | --- |
 | [Architecture](docs/ARCHITECTURE.md) | System design and trade-offs |
-| [Database](docs/DATABASE_SCHEMA.md) | Persistence and migrations |
-| [MCP](docs/MCP_GUIDE.md) | Client setup and authorization |
-| [Integrations](docs/PROVIDERS_OAUTH_SETUP.md) | Provider credentials and OAuth |
-| [Tool reference](docs/TOOLS_REFERENCE.md) | Available provider operations |
-| [Security](docs/SECURITY.md) | Controls, threat boundaries and limitations |
-| [Deployment](docs/DEPLOYMENT.md) | Local setup and hosted operation |
-| [Testing](docs/TESTING.md) | Reproducible verification |
+| [MCP guide](docs/MCP_GUIDE.md) | Client setup, token limits, custom servers |
+| [Automations](docs/AUTOMATIONS.md) | Triggers, approvals, schedules and recovery |
+| [App setup](docs/PROVIDERS_OAUTH_SETUP.md) | Credentials and permissions per app |
+| [Tool reference](docs/TOOLS_REFERENCE.md) | Every action, its type and required scope |
+| [Deployment](docs/DEPLOYMENT.md) | Running and operating it |
+| [Database](docs/DATABASE_SCHEMA.md) | Tables and migrations |
+| [Security](docs/SECURITY.md) | Controls and limitations |
+| [Testing](docs/TESTING.md) | What is covered |
 
-## Project status
-
-ActionBridge is a portfolio-stage engineering project. The free hosted environment may sleep, delaying requests and scheduled workflows. Provider credentials, webhook ownership bindings and OAuth consent are deployment-specific. The automated tests exercise controlled upstream responses; they do not establish that every live third-party write operation has been verified.
-
-The system is not a guarantee of exactly-once external side effects or a production uptime SLA. Review the security and deployment guides before using it with sensitive accounts.
+> [!NOTE]
+> ActionBridge is in early beta on free hosting. The first request after a quiet period can take about a minute.
 
 ## Author
 
-[Syed Nazeer](https://github.com/Syed-Nazeer-07)
+Built by [Syed Nazeer](https://github.com/Syed-Nazeer-07).

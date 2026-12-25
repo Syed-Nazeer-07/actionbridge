@@ -10,7 +10,7 @@ const geistMono = Geist_Mono({ subsets: ['latin'], variable: '--font-geist-mono'
 const bricolage = Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-bricolage', display: 'swap' });
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.APP_BASE_URL || 'https://actionbridge-sigma.vercel.app'),
+  metadataBase: new URL(process.env.APP_BASE_URL || 'https://actionbridge-app.vercel.app'),
   title: 'ActionBridge: one MCP endpoint, with your approval built in',
   description:
     'Connect your apps once, give Claude Code, Cursor or VS Code a single scoped MCP endpoint, and approve writes before they happen.',
