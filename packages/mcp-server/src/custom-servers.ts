@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { and, eq, inArray, like } from 'drizzle-orm';
 import { z } from 'zod';
-import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import type { Client } from '@modelcontextprotocol/client';
 import type { jsonSchemaValidator } from '@modelcontextprotocol/server';
 import {
   actionApprovals,
@@ -65,6 +65,8 @@ const defaultRemoteFetch: RemoteFetch = (input, init) => safeRemoteFetch(input a
 async function withRemote<T>(url: string, token: string, remoteFetch: RemoteFetch | undefined, run: (client: Client) => Promise<T>): Promise<T> {
   const send = remoteFetch ?? defaultRemoteFetch;
   let failure: AppError | undefined;
+  // Loaded on first use: the SDK is kept out of API startup.
+  const { Client, StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client');
   const transport = new StreamableHTTPClientTransport(new URL(url), {
     requestInit: token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
     fetch: async (input, init) => {

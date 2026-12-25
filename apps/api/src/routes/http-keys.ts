@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { listHttpKeys, removeHttpKey, saveHttpKey } from '@actionbridge/mcp-server';
+import { listHttpKeys, removeHttpKey, saveHttpKey } from '@actionbridge/mcp-server/http-tool';
 import { AppError } from '@actionbridge/shared';
 import { getAllowedOrigins, requireSession, verifyCsrfRequest } from '../auth.js';
 import type { ApiContext } from '../context.js';

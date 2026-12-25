@@ -5,7 +5,8 @@ import {
   workflowStepRuns,
   type AppDatabase,
 } from '@actionbridge/db';
-import { httpToolName, type ToolExecutionEngine } from '@actionbridge/mcp-server';
+import type { ToolExecutionEngine } from '@actionbridge/mcp-server';
+import { httpToolName } from '@actionbridge/mcp-server/http-tool';
 import {
   AppError,
   redactSecrets,

@@ -22,6 +22,14 @@
       "types": "./dist/custom-servers.d.ts",
       "import": "./dist/custom-servers.js"
     },
+    "./http-tool": {
+      "types": "./dist/http-tool.d.ts",
+      "import": "./dist/http-tool.js"
+    },
+    "./approval-notices": {
+      "types": "./dist/approval-notices.d.ts",
+      "import": "./dist/approval-notices.js"
+    },
     "./mcp-handler": {
       "types": "./dist/mcp-handler.d.ts",
       "import": "./dist/mcp-handler.js"

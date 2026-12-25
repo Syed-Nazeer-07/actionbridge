@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '@actionbridge/shared';
-import { NOTICE_CHANNELS } from '@actionbridge/mcp-server';
+import { NOTICE_CHANNELS } from '@actionbridge/mcp-server/approval-notices';
 import { getAllowedOrigins, requireSession, verifyCsrfRequest } from '../auth.js';
 import type { ApiContext } from '../context.js';
 
