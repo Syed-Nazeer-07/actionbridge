@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createDefaultProviderRegistry } from '@actionbridge/providers';
 
 const registry = createDefaultProviderRegistry();
-const web = 'https://actionbridge-sigma.vercel.app';
+const web = 'https://actionbridge-app.vercel.app';
 const api = 'https://actionbridge-api-i8u3.onrender.com';
 const expected = process.argv[2];
 if (expected && !/^[a-f0-9]{12,40}$/.test(expected)) throw Error('Expected a commit SHA');

@@ -31,6 +31,8 @@ ActionBridge separates control-plane, protocol-gateway, integration-execution, a
                    └── Step-level idempotency via workflow_step_runs
 ```
 
+The same engine also serves custom remote MCP servers that a user adds (their tools start blocked) and the HTTP request step in automations. Automations can be started manually, on a schedule, by a secret web address or by signed GitHub and Slack events. See [automations](AUTOMATIONS.md).
+
 ## 2. Key Engineering Decisions & Tradeoffs
 
 ### Official MCP SDK v2 (`@modelcontextprotocol/server@2.4.0`) with Per-Request Isolation
@@ -39,8 +41,8 @@ ActionBridge separates control-plane, protocol-gateway, integration-execution, a
 - **Tradeoff:** Stateless per-request construction does not push live `notifications/tools/list_changed` SSE alerts to idle clients; clients pick up newly toggled tools on their next `tools/list` request (`cacheMode: 'bypass'`).
 
 ### Separate MCP Tokens vs. Downstream Provider Credentials
-- **Decision:** MCP clients never receive or see downstream provider OAuth tokens (`ya29.`, `ghp_`, `xoxb-`, `ntn_`). Clients hold ActionBridge-issued `ab_mcp_...` tokens verified against `mcp_access_tokens` (SHA-256 hash, issuer, and RFC 8707 audience).
-- **Why:** Revoking an MCP client or limiting its scope does not require revoking the user's downstream YouTube/GitHub connection, and MCP clients do not receive downstream credentials.
+- **Decision:** MCP clients never receive or see downstream provider tokens (`ya29.`, `ghp_`, `xoxb-`, `ntn_`). Clients hold ActionBridge-issued `ab_mcp_...` tokens verified against `mcp_access_tokens` (SHA-256 hash, issuer, and RFC 8707 audience).
+- **Why:** Revoking or limiting an MCP client does not touch the user's app connections, and MCP clients do not receive downstream credentials.
 
 ### Server-Enforced Approvals Bound to Canonical JSON Arguments
 - **Decision:** Rather than relying on client-side elicitation UIs (which many MCP clients do not support), `ToolExecutionEngine` computes a SHA-256 digest of deterministic sorted-key JSON arguments (`hashArguments(validatedArgs)`), creates a short-lived `pending` record in `action_approvals`, and rejects execution until the account owner approves it in `/approvals`. On retry with `_approvalId`, the database atomically transitions `status = 'approved'` -> `'consumed'` only if `tool_name` and `arguments_hash` match identically.

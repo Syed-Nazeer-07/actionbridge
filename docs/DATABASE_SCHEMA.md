@@ -1,6 +1,6 @@
 # Database Schema (`packages/db`)
 
-The application defines 16 tables in `packages/db/src/schema.ts`. SQL migrations live in `packages/db/drizzle/`, including the initial schema and subsequent workflow and Google sign-in changes. User-owned records use foreign keys and cascade relationships; transient OAuth state is stored separately.
+The application defines 17 tables in `packages/db/src/schema.ts`. SQL migrations live in `packages/db/drizzle/`, including the initial schema and every later change. User-owned records use foreign keys and cascade relationships; transient OAuth state is stored separately.
 
 | Table | Purpose | Key Indexes / Constraints |
 | :--- | :--- | :--- |
@@ -17,6 +17,7 @@ The application defines 16 tables in `packages/db/src/schema.ts`. SQL migrations
 | `action_approvals` | Pending/approved/denied/consumed/expired sensitive operations bound to `arguments_hash` | `(user_id, status)` idx |
 | `idempotency_keys` | Cached responses for deduplicating retried write operations | `(user_id, tool_name, key_hash)` unique |
 | `execution_logs` | Redacted audit trail (`mcp` / `explorer` / `workflow`), durations, safe errors & internal details | `(user_id, created_at)` idx |
-| `workflows` | Automation definitions (`manual`, `schedule`, `webhook_github`, `webhook_slack`) + steps + retry policy | `user_id` idx |
+| `workflows` | Automation definitions (`manual`, `schedule`, `webhook_incoming`, `webhook_github`, `webhook_slack`) + steps + retry policy | `user_id` idx |
+| `github_webhook_subscriptions` | Registered GitHub Issues endpoints with encrypted signing secrets | One per workflow |
 | `workflow_runs` | Run state, definition hash, heartbeat, event deduplication and review metadata | Unique workflow/event pair; dispatch index |
 | `workflow_step_runs` | Per-step snapshots & status (`succeeded` steps are skipped on retry for idempotency) | `(workflow_run_id, step_id)` unique |

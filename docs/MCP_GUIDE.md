@@ -38,7 +38,7 @@ npx @modelcontextprotocol/inspector --cli http://127.0.0.1:4000/mcp \
 
 ## Connecting VS Code
 
-Open the VS Code tab on the MCP Server page and copy the Streamable HTTP configuration into `.vscode/mcp.json`. Replace the placeholder locally with a scoped token. Keep the file containing the token out of version control.
+Open the VS Code tab on the **AI clients** page and copy the Streamable HTTP configuration into `.vscode/mcp.json`. Replace the placeholder locally with a scoped token. Keep the file containing the token out of version control.
 
 ```json
 {
@@ -54,24 +54,24 @@ Open the VS Code tab on the MCP Server page and copy the Streamable HTTP configu
 }
 ```
 
-## Agent credential permission profiles
+## Token limits
 
-Create a separate access token per agent in MCP Server. The token label identifies the credential; choose providers, read/write scope, expiry, and an optional exact tool allowlist and call cap. Use **Edit policy** to change the tool list and cap for an existing active personal or OAuth-issued token.
+Create a separate access token for each client on the **AI clients** page. The token label identifies the credential; choose providers, read/write scope, expiry, and an optional exact tool allowlist and call cap. Use **Edit limits** to change the tool list and cap for an existing active personal or OAuth-issued token.
 
-- Inherit endpoint permissions: no additional tool restriction; existing tokens retain this behavior after migration.
+- Inherit endpoint permissions: no additional tool restriction.
 - Selected tools: only explicitly selected names can be discovered or executed; selecting none blocks all calls.
 - Agent call limit: a database-serialized 60-second window counts permitted tool attempts across tools and survives API process restarts. It is an additional fixed-window cap, not a sliding-window or provider quota guarantee.
 - Endpoint, connection, provider, scope, per-tool approval and existing rate limits remain in effect. Revocation and policy changes affect subsequent requests, not an already-started external operation.
 - Approvals belong to the originating MCP credential and endpoint. A second agent cannot reuse them.
 
-An agent profile is currently per credential rather than a shared identity across all tokens issued to the same OAuth client.
+Limits belong to one token, not to every token issued to the same OAuth client.
 
 ## Write Actions & Human Approval Workflow
 
-Write and destructive tools (`github_create_issue`, `youtube_post_comment`, `slack_send_message`, `notion_create_page`, `gcal_create_event`, etc.) are disabled by default and require explicit approval when enabled:
+Write and destructive tools (such as `github_create_issue` or `slack_send_message`) are blocked until you set them to **Ask** or **Allow**. With **Ask**:
 
 1. If an AI client calls a write tool without `_approvalId`, ActionBridge **blocks execution** and returns an error payload containing `code: "APPROVAL_REQUIRED"`, `approvalId`, and `approvalUrl` (`http://127.0.0.1:3000/approvals`).
-2. The user reviews the exact tool name and canonical JSON arguments in the **Approvals** dashboard and clicks **Approve Once**.
+2. The user reviews the exact tool name and canonical JSON arguments in the **Approvals** dashboard and clicks **Approve once**.
 3. The AI client retries the exact same tool call with `_approvalId: "<uuid>"`. ActionBridge verifies the arguments hash matches byte-for-byte, atomically marks the approval `consumed`, and executes the operation.
 
 ## Adding your own MCP servers
@@ -85,6 +85,6 @@ On **Apps**, choose **Add server** and give a name, the server's `https://` addr
 
 ## Documented Client Limitations
 
-- **Clients without dynamic OAuth 2.1 discovery (RFC 9728/7591):** Use a Personal MCP Access Token created in `/mcp` and pass `Authorization: Bearer ab_mcp_...`.
+- **Clients without dynamic OAuth 2.1 discovery (RFC 9728/7591):** Use an access token created on the **AI clients** page and pass `Authorization: Bearer ab_mcp_...`.
 - **Stateless per-request tool list caching:** Clients that aggressively cache `tools/list` in memory may need a reconnect or `listTools({ cacheMode: 'bypass' })` after you toggle tools in the dashboard.
 - **Interactive elicitation:** Because not all MCP clients implement mid-call MCP elicitation prompts, ActionBridge uses out-of-band dashboard approvals (`_approvalId`) so sensitive actions remain secure across every client.

@@ -1,4 +1,4 @@
-# Provider OAuth & Credential Setup Guide
+# App setup
 
 Every provider in ActionBridge uses official APIs and OAuth 2.0 flows (or official PAT / Bot Token / API Key modes where supported). Never commit `.env` or real OAuth credentials.
 
@@ -19,7 +19,18 @@ Every provider in ActionBridge uses official APIs and OAuth 2.0 flows (or offici
 - **Recommended:** Create a **GitHub App** with repository-specific installation permissions (`Contents: Read`, `Issues: Read/Write`, `Pull requests: Read`, `Actions: Read`) and set Callback URL to `http://127.0.0.1:4000/api/oauth/github/callback`.
 - **Env vars:** `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_APP_SLUG`, `GITHUB_REDIRECT_URI`, `GITHUB_WEBHOOK_SECRET`
 - **Default OAuth scopes:** `read:user`, `public_repo` (optional write opt-in: `repo`)
-- **Alternative:** **Fine-Grained PAT** validated live against `GET /user`.
+- **Alternative:** **Fine-grained personal access token**, added on the Apps page with no server setup. Under **Repository access** select the repositories, then add only what you need under **Repository permissions**:
+
+| To | Permission |
+| --- | --- |
+| Read files and commits | Contents: Read |
+| Search issues | Issues: Read |
+| Create issues and comments | Issues: Read and write |
+| List pull requests | Pull requests: Read |
+| List workflow runs | Actions: Read |
+| Create branches | Contents: Read and write |
+
+A token limited to public repositories can only read them.
 - **Webhooks:** Configure repository/App webhook pointing to `/api/webhooks/github` with `GITHUB_WEBHOOK_SECRET` (`X-Hub-Signature-256` HMAC-SHA256 verified).
 
 ## 3. Notion
@@ -79,3 +90,20 @@ Public users need Google to verify the app. Until then only test users listed on
 ## 10. Telegram
 
 No server setup. Each user creates a bot with [@BotFather](https://t.me/BotFather) and pastes its token on the Apps page.
+
+## 11. Outlook
+
+Create an OAuth client for delegated `User.Read` and `Mail.ReadBasic`. Set `OUTLOOK_CLIENT_ID` and `OUTLOOK_CLIENT_SECRET` and register `<API_BASE_URL>/api/oauth/outlook/callback`.
+
+## 12. Token and key apps
+
+No server setup. Each user pastes their own credential on the Apps page. Grant read access only.
+
+| App | What to paste |
+| --- | --- |
+| Vercel | A team-scoped access token |
+| Netlify | A personal access token |
+| Railway | An account token (project tokens cannot list projects) |
+| Linear | A personal API key |
+| Trello | `key:token`, with a read-only token |
+| Jira Cloud | `cloudId:email:scopedApiToken`, with profile and project read permissions |

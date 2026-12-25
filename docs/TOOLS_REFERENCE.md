@@ -116,7 +116,7 @@ Requires a dedicated Google OAuth client and `https://www.googleapis.com/auth/dr
 
 ## Additional read-only tools
 
-These return selected metadata. Listing tools return the first page only. See [beta operations](BETA.md) for credential formats and verification status.
+These return selected metadata. Listing tools return the first page only. See [app setup](PROVIDERS_OAUTH_SETUP.md#12-token-and-key-apps) for credential formats.
 
 | Tool | Connection | Result |
 | --- | --- | --- |

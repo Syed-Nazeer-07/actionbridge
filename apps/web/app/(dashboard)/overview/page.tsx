@@ -64,6 +64,7 @@ const TRIGGERS: Record<string, string> = {
   schedule: 'On a schedule',
   webhook_github: 'When GitHub sends an event',
   webhook_slack: 'When Slack sends an event',
+  webhook_incoming: 'When another app calls its web address',
 };
 
 export default function OverviewPage() {
