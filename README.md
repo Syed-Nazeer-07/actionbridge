@@ -61,23 +61,14 @@ AI clients are useful when they can act, and risky when they can act unchecked. 
 ## How it works
 
 ```mermaid
-sequenceDiagram
-    participant AI as AI client
-    participant AB as ActionBridge
-    participant You
-    participant App as App (e.g. GitHub)
-
-    AI->>AB: List repositories
-    AB->>App: Allowed, run it
-    App-->>AI: Result
-
-    AI->>AB: Create an issue
-    AB-->>AI: Approval required
-    You->>AB: Review and approve
-    AI->>AB: Same request with the approval
-    AB->>App: Run once
-    App-->>AI: Issue created
+flowchart LR
+    AI["AI client"] --> Rule{"Rule for<br/>this action"}
+    Rule -->|Allow| Run["Runs on the app"]
+    Rule -->|Ask| You["You approve"] --> Once["Runs once"]
+    Rule -->|Block| No["Refused"]
 ```
+
+With **Ask**, the client gets "approval required", you review the exact arguments, and the client sends the same request again. The approval works once.
 
 ## Connect your AI client
 
