@@ -19,8 +19,9 @@ import {
   registerDynamicOAuthClient,
   verifyMcpBearerToken,
 } from '@actionbridge/mcp-server/oauth-provider';
+import { markToolReviewed, registryFor } from '@actionbridge/mcp-server/custom-servers';
 import { hasRequiredScopes, toolAccess } from '@actionbridge/providers';
-import { AppError, constantTimeEqualStrings, hashToken, PROVIDER_IDS } from '@actionbridge/shared';
+import { AppError, constantTimeEqualStrings, CUSTOM_PROVIDER_PATTERN, hashToken, PROVIDER_IDS, type CustomProviderId } from '@actionbridge/shared';
 import { getAllowedOrigins, requireSession, SESSION_COOKIE_NAME, verifyCsrfRequest } from '../auth.js';
 import type { ApiContext } from '../context.js';
 
@@ -46,13 +47,14 @@ function validateResource(raw: string, ctx: ApiContext): string {
   return normalizeResourceUri(raw);
 }
 
+const providerId = z.union([z.enum(PROVIDER_IDS), z.custom<CustomProviderId>((value) => typeof value === 'string' && CUSTOM_PROVIDER_PATTERN.test(value))]);
 const agentToolList = z.array(z.string().min(1).max(128)).max(250).nullable();
 const agentCallLimit = z.number().int().min(1).max(300).nullable();
 const createTokenSchema = z.object({
   endpointId: z.string().uuid().optional(),
   name: z.string().trim().min(1).max(120),
   scopes: z.array(z.enum(['mcp:read', 'mcp:write', 'mcp:tools'])).default(['mcp:tools']),
-  allowedProviders: z.array(z.enum(PROVIDER_IDS)).default([]),
+  allowedProviders: z.array(providerId).max(40).default([]),
   allowedTools: agentToolList.default(null),
   maxCallsPerMinute: agentCallLimit.default(null),
   expiresInDays: z.number().int().min(1).max(365).default(90),
@@ -66,7 +68,7 @@ const patchAgentProfileSchema = z.object({
 const patchEndpointSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   enabled: z.boolean().optional(),
-  allowedProviders: z.array(z.enum(PROVIDER_IDS)).optional(),
+  allowedProviders: z.array(providerId).max(40).optional(),
   requireApprovalForWrites: z.boolean().optional(),
 });
 
@@ -93,9 +95,10 @@ const CONSENT_TTL_MS = 5 * 60 * 1000;
 
 export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
   const allowedOrigins = getAllowedOrigins(ctx.env);
-  function validateAgentTools(names: string[] | null): string[] | null {
+  async function validateAgentTools(userId: string, names: string[] | null): Promise<string[] | null> {
     if (names === null) return null;
-    if (names.some(name => !ctx.registry.getTool(name))) {
+    const registry = await registryFor(ctx.db, ctx.registry, userId);
+    if (names.some(name => !registry.getTool(name))) {
       throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Agent tool list contains an unknown tool.'});
     }
     return [...new Set(names)].sort();
@@ -402,7 +405,8 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
     ]);
 
     const connectedMap = new Map(
-      conns.filter((c) => c.status === 'connected').map((c) => [c.provider, c])
+      // Saved HTTP step keys are not connected apps.
+      conns.filter((c) => c.status === 'connected' && !c.provider.startsWith('http-key-')).map((c) => [c.provider, c])
     );
     const policyMap = new Map(policies.map((p) => [p.toolName, p]));
 
@@ -412,7 +416,8 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
     if (parsedAgent.data.agent && (!agent || (agent.expiresAt && agent.expiresAt <= new Date()))) {
       throw new AppError({ code: 'NOT_FOUND', statusCode: 404, safeMessage: 'Agent unavailable or expired.' });
     }
-    const access = ctx.registry.listTools().map(tool => ({
+    const registry = await registryFor(ctx.db, ctx.registry, auth.user.id);
+    const access = registry.listTools().map(tool => ({
       name: tool.name, decision: toolAccess(tool, endpoint, policyMap.get(tool.name), connectedMap.get(tool.provider), agent),
     }));
     const runnableTools = access.filter(t => t.decision === 'Allowed' || t.decision === 'Approval required').map(t => t.name);
@@ -516,7 +521,7 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
       name: parsed.data.name,
       scopes: parsed.data.scopes,
       allowedProviders: parsed.data.allowedProviders,
-      allowedTools: validateAgentTools(parsed.data.allowedTools),
+      allowedTools: await validateAgentTools(auth.user.id, parsed.data.allowedTools),
       maxCallsPerMinute: parsed.data.maxCallsPerMinute,
       expiresInDays: parsed.data.expiresInDays,
       apiBaseUrl: origin,
@@ -549,7 +554,7 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
     if (!z.string().uuid().safeParse(id).success || !parsed.success) {
       throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Invalid agent profile.'});
     }
-    const allowedTools = validateAgentTools(parsed.data.allowedTools);
+    const allowedTools = await validateAgentTools(auth.user.id, parsed.data.allowedTools);
     const [updated] = await ctx.db.update(mcpAccessTokens).set({
       allowedTools,maxCallsPerMinute:parsed.data.maxCallsPerMinute,
     }).where(and(eq(mcpAccessTokens.id,id),eq(mcpAccessTokens.userId,auth.user.id),
@@ -604,10 +609,11 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
     const policyMap = new Map(policies.map((p) => [p.toolName, p]));
     const connMap = new Map(connections.map((c) => [c.provider, c]));
 
-    const tools = ctx.registry.listCatalog().map((item) => {
+    const registry = await registryFor(ctx.db, ctx.registry, auth.user.id);
+    const tools = registry.listCatalog().map((item) => {
       const policy = policyMap.get(item.name);
       const conn = connMap.get(item.provider);
-      const toolDef = ctx.registry.getTool(item.name)!;
+      const toolDef = registry.getTool(item.name)!;
       const scopeCheck =
         conn && conn.status === 'connected'
           ? hasRequiredScopes(toolDef, conn.scopes ?? [])
@@ -632,7 +638,7 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
     verifyCsrfRequest(request, auth.session, allowedOrigins);
     const { toolName } = request.params as { toolName: string };
 
-    const tool = ctx.registry.getTool(toolName);
+    const tool = (await registryFor(ctx.db, ctx.registry, auth.user.id)).getTool(toolName);
     if (!tool) {
       throw new AppError({
         code: 'NOT_FOUND',
@@ -701,6 +707,8 @@ export async function registerMcpRoutes(app: FastifyInstance, ctx: ApiContext) {
         },
       })
       .returning();
+
+    if (tool.provider.startsWith('mcp-') && parsed.data.enabled) await markToolReviewed(ctx.db, auth.user.id, toolName);
 
     return reply.send({ policy: saved });
   });

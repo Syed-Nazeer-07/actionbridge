@@ -6,6 +6,7 @@ import { WorkflowEngine } from '@actionbridge/workflows';
 import { WorkflowQueueManager } from './queue.js';
 import { WorkflowScheduler } from './scheduler.js';
 import { DurableWorkflowDispatcher } from './dispatcher.js';
+import { scheduleCleanup } from './cleanup.js';
 
 async function main() {
   const logger = pino({
@@ -45,6 +46,7 @@ async function main() {
     logger,
   });
   scheduler.start(30_000);
+  const stopCleanup = scheduleCleanup(dbHandle.db, logger);
 
   const pulse = queueManager.durableDispatchEnabled ? setInterval(() => {
     void queueManager.heartbeat(dispatcher.lastSweepAt, scheduler.lastSweepAt)
@@ -54,6 +56,7 @@ async function main() {
   const shutdown = async (signal: string) => {
     logger.info({ signal }, 'Shutting down ActionBridge worker');
     clearInterval(pulse);
+    stopCleanup();
     await scheduler.stop();
     await dispatcher.stop();
     await queueManager.close();

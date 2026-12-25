@@ -15,11 +15,11 @@
 
 ActionBridge connects AI clients to third-party services through an authenticated Model Context Protocol (MCP) gateway. Instead of handing third-party credentials to a client, it issues scoped access tokens and enforces permissions on the server.
 
-The same workspace supports tool exploration, provider connections, approvals, run history and deterministic workflows that do not require a language model.
+The same workspace supports tool exploration, provider connections, approvals, run history and deterministic workflows that do not require a language model. It can message you on Telegram or Slack when something waits for approval, and, once an email sender is configured, offers password reset and email confirmation.
 
 ## Integrations
 
-The [tool reference](docs/TOOLS_REFERENCE.md) documents 65 tools across 16 providers. A valid connection and the relevant provider scopes are required.
+The [tool reference](docs/TOOLS_REFERENCE.md) documents 70 tools across 17 providers. A valid connection and the relevant provider scopes are required.
 
 | Provider | Tools | Example capabilities |
 | --- | ---: | --- |
@@ -29,9 +29,10 @@ The [tool reference](docs/TOOLS_REFERENCE.md) documents 65 tools across 16 provi
 | Notion | 6 | Search pages, query data sources, update properties |
 | Slack | 5 | Read conversations, send messages |
 | Discord | 4 | List bot servers and text channels, send approved messages |
+| Telegram | 2 | List chats that reached your bot, send approved messages |
 | Todoist | 5 | List projects and tasks, create and complete tasks |
-| Google Drive | 7 | Inspect Docs and Sheets metadata.  List app-authorized files, create folders and text files, rename files |
-| Gmail and Outlook | 2 | List labels or folders |
+| Google Drive | 9 | Inspect Docs and Sheets metadata. List app-authorized files, create folders, text files and spreadsheets, add spreadsheet rows, rename files |
+| Gmail and Outlook | 3 | List labels or folders, send approved email with Gmail |
 | Vercel, Netlify and Railway | 3 | List projects or sites |
 | Linear, Jira and Trello | 3 | List teams, projects or boards |
 

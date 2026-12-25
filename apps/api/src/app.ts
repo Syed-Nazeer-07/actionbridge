@@ -14,6 +14,11 @@ import type { ApiContext, QueueCheckResult } from './context.js';
 import { MetricsCollector } from './metrics.js';
 import { registerActivityRoutes } from './routes/activity.js';
 import { registerApprovalRoutes } from './routes/approvals.js';
+import { registerCustomServerRoutes } from './routes/custom-servers.js';
+import { redactHookUrl, registerIncomingWebhookRoutes } from './incoming-webhooks.js';
+import { registerHttpKeyRoutes } from './routes/http-keys.js';
+import { registerNotificationRoutes } from './routes/notifications.js';
+import { registerAccountRecoveryRoutes } from './routes/account-recovery.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerGoogleSigninRoutes } from './routes/google-signin.js';
 import { registerHealthRoutes } from './routes/health.js';
@@ -27,6 +32,8 @@ import { registerWorkflowRoutes } from './routes/workflows.js';
 export interface CreateApiServerOptions {
   dbHandle?: DatabaseHandle;
   fetchImpl?: typeof fetch;
+  /** Tests only: how to reach an account's own MCP servers. */
+  remoteFetch?: typeof fetch;
   env?: NodeJS.ProcessEnv;
   queueDriver?: 'redis' | 'memory';
   loggerLevel?: string;
@@ -76,6 +83,7 @@ export async function createApiServer(
     keyring,
     tokenManager,
     fetchImpl,
+    remoteFetch: options.remoteFetch,
     env,
   });
   const workflowEngine = new WorkflowEngine({
@@ -96,6 +104,7 @@ export async function createApiServer(
     workflowEngine,
     metrics,
     fetchImpl,
+    remoteFetch: options.remoteFetch,
     env,
     getApiBaseUrl: () =>
       (dynamicPortBaseUrl ?? env.API_BASE_URL ?? 'http://127.0.0.1:4000').replace(/\/$/, ''),
@@ -152,7 +161,7 @@ export async function createApiServer(
     trustProxy: true,
     bodyLimit: 4 * 1024 * 1024,
     logger: {
-      serializers: { req(request: { method?:string; url?:string }) { return { method:request.method, url:request.url?.split('?')[0] }; } },
+      serializers: { req(request: { method?:string; url?:string }) { return { method:request.method, url:redactHookUrl(request.url) }; } },
       level: options.loggerLevel ?? env.LOG_LEVEL ?? (env.NODE_ENV === 'test' ? 'silent' : 'info'),
       redact: {
         paths: [
@@ -300,6 +309,11 @@ export async function createApiServer(
   await registerAuthRoutes(app, ctx);
   await registerGoogleSigninRoutes(app, ctx);
   await registerIntegrationRoutes(app, ctx);
+  await registerCustomServerRoutes(app, ctx);
+  await registerIncomingWebhookRoutes(app, ctx);
+  await registerHttpKeyRoutes(app, ctx);
+  await registerNotificationRoutes(app, ctx);
+  await registerAccountRecoveryRoutes(app, ctx);
   await registerMcpRoutes(app, ctx);
   await registerToolRoutes(app, ctx);
   await registerApprovalRoutes(app, ctx);

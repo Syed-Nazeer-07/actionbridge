@@ -5,15 +5,17 @@ import {
   workflowStepRuns,
   type AppDatabase,
 } from '@actionbridge/db';
-import type { ToolExecutionEngine } from '@actionbridge/mcp-server';
+import { httpToolName, type ToolExecutionEngine } from '@actionbridge/mcp-server';
 import {
   AppError,
   redactSecrets,
   hashArguments,
   type WorkflowStep,
+  type WorkflowActionStep,
+  type WorkflowHttpStep,
 } from '@actionbridge/shared';
 import { evaluateConditions } from './conditions.js';
-import { resolveTemplateValue } from './template.js';
+import { resolveTemplateValue, resolveUrlTemplate } from './template.js';
 import { planScheduledOccurrences, type MissedSchedulePolicy } from './cron.js';
 
 export type WorkflowRow = typeof workflows.$inferSelect;
@@ -29,7 +31,29 @@ export interface WorkflowExecutionResult {
 }
 
 function definitionHash(workflow: WorkflowRow): string {
-  return hashArguments({ steps: workflow.steps, triggerType: workflow.triggerType, triggerConfig: workflow.triggerConfig, retryPolicy: workflow.retryPolicy });
+  // The incoming web address is a credential, not part of what the automation does.
+  const { hookHash: _hash, hookCreatedAt: _created, ...triggerConfig } = workflow.triggerConfig ?? {};
+  return hashArguments({ steps: workflow.steps, triggerType: workflow.triggerType, triggerConfig, retryPolicy: workflow.retryPolicy });
+}
+
+/** The tool call a step will make, with variables filled in. */
+function resolveCall(step: WorkflowActionStep | WorkflowHttpStep, context: Record<string, unknown>) {
+  if (step.type === 'http') {
+    return {
+      provider: 'http' as const,
+      toolName: httpToolName(step.method),
+      input: {
+        url: resolveUrlTemplate(step.url, context),
+        ...(step.method !== 'GET' && step.body !== undefined ? { body: resolveTemplateValue(step.body, context) } : {}),
+        ...(step.useKey ? { useKey: true } : {}),
+      } as Record<string, unknown>,
+    };
+  }
+  return {
+    provider: step.provider,
+    toolName: step.toolName,
+    input: resolveTemplateValue(step.inputMapping, context) as Record<string, unknown>,
+  };
 }
 
 export class WorkflowEngine {
@@ -328,11 +352,8 @@ export class WorkflowEngine {
           continue;
         }
 
-        // step.type === 'action'
-        const resolvedInput = resolveTemplateValue(step.inputMapping, context) as Record<
-          string,
-          unknown
-        >;
+        // step.type === 'action' or 'http'
+        const { input: resolvedInput, toolName, provider } = resolveCall(step, context);
 
         if (!resolvedInput || typeof resolvedInput !== 'object' || Array.isArray(resolvedInput) ||
             Object.hasOwn(resolvedInput, '_approvalId') || Object.hasOwn(resolvedInput, '_idempotencyKey')) {
@@ -346,7 +367,7 @@ export class WorkflowEngine {
         await refreshClaim();
         if (step.requireRunApproval === true) {
           if (step.allowAutomatedWrite === true) throw new AppError({code:'FORBIDDEN',statusCode:403,safeMessage:'Conflicting workflow write approval modes.'});
-          const approval = this.toolEngine.prepareWorkflowApproval({toolName:step.toolName,expectedProvider:step.provider,rawArguments:resolvedInput});
+          const approval = this.toolEngine.prepareWorkflowApproval({toolName,expectedProvider:provider,rawArguments:resolvedInput});
           if (priorStep?.approvalConsumedAt) {
             approvedWriteStarted = true;
             throw new AppError({code:'IDEMPOTENCY_CONFLICT',statusCode:409,safeMessage:'A previously consumed approval cannot be replayed.'});
@@ -372,21 +393,22 @@ export class WorkflowEngine {
               }).where(and(eq(workflowRuns.id,run.id),eq(workflowRuns.status,'running'),eq(workflowRuns.attempt,nextAttempt),eq(workflowRuns.dispatchGeneration,dispatchGeneration))).returning({id:workflowRuns.id});
               if (!waiting) throw new AppError({code:'IDEMPOTENCY_CONFLICT',statusCode:409,safeMessage:'Workflow claim is no longer active.'});
               await tx.insert(workflowStepRuns).values({
-                workflowRunId:run.id,stepId:step.id,stepIndex:index,stepType:'action',status:'awaiting_approval',
+                workflowRunId:run.id,stepId:step.id,stepIndex:index,stepType:step.type,status:'awaiting_approval',
                 attempt:(priorStep?.attempt??0)+1,idempotencyKey,inputSnapshot:approval.preview,
                 approvalHash:approval.argumentsHash,approvalSummary:approval.summary,approvalExpiresAt:expiresAt,
               }).onConflictDoUpdate({target:[workflowStepRuns.workflowRunId,workflowStepRuns.stepId],set:{
                 status:'awaiting_approval',inputSnapshot:approval.preview,approvalHash:approval.argumentsHash,approvalSummary:approval.summary,approvalExpiresAt:expiresAt,finishedAt:null,errorMessage:null,
               }});
             });
+            this.toolEngine.notices.notify(workflow.userId,{summary:approval.summary,page:'workflows',automation:workflow.name});
             return {runId:run.id,workflowId:workflow.id,status:'awaiting_approval',attempt:nextAttempt,stepOutputs};
           }
         }
         await refreshClaim();
         const result = await this.toolEngine.executeTool({
           userId: workflow.userId,
-          toolName: step.toolName,
-          expectedProvider: step.provider,
+          toolName,
+          expectedProvider: provider,
           rawArguments: {
             ...resolvedInput,
             _idempotencyKey: idempotencyKey,
@@ -405,7 +427,7 @@ export class WorkflowEngine {
           workflowRunId: run.id,
           stepId: step.id,
           stepIndex: index,
-          stepType: 'action',
+          stepType: step.type,
           status: 'succeeded',
           attempt: (priorStep?.attempt ?? 0) + 1,
           idempotencyKey,
@@ -484,7 +506,7 @@ export class WorkflowEngine {
     workflowRunId: string;
     stepId: string;
     stepIndex: number;
-    stepType: 'action' | 'transform' | 'condition';
+    stepType: WorkflowStep['type'];
     status: string;
     attempt: number;
     idempotencyKey: string;

@@ -5,7 +5,7 @@ interface ToggleSwitchProps {
   onChange: (checked: boolean) => void;
   ariaLabel: string;
   disabled?: boolean;
-  tone?: 'indigo' | 'amber';
+  tone?: 'green' | 'amber';
 }
 
 export function ToggleSwitch({
@@ -13,13 +13,8 @@ export function ToggleSwitch({
   onChange,
   ariaLabel,
   disabled = false,
-  tone = 'indigo',
+  tone = 'green',
 }: ToggleSwitchProps) {
-  const checkedTrackClass =
-    tone === 'amber'
-      ? 'peer-checked:bg-amber-500 dark:peer-checked:bg-amber-500'
-      : 'peer-checked:bg-indigo-600 dark:peer-checked:bg-indigo-500';
-
   return (
     <span className="relative inline-flex h-5 w-9 shrink-0 items-center">
       <input
@@ -32,7 +27,7 @@ export function ToggleSwitch({
       />
       <span
         aria-hidden="true"
-        className={`h-5 w-9 rounded-full bg-zinc-200 transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-500/40 peer-disabled:opacity-50 dark:bg-zinc-700 ${checkedTrackClass}`}
+        className={`h-5 w-9 rounded-full bg-zinc-200 transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-500/40 peer-disabled:opacity-50 dark:bg-zinc-700 ${tone === 'amber' ? 'peer-checked:bg-amber-500 dark:peer-checked:bg-amber-500' : 'peer-checked:bg-emerald-600 dark:peer-checked:bg-emerald-500'}`}
       />
       <span
         aria-hidden="true"

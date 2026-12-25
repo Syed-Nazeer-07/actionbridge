@@ -22,6 +22,8 @@ export interface ApiContext {
   workflowEngine: WorkflowEngine;
   metrics: MetricsCollector;
   fetchImpl: typeof fetch;
+  /** Set only by tests; unset means the guarded public-HTTPS fetch. */
+  remoteFetch?: typeof fetch;
   env: NodeJS.ProcessEnv;
   getApiBaseUrl: () => string;
   getAppBaseUrl: () => string;

@@ -15,28 +15,39 @@ test('automated WCAG A/AA checks across the public site and authenticated worksp
   await page.setViewportSize({width:1440,height:900});
   await page.emulateMedia({reducedMotion:'reduce',colorScheme:'light'});
   await page.goto('/');
-  await expect(page.getByRole('heading',{name:/Connect your tools/})).toBeVisible();
-  await assertAccessible(page,'Landing');
+  await expect(page.getByRole('heading',{name:/Your AI does the work/})).toBeVisible();
+  await assertAccessible(page,'Landing, light');
+  await page.getByRole('button',{name:'Toggle theme'}).click();
+  await expect(page.locator('html')).toHaveClass(/dark/);
+  await assertAccessible(page,'Landing, dark');
+  await page.getByRole('button',{name:'Toggle theme'}).click();
+  await expect(page.locator('html')).not.toHaveClass(/dark/);
   const response = await page.request.get('/');
   expect(response.headers()['content-security-policy']).toContain("frame-ancestors 'none'");
   expect(response.headers()['x-frame-options']).toBe('DENY');
   expect(response.headers()['x-content-type-options']).toBe('nosniff');
+  for (const [path, heading] of [['/forgot-password','Reset your password'],['/reset-password','Choose a new password'],['/verify-email','Confirm your email']] as const) {
+    await page.goto(path);
+    await expect(page.getByRole('heading',{name:heading})).toBeVisible();
+    await expect(page.getByText(/not set up on this server|Open this page from the link/)).toBeVisible();
+    await assertAccessible(page,heading);
+  }
   await page.goto('/auth?mode=signup');
   await assertAccessible(page,'Sign up');
   await page.locator('#reg-name').fill('Accessibility Tester');
   await page.locator('#reg-email').fill('audit-accessibility-'+Date.now()+'@example.test');
   await page.locator('#reg-password').fill('StrongPassword123!');
   await page.getByRole('button',{name:'Create account',exact:true}).click();
-  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 16')).toBeVisible();
-  await assertAccessible(page,'Overview');
+  await expect(page.getByRole('region',{name:'Getting Started Checklist'}).getByText('0 of 17 apps connected')).toBeVisible();
+  await assertAccessible(page,'Home');
   const nav=page.getByRole('navigation',{name:'Primary Navigation'});
   const screens=[
-    {label:'Integrations',heading:'Integrations',ready:()=>page.getByRole('article',{name:'Discord',exact:true})},
-    {label:'MCP Server',heading:'MCP Server',ready:()=>page.getByLabel('Enable github_create_issue')},
-    {label:'Tool Explorer',heading:'Tool Explorer',ready:()=>page.getByRole('button',{name:/github_list_repositories/})},
-    {label:'Workflows',heading:'Workflows',ready:()=>page.getByRole('heading',{name:'Workflows',exact:true})},
-    {label:'Approvals',heading:'Action Approvals',ready:()=>page.getByRole('heading',{name:'Action Approvals',exact:true})},
-    {label:'Activity',heading:'Activity Log',ready:()=>page.getByRole('heading',{name:'Activity Log',exact:true})},
+    {label:'Apps',heading:'Apps',ready:()=>page.getByRole('article',{name:'Discord',exact:true})},
+    {label:'AI clients',heading:'AI clients',ready:()=>page.getByRole('region',{name:'Rules'}).locator('summary').filter({hasText:'GitHub'})},
+    {label:'Try a tool',heading:'Try a tool',ready:()=>page.getByRole('button',{name:/github_list_repositories/})},
+    {label:'Automations',heading:'Automations',ready:()=>page.getByRole('button',{name:'Build an automation'})},
+    {label:'Approvals',heading:'Approvals',ready:()=>page.getByRole('heading',{name:'Nothing to review'})},
+    {label:'Activity',heading:'Activity',ready:()=>page.getByRole('heading',{name:'No activity yet'})},
     {label:'Settings',heading:'Settings',ready:()=>page.getByRole('heading',{name:'Account Profile'})},
   ];
   for(const screen of screens) {
@@ -44,14 +55,23 @@ test('automated WCAG A/AA checks across the public site and authenticated worksp
     await expect(page.getByRole('heading',{name:screen.heading,exact:true})).toBeVisible();
     await expect(screen.ready()).toBeVisible();
     await assertAccessible(page,screen.label);
+    if (screen.label==='AI clients') {
+      await screen.ready().click();
+      await assertAccessible(page,'Open rules');
+    }
+    if (screen.label==='Automations') {
+      await screen.ready().click();
+      await expect(page.getByLabel('Automation name')).toBeVisible();
+      await assertAccessible(page,'Automation editor');
+    }
   }
-  await nav.getByRole('link',{name:'Integrations',exact:true}).click();
+  await nav.getByRole('link',{name:'Apps',exact:true}).click();
   const discord=page.getByRole('article',{name:'Discord',exact:true});
   await expect(discord).toBeVisible();
   await page.getByRole('button',{name:'Toggle theme'}).click();
   await expect(page.locator('html')).toHaveClass(/dark/);
-  await assertAccessible(page,'Dark integration directory');
-  await discord.getByRole('button',{name:'Connect Token / Key'}).click();
+  await assertAccessible(page,'Dark app directory');
+  await discord.getByRole('button',{name:'Connect Discord'}).click();
   const credentials=page.getByRole('dialog',{name:'Connect Discord'});
   await expect(credentials).toBeVisible();
   await assertAccessible(page,'Credential dialog');

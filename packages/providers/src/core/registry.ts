@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { ProviderId, ToolCatalogItem } from '@actionbridge/shared';
+import { isCustomProvider, type ProviderId, type ToolCatalogItem } from '@actionbridge/shared';
 import type { ProviderAdapter, ToolDefinition } from './types.js';
 
 const SCOPE_IMPLICATIONS: Record<string, string[]> = {
@@ -93,6 +93,19 @@ export class ProviderRegistry {
     for (const tool of tools) this.toolsByName.set(tool.name, tool);
   }
 
+  /** A copy that also holds one account's own servers. The shared registry is never changed. */
+  extend(adapters: ProviderAdapter[]): ProviderRegistry {
+    if (!adapters.length) return this;
+    this.listCatalog(); // fill the shared cache once, so copies reuse it
+    const next = new ProviderRegistry();
+    for (const [key, value] of this.adapters) next.adapters.set(key, value);
+    for (const [key, value] of this.toolsByName) next.toolsByName.set(key, value);
+    for (const [key, value] of this.toolsByProvider) next.toolsByProvider.set(key, value);
+    for (const [key, value] of this.catalogByName) next.catalogByName.set(key, value);
+    for (const adapter of adapters) next.registerAdapter(adapter);
+    return next;
+  }
+
   listProviders(): ProviderAdapter[] {
     return Array.from(this.adapters.values());
   }
@@ -122,7 +135,7 @@ export class ProviderRegistry {
       requiredScopes: [...tool.requiredScopes],
       requiresApprovalByDefault: tool.requiresApprovalByDefault,
       idempotent: tool.idempotent,
-      inputJsonSchema: zodToJsonSchemaSafe(tool.inputSchema),
+      inputJsonSchema: tool.inputJsonSchema ?? zodToJsonSchemaSafe(tool.inputSchema),
       annotations: {
         readOnlyHint: tool.actionType === 'read',
         destructiveHint: tool.actionType === 'destructive',
@@ -148,7 +161,8 @@ export function toolAccess(
 ) {
   const write = tool.actionType !== 'read';
   if (!endpoint.enabled) return 'Endpoint disabled';
-  if (endpoint.allowedProviders.length && !endpoint.allowedProviders.includes(tool.provider)) return 'Provider disabled';
+  // The endpoint's app list covers built-in apps. A custom server's actions are each off until turned on.
+  if (!isCustomProvider(tool.provider) && endpoint.allowedProviders.length && !endpoint.allowedProviders.includes(tool.provider)) return 'Provider disabled';
   if (agent) {
     if (agent.allowedTools !== null && !agent.allowedTools.includes(tool.name)) return 'Outside tool selection';
     if (agent.allowedProviders.length && !agent.allowedProviders.includes(tool.provider)) return 'Outside provider selection';

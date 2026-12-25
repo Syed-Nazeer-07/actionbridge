@@ -91,7 +91,7 @@ describe('Account provisioning and browser security boundaries', () => {
       expect(owner).toBeTruthy();
       expect(await bundle.dbHandle.db.select().from(mcpEndpoints).where(eq(mcpEndpoints.userId,owner!.id))).toHaveLength(1);
       expect(await bundle.dbHandle.db.select().from(sessions).where(eq(sessions.userId,owner!.id))).toHaveLength(1);
-      expect(await bundle.dbHandle.db.select().from(toolPolicies).where(eq(toolPolicies.userId,owner!.id))).toHaveLength(65);
+      expect(await bundle.dbHandle.db.select().from(toolPolicies).where(eq(toolPolicies.userId,owner!.id))).toHaveLength(70);
     } finally { await bundle.close(); }
   });
 });

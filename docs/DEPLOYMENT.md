@@ -52,6 +52,25 @@ Hosted Supabase uses session pooling (port 5432) with verified TLS and explicit 
 
 The launcher loads the pinned public Supabase Root 2021 CA bundled under `scripts/certs/` and supplies `sslrootcert` with `verify-full` to both processes. The fingerprint and validity checks fail closed. Review the certificate from the [official Supabase distribution](https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt) and update the pin together when it rotates. An expired certificate prevents startup.
 
+### Account email, notices and cleanup
+
+Password reset and email confirmation appear only when `EMAIL_FROM` and either `RESEND_API_KEY` or `BREVO_API_KEY` are set on the API. Check the sender's current free limits and address rules before relying on it; sending to other people normally needs a domain you have verified. Apply `packages/db/drizzle/0009_email_verification.sql` before deploying this version: production startup checks the migration ledger and does not change the schema, so record it there too:
+
+```sql
+BEGIN;
+ALTER TABLE actionbridge."users" ADD COLUMN IF NOT EXISTS "email_verified_at" timestamptz;
+INSERT INTO actionbridge."_actionbridge_migrations" ("name") VALUES ('0009_email_verification.sql') ON CONFLICT ("name") DO NOTHING;
+COMMIT;
+```
+
+ Resetting a password revokes every session and client token. If the address was never confirmed, it also pauses that account's automations and turns off its approval notices.
+
+Approval notices are chosen per account under Settings and use that account's connected Telegram bot or Slack workspace. A notice carries a short redacted summary and a dashboard link. It is sent once, at most ten in ten minutes, and a failed send does not block the request.
+
+The worker removes expired sessions, OAuth states and successful replay records two minutes after it starts and then daily. Set `RETENTION_CLEANUP=off` to run `scripts/retention.mjs` by hand instead.
+
+A sleeping free host cannot run schedules. The dashboard marks runs that started more than five minutes late and schedules that are overdue, and tells a waiting visitor that the server is still responding. An always-on instance is a recurring cost.
+
 ### Free hosting tradeoffs
 
 The [Render free service](https://render.com/docs/free) sleeps after inactivity and can delay a fresh request or scheduled execution. The launcher logs elapsed time to the API listening and worker launch separately from the platform's wake and routing delays. PostgreSQL determines API readiness. Redis can reconnect independently, and persisted runs wait for the worker to dispatch them.

@@ -1,12 +1,15 @@
 'use client';
 
-import { Check, Copy, Key, Laptop, LoaderCircle, Moon, Shield, Sun, Trash2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
+import { useConfirm } from '@/components/app/ConfirmProvider';
+import { EmailStatus } from '@/components/app/EmailStatus';
+import { NotificationSettings } from '@/components/app/NotificationSettings';
+import { PageHeader, Tag } from '@/components/app/ui';
 import { useVerifiedWorkspaceUser, useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
 import { useTheme } from '@/components/ThemeProvider';
 import { useToast } from '@/components/ToastProvider';
-import { ApiClientError, apiFetch } from '@/lib/api';
+import { ApiClientError, apiFetch, READ_TIMEOUT_MS } from '@/lib/api';
 
 interface SessionInfo {
   id: string;
@@ -19,6 +22,7 @@ interface SessionInfo {
 
 export default function SettingsPage() {
   const router = useRouter();
+  const confirm = useConfirm();
   const { theme, toggleTheme } = useTheme();
   const { toast } = useToast();
   const user = useVerifiedWorkspaceUser();
@@ -39,7 +43,7 @@ export default function SettingsPage() {
     setCheckingSnapshot(true);
     setSessionsError(null);
     try {
-      const sessRes = await apiFetch<{ sessions: SessionInfo[] }>('/api/auth/sessions', {signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000), cache:'no-store'});
+      const sessRes = await apiFetch<{ sessions: SessionInfo[] }>('/api/auth/sessions', {signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(READ_TIMEOUT_MS)]) : AbortSignal.timeout(READ_TIMEOUT_MS), cache:'no-store'});
       if (signal?.aborted) return;
       setSessions(sessRes.sessions);
       saveSnapshot({ sessions: sessRes.sessions });
@@ -63,7 +67,10 @@ export default function SettingsPage() {
 
   const revokeSession = async (id: string, isCurrent: boolean) => {
     if (accountMutation.current) return;
-    if (!window.confirm(isCurrent ? 'Sign out this browser session?' : 'Revoke this browser session?')) return;
+    if (!(await confirm(isCurrent
+      ? { title: 'Sign out here?', body: 'Sign out this browser session?', action: 'Sign out', cancel: 'Stay signed in', danger: true }
+      : { title: 'Revoke this session?', body: 'Revoke this browser session?', action: 'Revoke', cancel: 'Keep it', danger: true }))) return;
+    if (accountMutation.current) return;
     setError(null);
     accountMutation.current = true;
     setRevokingId(id);
@@ -90,7 +97,8 @@ export default function SettingsPage() {
   const deleteAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (accountMutation.current || !user || checkingSnapshot || sessionsError) return;
-    if (!window.confirm('Permanently delete this account and its stored data? This cannot be undone.')) return;
+    if (!(await confirm({ title: 'Delete your account?', body: 'Permanently delete this account and its stored data? This cannot be undone.', action: 'Delete account', cancel: 'Keep my account', danger: true }))) return;
+    if (accountMutation.current) return;
     setError(null);
     accountMutation.current = true;
     setDeleting(true);
@@ -112,199 +120,86 @@ export default function SettingsPage() {
   const initials = (user?.name || user?.email || 'U').trim().split(/\s+/).map(part=>part[0]??'').join('').slice(0,2).toUpperCase();
 
   return (
-    <div className="ws-page space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
-        <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-          Manage your account, sessions and preferences.
-        </p>
-      </div>
+    <div className="ws-page">
+      <PageHeader title="Settings" intro="Your account, the browsers signed in to it, and how ActionBridge looks." />
 
-      {message && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
-          {message}
+      {message && <div role="status" className="ws-notice" data-tone="ok">{message}</div>}
+      {error && <div role="alert" className="ws-notice" data-tone="deny">{error}</div>}
+
+      {user && (
+        <div className="ws-two">
+          <section className="ws-card ws-pad ws-stack">
+            <div className="flex items-center gap-3">
+              <div data-testid="profile-avatar" className="ws-avatar">{initials}</div>
+              <div>
+                <h2>Account Profile</h2>
+                <p className="ws-small ws-muted">Member since {new Date(user.createdAt).toLocaleDateString()}</p>
+              </div>
+            </div>
+            <dl className="ws-kv">
+              <dt>Name</dt><dd>{user.name}</dd>
+              <dt>Email</dt><dd>{user.email}</dd>
+              <dt>Tenant ID</dt>
+              <dd className="flex flex-wrap items-center gap-2">
+                <code className="ws-break">{user.id}</code>
+                <button type="button" className="ws-btn ws-btn-sm" onClick={() => copyTenantId(user.id)} aria-label="Copy Tenant ID">{copiedTenant ? 'Copied' : 'Copy'}</button>
+              </dd>
+            </dl>
+            <EmailStatus />
+          </section>
+
+          <section className="ws-card ws-pad ws-stack">
+            <h2>Appearance and security</h2>
+            <div className="ws-between">
+              <span>Appearance: <strong className="capitalize">{theme}</strong></span>
+              <button type="button" className="ws-btn" aria-pressed={theme === 'dark'} onClick={toggleTheme}>Switch to {theme === 'dark' ? 'Light' : 'Dark'} Theme</button>
+            </div>
+            <ul className="ws-small ws-muted list-disc space-y-1 pl-4">
+              <li>Connected app credentials are encrypted with AES-256-GCM.</li>
+              <li>AI client tokens are separate from your app credentials.</li>
+              <li>Changes are protected against requests from other sites.</li>
+            </ul>
+          </section>
         </div>
       )}
 
-      {error && (
-        <div
-          role="alert"
-          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300"
-        >
-          {error}
+      <NotificationSettings />
+
+      <section className="ws-card">
+        <div className="ws-card-head">
+          <h2>Active Sessions</h2>
+          <Tag>{loading ? 'Loading' : sessionsError && !snapshot ? 'Unavailable' : `${sessions.length} active`}</Tag>
         </div>
-      )}
-
-          {user && (
-            <div className="grid gap-6 lg:grid-cols-2">
-              <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs dark:border-zinc-800 dark:bg-zinc-900/60">
-                <div className="flex items-center gap-3">
-                  <div data-testid="profile-avatar" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-zinc-800 text-xs font-semibold text-white dark:bg-zinc-700 dark:text-zinc-100">
-                    {initials}
-                  </div>
-                  <div>
-                    <h2 className="text-sm font-semibold">Account Profile</h2>
-                    <div className="text-xs text-zinc-500 dark:text-zinc-400">
-                      Member since {new Date(user.createdAt).toLocaleDateString()}
-                    </div>
-                  </div>
+        <div aria-busy={checkingSnapshot}>
+          {loading && <p role="status" className="ws-pad ws-muted ws-small">Loading browser sessions…</p>}
+          {sessionsError && <div role="alert" className="ws-pad ws-between ws-small"><span>{sessionsError}</span><button type="button" className="ws-btn ws-btn-sm" onClick={() => void loadAll()}>Retry</button></div>}
+          {!loading && !sessionsError && sessions.length === 0 && <p className="ws-pad ws-muted ws-small">No active sessions returned.</p>}
+          <div className="ws-list">
+            {sessions.map((s) => (
+              <div key={s.id}>
+                <div className="ws-grow min-w-0">
+                  <div className="ws-row"><strong className="ws-break">{s.userAgent || 'Browser / API Session'}</strong>{s.isCurrent && <Tag tone="ok">Current</Tag>}</div>
+                  <p className="ws-small ws-muted">IP {s.ipAddress || 'unknown'}, last active {new Date(s.lastSeenAt).toLocaleString()}</p>
                 </div>
-
-                <dl className="mt-4 space-y-3 border-t border-zinc-100 pt-4 text-xs dark:border-zinc-800">
-                  <div className="flex items-center justify-between gap-4">
-                    <dt className="text-zinc-500">Name</dt>
-                    <dd className="font-medium text-zinc-900 dark:text-zinc-100">{user.name}</dd>
-                  </div>
-                  <div className="flex items-center justify-between gap-4">
-                    <dt className="text-zinc-500">Email</dt>
-                    <dd className="min-w-0 break-all text-right font-medium text-zinc-900 dark:text-zinc-100">{user.email}</dd>
-                  </div>
-                  <div className="flex items-center justify-between gap-4">
-                    <dt className="text-zinc-500">Tenant ID</dt>
-                    <dd className="flex items-center gap-1.5 font-mono text-zinc-600 dark:text-zinc-300">
-                      <span className="break-all">{user.id}</span>
-                      <button
-                        type="button"
-                        onClick={() => copyTenantId(user.id)}
-                        className="rounded p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-                        aria-label="Copy Tenant ID"
-                      >
-                        {copiedTenant ? (
-                          <Check className="h-3 w-3 text-emerald-500" />
-                        ) : (
-                          <Copy className="h-3 w-3 text-zinc-400" />
-                        )}
-                      </button>
-                    </dd>
-                  </div>
-                </dl>
+                <button type="button" className="ws-btn ws-btn-sm ws-btn-bad" disabled={checkingSnapshot || !!sessionsError || revokingId !== null || deleting} onClick={() => void revokeSession(s.id, s.isCurrent)}>{revokingId === s.id ? 'Revoking...' : 'Revoke'}</button>
               </div>
-
-              <div className="flex flex-col justify-between rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs dark:border-zinc-800 dark:bg-zinc-900/60">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <Shield className="h-4 w-4 text-indigo-500" />
-                    <h2 className="text-sm font-semibold">Security &amp; Appearance</h2>
-                  </div>
-                  <ul className="mt-3 space-y-2 text-xs text-zinc-600 dark:text-zinc-400">
-                    <li className="flex items-center gap-2">
-                      <Key className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                      AES-256-GCM credential encryption with per-tenant AAD
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-500" />
-                      Isolated MCP Bearer tokens separate from downstream OAuth credentials
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-500" />
-                      CSRF double-submit protection &amp; Origin validation on state changes
-                    </li>
-                  </ul>
-                </div>
-
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-4 dark:border-zinc-800">
-                  <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-                    {theme === 'dark' ? (
-                      <Moon className="h-3.5 w-3.5 text-indigo-400" />
-                    ) : (
-                      <Sun className="h-3.5 w-3.5 text-amber-500" />
-                    )}
-                    <span>
-                      Appearance:{' '}
-                      <span className="font-medium capitalize text-zinc-700 dark:text-zinc-200">
-                        {theme}
-                      </span>
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    aria-pressed={theme === 'dark'}
-                    onClick={toggleTheme}
-                    className="rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-medium transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:hover:bg-zinc-700"
-                  >
-                    Switch to {theme === 'dark' ? 'Light' : 'Dark'} Theme
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-xs dark:border-zinc-800 dark:bg-zinc-900/60">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Laptop className="h-4 w-4 text-indigo-500" />
-                <h2 className="text-sm font-semibold">Active Sessions</h2>
-              </div>
-              <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 font-mono text-[11px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">
-                {loading ? 'Loading' : sessionsError && !snapshot ? 'Unavailable' : `${sessions.length} active`}
-              </span>
-            </div>
-
-            <div className="mt-4 space-y-2.5" aria-busy={checkingSnapshot}>
-              {loading && <div role="status" className="flex items-center gap-2 text-xs text-[var(--ab-muted-text)]"><LoaderCircle size={15} className="animate-spin motion-reduce:animate-none"/> Loading browser sessions…</div>}
-              {sessionsError && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ab-muted-text)]"><span>{sessionsError}</span><button type="button" className="ab-secondary-button" onClick={()=>void loadAll()}>Retry</button></div>}
-              {!loading && !sessionsError && sessions.length===0 && <p className="text-xs text-[var(--ab-muted-text)]">No active sessions returned.</p>}
-              {sessions.map((s) => (
-                <div
-                  key={s.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-100 bg-zinc-50/60 px-4 py-3 text-xs dark:border-zinc-800 dark:bg-zinc-950/60"
-                >
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2 font-medium">
-                      <span>{s.userAgent || 'Browser / API Session'}</span>
-                      {s.isCurrent && (
-                        <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                          Current
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-1 font-mono text-[11px] text-zinc-500">
-                      IP: {s.ipAddress || 'unknown'} · Last active:{' '}
-                      {new Date(s.lastSeenAt).toLocaleString()}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={checkingSnapshot || !!sessionsError || revokingId !== null || deleting}
-                    onClick={() => revokeSession(s.id, s.isCurrent)}
-                    className="rounded-xl border border-rose-200 px-3 py-1.5 font-medium text-rose-600 transition hover:bg-rose-50 disabled:opacity-50 dark:border-rose-500/30 dark:text-rose-400 dark:hover:bg-rose-500/10"
-                  >
-                    {revokingId === s.id ? 'Revoking...' : 'Revoke'}
-                  </button>
-                </div>
-              ))}
-            </div>
+            ))}
           </div>
+        </div>
+      </section>
 
-          <div className="rounded-2xl border border-rose-200 bg-rose-50/40 p-5 dark:border-rose-500/30 dark:bg-rose-500/5">
-            <div className="flex items-center gap-2 text-rose-700 dark:text-rose-300">
-              <Trash2 className="h-4 w-4" />
-              <h2 className="text-sm font-semibold">Danger Zone — Delete Account</h2>
-            </div>
-            <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-400">
-              Permanently deletes your account, revokes connected provider OAuth tokens where
-              supported, and cascades removal of all encrypted credentials, MCP tokens, approvals,
-              workflows, and logs.
-            </p>
-
-            <form onSubmit={deleteAccount} className="mt-4 flex flex-wrap items-center gap-3">
-              {user?.signInMethod==='google' ? <p className="text-xs text-[var(--ab-muted-text)]">For Google accounts, sign in again within 5 minutes before confirming deletion.</p> : <input
-                type="password"
-                required
-                value={deletePassword}
-                onChange={(e) => setDeletePassword(e.target.value)}
-                placeholder="Confirm your password..."
-                className="rounded-xl border border-rose-300 bg-white px-3.5 py-2 text-xs outline-none focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 dark:border-rose-500/40 dark:bg-zinc-950"
-              />}
-              <button
-                type="submit"
-                disabled={!user || checkingSnapshot || !!sessionsError || deleting || revokingId !== null}
-                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-rose-500 disabled:opacity-50"
-              >
-                {deleting ? 'Deleting account...' : 'Delete Account & All Data'}
-              </button>
-            </form>
-          </div>
+      <section className="ws-card ws-pad ws-stack !border-[color-mix(in_srgb,var(--ab-deny)_40%,transparent)]">
+        <div>
+          <h2>Delete account</h2>
+          <p className="ws-muted ws-small">Permanently deletes your account, revokes connected app tokens where supported, and removes all stored credentials, client tokens, approvals, automations and logs.</p>
+        </div>
+        <form onSubmit={deleteAccount} className="ws-row">
+          {user?.signInMethod === 'google'
+            ? <p className="ws-small ws-muted">For Google accounts, sign in again within 5 minutes before confirming deletion.</p>
+            : <input className="ws-input !w-64 max-w-full" type="password" required aria-label="Your password" autoComplete="current-password" value={deletePassword} onChange={(e) => setDeletePassword(e.target.value)} placeholder="Confirm your password" />}
+          <button type="submit" className="ws-btn ws-btn-bad" disabled={!user || checkingSnapshot || !!sessionsError || deleting || revokingId !== null}>{deleting ? 'Deleting account...' : 'Delete Account & All Data'}</button>
+        </form>
+      </section>
     </div>
   );
 }

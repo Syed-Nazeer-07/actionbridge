@@ -1,15 +1,14 @@
 'use client';
 
-import { providerName } from '@/lib/provider-directory';
-
-import { Check, Copy, Play, Search, ShieldAlert, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import { ProviderBadge } from '@/components/ProviderIcon';
+import { useConfirm } from '@/components/app/ConfirmProvider';
+import { AppIcon, PageHeader, Tag } from '@/components/app/ui';
 import { useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
 import { useToast } from '@/components/ToastProvider';
 import { ToggleSwitch } from '@/components/ToggleSwitch';
 import { ApiClientError, apiFetch } from '@/lib/api';
+import { providerName } from '@/lib/provider-directory';
 
 interface JsonSchemaProp {
   type?: string;
@@ -40,6 +39,7 @@ interface ToolCatalogEntry {
 
 export default function ToolExplorerPage() {
   const { toast } = useToast();
+  const confirm = useConfirm();
   const [snapshot, saveSnapshot] = useWorkspaceSnapshot<ToolCatalogEntry[]>('explorer');
   const [tools, setTools] = useState(() => snapshot ?? []);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
@@ -188,7 +188,12 @@ export default function ToolExplorerPage() {
     }
     if (invalid.length) { setExecError({code:'VALIDATION_ERROR',message:invalid.join('; ')}); return; }
 
-    if (selectedTool.actionType !== 'read' && !window.confirm('Submit this ' + selectedTool.actionType + ' operation? It may change the connected service, subject to approval rules.')) return;
+    if (selectedTool.actionType !== 'read' && !(await confirm({
+      title: `Run ${selectedTool.title}?`,
+      body: 'Submit this ' + selectedTool.actionType + ' operation? It may change the connected service, subject to approval rules.',
+      action: 'Run it', cancel: 'Go back', danger: selectedTool.actionType === 'destructive',
+    }))) return;
+    if (executing.current || catalogBusy.current) return;
     executing.current = true;
     setRunning(true);
     try {
@@ -228,338 +233,142 @@ export default function ToolExplorerPage() {
   const schemaProps = Object.entries(selectedTool?.inputJsonSchema.properties ?? {});
   const requiredFields = new Set(selectedTool?.inputJsonSchema.required ?? []);
 
+  const ready = (tool: ToolCatalogEntry) => tool.connected && tool.scopesSatisfied;
+  const busy = loadingCatalog || running || refreshing;
+  const clearFilters = () => { setSearch(''); setProviderFilter('all'); setAccessFilter('all'); setActionFilter('all'); };
+
   return (
-    <div className="ws-page space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Tool Explorer</h1>
-        <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-          Explore available tools and test authorized requests.
-        </p>
-      </div>
+    <div className="ws-page">
+      <PageHeader title="Try a tool" intro="Run one action yourself to check a connection, with the same rules your AI clients get." />
 
-      <div className="ws-explorer-layout">
-        <section aria-label="Tool catalog" aria-busy={loading} className="ws-explorer-catalog ab-panel p-4">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-sm font-semibold">Tool catalog</h2><p className="mt-1 text-xs text-[var(--ab-muted-text)]">{loading ? "— registered" : catalogError && !tools.length ? "Unavailable" : tools.filter(t=>t.connected && t.scopesSatisfied).length + " authorized · " + tools.length + " registered"}</p></div><button type="button" disabled={loadingCatalog || refreshing || running} onClick={()=>void refreshCatalog()} className="ab-secondary-button" aria-label="Refresh tool catalog"><RefreshCw size={15} className={refreshing ? "animate-spin" : ""}/></button></div>
-          <div className="relative mb-3">
-            <Search className="absolute top-2.5 left-3 h-4 w-4 text-zinc-400" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              aria-label="Search tools"
-              placeholder={loading ? 'Search tools…' : 'Search ' + tools.length + ' tools…'}
-              className="w-full rounded-lg border border-zinc-300 bg-white py-2 pr-3 pl-9 text-xs dark:border-zinc-700 dark:bg-zinc-950"
-            />
+      <div className="ws-split">
+        <section aria-label="Tool catalog" aria-busy={loading} className="ws-card">
+          <div className="ws-card-head">
+            <div><h2>Tool catalog</h2><p>{loading ? 'Loading…' : catalogError && !tools.length ? 'Unavailable' : `${tools.filter(ready).length} ready of ${tools.length}`}</p></div>
+            <button type="button" disabled={busy} onClick={() => void refreshCatalog()} className="ws-btn ws-btn-sm" aria-label="Refresh tool catalog">{refreshing ? 'Refreshing…' : 'Refresh'}</button>
           </div>
-
-          <div className="mb-3 flex flex-wrap gap-1">
-            {['all', ...Array.from(new Set(tools.map(tool => tool.provider)))].map((p) => (
-              <button
-                key={p}
-                type="button"
-                aria-pressed={providerFilter === p}
-                onClick={() => setProviderFilter(p)}
-                className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
-                  providerFilter === p
-                    ? 'bg-indigo-600 text-white'
-                    : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-400'
-                }`}
-              >
-                {p === 'all' ? 'All' : providerName(p)}
-              </button>
-            ))}
+          <div className="ws-stack !gap-2 px-[18px] pb-3">
+            <input className="ws-input" type="text" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search tools" placeholder="Search tools" />
+            <div className="flex flex-wrap gap-2">
+              <select className="ws-input !w-auto ws-grow !min-w-[8.5rem]" aria-label="App filter" value={providerFilter} onChange={(e) => setProviderFilter(e.target.value)}>
+                <option value="all">All apps</option>
+                {Array.from(new Set(tools.map((tool) => tool.provider))).map((p) => <option key={p} value={p}>{providerName(p)}</option>)}
+              </select>
+              <select className="ws-input !w-auto ws-grow !min-w-[8.5rem]" aria-label="Operation filter" value={actionFilter} onChange={(e) => setActionFilter(e.target.value)}>
+                <option value="all">Reads and writes</option><option value="read">Reads</option><option value="write">Writes</option><option value="destructive">Deletes</option>
+              </select>
+              <select className="ws-input !w-auto ws-grow !min-w-[8.5rem]" aria-label="Access filter" value={accessFilter} onChange={(e) => setAccessFilter(e.target.value)}>
+                <option value="all">Any access</option><option value="authorized">Ready</option><option value="blocked">Not ready</option>
+              </select>
+            </div>
+            {catalogError && <p role="alert" className="ws-notice" data-tone="deny">{catalogError}{tools.length ? ' Showing last loaded catalog.' : ' Refresh to retry.'}</p>}
+            <p className="ws-small ws-muted">{filtered.length} of {tools.length} tools</p>
           </div>
-
-          <div className="ws-explorer-filters">
-            <label className="text-xs font-medium">Operation<select aria-label="Operation filter" value={actionFilter} onChange={e=>setActionFilter(e.target.value)}><option value="all">All operations</option><option value="read">Read</option><option value="write">Write</option><option value="destructive">Destructive</option></select></label>
-            <label className="text-xs font-medium">Access<select aria-label="Access filter" value={accessFilter} onChange={e=>setAccessFilter(e.target.value)}><option value="all">All tools</option><option value="authorized">Authorized</option><option value="blocked">Not authorized</option></select></label>
-          </div>
-          {catalogError && <p role="alert" className="my-2 text-xs text-rose-600 dark:text-rose-300">{catalogError}{tools.length ? ' Showing last loaded catalog.' : ' Refresh to retry.'}</p>}
-          <p className="mb-2 text-xs text-zinc-500">{filtered.length} of {tools.length} tools</p>
-          {!loading && filtered.length === 0 && !catalogError && <div className="space-y-2 p-3 text-xs text-zinc-500"><p>No matching tools.</p><button type="button" className="ab-secondary-button" onClick={()=>{setSearch('');setProviderFilter('all');setAccessFilter('all');setActionFilter('all');}}>Clear filters</button></div>}
-          <div className="ws-explorer-list space-y-1 overflow-y-auto pr-1">
+          {!loading && filtered.length === 0 && !catalogError && <div className="ws-empty"><p>No matching tools.</p><button type="button" className="ws-btn ws-btn-sm" onClick={clearFilters}>Clear filters</button></div>}
+          <div className="ws-list max-h-[62vh] overflow-y-auto border-t border-[var(--ab-border)]">
             {filtered.map((t) => (
-              <button
-                key={t.name}
-                type="button"
-                disabled={loadingCatalog || running || refreshing}
-                aria-pressed={t.name === selectedName}
-                onClick={() => selectTool(t)}
-                className={`w-full rounded-lg px-3 py-2 text-left text-xs transition-colors ${
-                  t.name === selectedName
-                    ? 'bg-indigo-50 text-indigo-800 ring-1 ring-inset ring-indigo-500/20 dark:bg-indigo-500/15 dark:text-indigo-200'
-                    : 'hover:bg-zinc-100 dark:hover:bg-zinc-800/60'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate font-mono font-medium">{t.name}</span>
-                  <span
-                    className={`h-2 w-2 shrink-0 rounded-full ${
-                      t.connected && t.scopesSatisfied
-                        ? 'bg-emerald-500'
-                        : 'bg-zinc-300 dark:bg-zinc-700'
-                    }`}
-                  />
-                </div>
-                <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-                  {t.title} · {t.actionType} · {t.connected && t.scopesSatisfied ? "Authorized" : "Not authorized"}
-                </div>
+              <button key={t.name} type="button" disabled={busy} aria-current={t.name === selectedName} aria-pressed={t.name === selectedName} onClick={() => selectTool(t)}>
+                <AppIcon provider={t.provider} size={28} />
+                <span className="ws-grow min-w-0"><strong>{t.title}</strong><span className="block ws-small ws-muted ws-break"><code>{t.name}</code></span></span>
+                <Tag tone={ready(t) ? 'ok' : undefined}>{ready(t) ? (t.actionType === 'read' ? 'reads' : 'writes') : 'Not ready'}</Tag>
               </button>
             ))}
           </div>
         </section>
 
-        <div className="min-w-0 space-y-4">
-          {selectedTool ? (
-            <section aria-label="Tool request" className="ws-explorer-request ab-panel p-5">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <ProviderBadge provider={selectedTool.provider} size="sm" />
-                  <div>
-                    <h2 className="break-words text-base font-semibold">{selectedTool.title}</h2><p className="break-all font-mono text-xs text-[var(--ab-muted-text)]">{selectedTool.name}</p>
-                    <p className="mt-0.5 text-sm text-zinc-600 dark:text-zinc-400">
-                      {selectedTool.description}
-                    </p>
+        {selectedTool ? (
+          <section aria-label="Tool request" className="ws-card ws-pad ws-stack">
+            <div className="ws-between">
+              <div className="flex min-w-0 items-center gap-3">
+                <AppIcon provider={selectedTool.provider} size={36} />
+                <div className="min-w-0"><h2 className="ws-break">{selectedTool.title}</h2><code className="ws-break ws-small ws-muted">{selectedTool.name}</code></div>
+              </div>
+              <Tag tone={ready(selectedTool) ? 'ok' : 'wait'}>{selectedTool.connected ? (selectedTool.scopesSatisfied ? 'Ready' : 'Missing OAuth scope') : 'App not connected'}</Tag>
+            </div>
+            <p className="ws-muted">{selectedTool.description}</p>
+            <div className="ws-notice" data-tone={selectedTool.actionType === 'read' && !selectedTool.requireApproval ? 'ok' : undefined}>
+              <span><strong>{selectedTool.actionType === 'read' ? 'Only reads. ' : selectedTool.actionType === 'write' ? 'Writes to the app. ' : 'Deletes data. '}</strong>{selectedTool.requireApproval ? 'Your rules ask for approval first.' : 'Your rules do not ask for approval; the server still enforces access.'}</span>
+              {!ready(selectedTool) && <Link href={'/integrations?app=' + selectedTool.provider} className="ws-btn ws-btn-sm">Connect {providerName(selectedTool.provider)}</Link>}
+            </div>
+
+            <fieldset disabled={busy} className="ws-stack min-w-0">
+              <div className="ws-between">
+                <h3>Inputs</h3>
+                <div className="ws-seg">
+                  <button type="button" aria-pressed={editorMode === 'form'} onClick={() => { try { const parsed = JSON.parse(argsJson); if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(); setEditorMode('form'); } catch { toast.error('Fix the JSON object before switching to form mode.'); } }}>Form Mode</button>
+                  <button type="button" aria-pressed={editorMode === 'json'} onClick={() => setEditorMode('json')}>Raw JSON</button>
+                </div>
+              </div>
+
+              {editorMode === 'json' ? (
+                <textarea className="ws-input ws-mono" aria-label="Tool arguments JSON" rows={9} value={argsJson} onChange={(e) => handleRawJsonChange(e.target.value)} />
+              ) : schemaProps.length === 0 ? (
+                <p className="ws-muted ws-small">This tool needs no inputs.</p>
+              ) : schemaProps.map(([key, prop]) => {
+                const val = argsObj[key];
+                const isRequired = requiredFields.has(key);
+                const id = 'tool-field-' + key;
+                return (
+                  <div key={key} className="ws-stack !gap-1">
+                    <label htmlFor={id} className="ws-small font-semibold">{key}{isRequired && <span className="text-[var(--ab-deny)]"> *</span>}<span className="ws-muted font-normal"> {prop.type ?? 'any'}</span></label>
+                    {prop.description && <p className="ws-small ws-muted">{prop.description}</p>}
+                    {prop.enum ? (
+                      <select id={id} className="ws-input" value={String(val ?? '')} onChange={(e) => updateFormField(key, e.target.value)}>
+                        <option value="">{isRequired ? 'Select a value' : 'Not set'}</option>
+                        {prop.enum.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+                      </select>
+                    ) : prop.type === 'boolean' ? (
+                      <div><ToggleSwitch ariaLabel={`Toggle ${key}`} checked={Boolean(val)} onChange={(c) => updateFormField(key, c)} /></div>
+                    ) : prop.type === 'number' || prop.type === 'integer' ? (
+                      <input id={id} className="ws-input" type="number" min={prop.minimum} max={prop.maximum} step={prop.type === 'integer' ? 1 : 'any'} value={val === undefined ? '' : Number(val)} onChange={(e) => updateFormField(key, e.target.value === '' ? '' : Number(e.target.value))} />
+                    ) : prop.type === 'array' || prop.type === 'object' ? (
+                      <textarea id={id} className="ws-input ws-mono" rows={3} value={typeof val === 'string' ? val : JSON.stringify(val ?? (prop.type === 'array' ? [] : {}), null, 2)}
+                        onChange={(e) => { try { updateFormField(key, JSON.parse(e.target.value)); } catch { updateFormField(key, e.target.value); } }} />
+                    ) : (
+                      <input id={id} className="ws-input" type="text" value={String(val ?? '')} onChange={(e) => updateFormField(key, e.target.value)} placeholder={prop.default !== undefined ? String(prop.default) : ''} />
+                    )}
                   </div>
-                </div>
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                    selectedTool.connected && selectedTool.scopesSatisfied
-                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                      : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                  }`}
-                >
-                  {selectedTool.connected
-                    ? selectedTool.scopesSatisfied
-                      ? 'Authorized'
-                      : 'Missing OAuth scope'
-                    : 'Provider disconnected'}
-                </span>
-              </div>
-
-              <div className="ws-explorer-access"><div><strong>{selectedTool.actionType === 'read' ? 'Read operation' : selectedTool.actionType === 'write' ? 'Write operation' : 'Destructive operation'}</strong><p>{selectedTool.requireApproval ? 'Approval required by current policy.' : 'No approval required by current policy; server enforcement still applies.'}</p></div>{(!selectedTool.connected || !selectedTool.scopesSatisfied) && <Link href="/integrations" className="ab-secondary-button">Manage connection</Link>}</div>
-              <fieldset disabled={loadingCatalog || running || refreshing} className="min-w-0">
-              <div className="mt-5 flex items-center justify-between border-b border-zinc-100 pb-3 dark:border-zinc-800">
-                <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
-                  Tool Input Arguments
-                </span>
-                <div className="flex rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-[11px] dark:border-zinc-800 dark:bg-zinc-950">
-                  <button
-                    type="button"
-                    aria-pressed={editorMode === 'form'}
-                    onClick={() => { try { const parsed = JSON.parse(argsJson); if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(); setEditorMode('form'); } catch { toast.error('Fix the JSON object before switching to form mode.'); } }}
-                    className={`rounded-md px-2.5 py-1 font-medium ${
-                      editorMode === 'form'
-                        ? 'bg-white text-zinc-900 shadow-2xs dark:bg-zinc-800 dark:text-zinc-100'
-                        : 'text-zinc-500'
-                    }`}
-                  >
-                    Form Mode
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={editorMode === 'json'}
-                    onClick={() => setEditorMode('json')}
-                    className={`rounded-md px-2.5 py-1 font-medium ${
-                      editorMode === 'json'
-                        ? 'bg-white text-zinc-900 shadow-2xs dark:bg-zinc-800 dark:text-zinc-100'
-                        : 'text-zinc-500'
-                    }`}
-                  >
-                    Raw JSON
-                  </button>
-                </div>
-              </div>
-
-              {editorMode === 'form' ? (
-                <div className="mt-4 space-y-3">
-                  {schemaProps.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-zinc-200 py-4 text-center text-xs text-zinc-500 dark:border-zinc-800">
-                      This tool takes no input parameters.
-                    </div>
-                  ) : (
-                    schemaProps.map(([key, prop]) => {
-                      const val = argsObj[key];
-                      const isRequired = requiredFields.has(key);
-                      return (
-                        <div key={key}>
-                          <div className="flex items-center justify-between">
-                            <label htmlFor={'tool-field-' + key} className="font-mono text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                              {key}
-                              {isRequired && <span className="ml-1 text-rose-500">*</span>}
-                            </label>
-                            <span className="font-mono text-[10px] text-zinc-400">
-                              {prop.type ?? 'any'}
-                            </span>
-                          </div>
-                          {prop.description && (
-                            <p className="mt-0.5 text-[11px] text-zinc-500">{prop.description}</p>
-                          )}
-
-                          {prop.enum ? (
-                            <select
-                              id={'tool-field-' + key}
-                              value={String(val ?? '')}
-                              onChange={(e) => updateFormField(key, e.target.value)}
-                              className="mt-1.5 w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs dark:border-zinc-700 dark:bg-zinc-950"
-                            >
-                              <option value="">{isRequired ? 'Select a value' : 'Not set'}</option>
-                              {prop.enum.map((opt) => (
-                                <option key={opt} value={opt}>
-                                  {opt}
-                                </option>
-                              ))}
-                            </select>
-                          ) : prop.type === 'boolean' ? (
-                            <div className="mt-1.5">
-                              <ToggleSwitch
-                                ariaLabel={`Toggle ${key}`}
-                                checked={Boolean(val)}
-                                onChange={(c) => updateFormField(key, c)}
-                              />
-                            </div>
-                          ) : prop.type === 'number' || prop.type === 'integer' ? (
-                            <input
-                              id={'tool-field-' + key}
-                              type="number"
-                              min={prop.minimum} max={prop.maximum} step={prop.type === 'integer' ? 1 : 'any'}
-                              value={val === undefined ? '' : Number(val)}
-                              onChange={(e) =>
-                                updateFormField(
-                                  key,
-                                  e.target.value === '' ? '' : Number(e.target.value)
-                                )
-                              }
-                              className="mt-1.5 w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 font-mono text-xs dark:border-zinc-700 dark:bg-zinc-950"
-                            />
-                          ) : prop.type === 'array' || prop.type === 'object' ? (
-                            <textarea
-                              id={'tool-field-' + key}
-                              rows={3}
-                              value={
-                                typeof val === 'string'
-                                  ? val
-                                  : JSON.stringify(val ?? (prop.type === 'array' ? [] : {}), null, 2)
-                              }
-                              onChange={(e) => {
-                                try {
-                                  updateFormField(key, JSON.parse(e.target.value));
-                                } catch {
-                                  updateFormField(key, e.target.value);
-                                }
-                              }}
-                              className="mt-1.5 w-full rounded-lg border border-zinc-300 bg-zinc-950 p-2.5 font-mono text-xs text-zinc-100 dark:border-zinc-700"
-                            />
-                          ) : (
-                            <input
-                              id={'tool-field-' + key}
-                              type="text"
-                              value={String(val ?? '')}
-                              onChange={(e) => updateFormField(key, e.target.value)}
-                              placeholder={prop.default !== undefined ? String(prop.default) : ''}
-                              className="mt-1.5 w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 font-mono text-xs dark:border-zinc-700 dark:bg-zinc-950"
-                            />
-                          )}
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              ) : (
-                <div className="mt-4">
-                  <textarea
-                    aria-label="Tool arguments JSON"
-                    rows={8}
-                    value={argsJson}
-                    onChange={(e) => handleRawJsonChange(e.target.value)}
-                    className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-3.5 font-mono text-xs text-zinc-100"
-                  />
-                </div>
-              )}
+                );
+              })}
 
               {selectedTool.requireApproval && (
-                <div className="mt-4">
-                  <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400">
-                    Optional Approval ID (required after approving in Approvals queue)
-                  </label>
-                  <input
-                    type="text"
-                    value={approvalIdInput}
-                    onChange={(e) => setApprovalIdInput(e.target.value)}
-                    placeholder="Paste approved UUID when retrying..."
-                    className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 font-mono text-xs dark:border-zinc-700 dark:bg-zinc-950"
-                  />
-                </div>
+                <label className="ws-field">Approval ID, if you already approved this request
+                  <input className="ws-input ws-mono" type="text" value={approvalIdInput} onChange={(e) => setApprovalIdInput(e.target.value)} placeholder="Filled in for you after a request needs approval" />
+                </label>
               )}
+            </fieldset>
 
-              </fieldset>
-              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 pt-4 dark:border-zinc-800">
-                <span className="font-mono text-[11px] text-zinc-500">
-                  Required scopes: {selectedTool.requiredScopes.join(', ') || 'none'}
-                </span>
-                <button
-                  type="button"
-                  disabled={loadingCatalog || running || refreshing}
-                  onClick={executeSelected}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-500 disabled:opacity-50"
-                >
-                  <Play className="h-3.5 w-3.5" />
-                  {running ? 'Executing...' : 'Execute Tool'}
-                </button>
-              </div>
-
-              {execError && (
-                <div role="alert" className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-                  <div className="flex items-center gap-2 font-semibold">
-                    <ShieldAlert className="h-4 w-4" />
-                    <span>{execError.code}</span>
-                  </div>
-                  <p className="mt-1">{execError.message}</p>
-                  {execError.approvalId && (
-                    <div className="mt-2.5 flex flex-wrap items-center gap-3">
-                      <Link
-                        href="/approvals"
-                        className="rounded-lg bg-amber-600 px-3 py-1 font-semibold text-white hover:bg-amber-500"
-                      >
-                        Go to Approvals
-                      </Link>
-                      <span className="font-mono">approvalId: {execError.approvalId}</span>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {result !== null && (
-                <div className="mt-4 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950">
-                  <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-900 px-3.5 py-2 text-xs">
-                    <span className="font-medium text-emerald-400">
-                      Execution Response {result.durationMs !== undefined ? `· ${result.durationMs}ms` : ''}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try { await navigator.clipboard.writeText(JSON.stringify(result, null, 2));
-                          setCopiedResult(true); toast.success('Copied response JSON.'); setTimeout(() => setCopiedResult(false), 1500);
-                        } catch { toast.error('Clipboard unavailable. Select and copy the response manually.'); }
-                      }}
-                      className="inline-flex items-center gap-1 text-zinc-400 hover:text-zinc-200"
-                    >
-                      {copiedResult ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                      {copiedResult ? 'Copied' : 'Copy'}
-                    </button>
-                  </div>
-                  <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-all p-3.5 font-mono text-xs text-emerald-200">
-                    {JSON.stringify(result, null, 2)}
-                  </pre>
-                </div>
-              )}
-            </section>
-          ) : (
-            <div className="rounded-xl border border-zinc-200 bg-white p-8 text-center text-sm text-zinc-500 dark:border-zinc-800 dark:bg-[#111114]">
-              Select a tool from the catalog to inspect and run it.
+            <div className="ws-between">
+              <span className="ws-small ws-muted ws-break">Required scopes: {selectedTool.requiredScopes.join(', ') || 'none'}</span>
+              <button type="button" className="ws-btn ws-btn-pri" disabled={busy} onClick={executeSelected}>{running ? 'Executing...' : 'Execute Tool'}</button>
             </div>
-          )}
-        </div>
+
+            {execError && (
+              <div role="alert" className="ws-notice ws-stack !gap-2" data-tone="wait">
+                <strong>{execError.code}</strong>
+                <p>{execError.message}</p>
+                {execError.approvalId && <div className="ws-row"><Link href="/approvals" className="ws-btn ws-btn-sm ws-btn-pri">Go to Approvals</Link><code className="ws-break ws-small">approvalId: {execError.approvalId}</code></div>}
+              </div>
+            )}
+
+            {result !== null && (
+              <div className="ws-stack !gap-2">
+                <div className="ws-between">
+                  <h3>Result{result.durationMs !== undefined ? ` in ${result.durationMs} ms` : ''}</h3>
+                  <button type="button" className="ws-btn ws-btn-sm" onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(JSON.stringify(result, null, 2));
+                      setCopiedResult(true); toast.success('Copied response JSON.'); setTimeout(() => setCopiedResult(false), 1500);
+                    } catch { toast.error('Clipboard unavailable. Select and copy the response manually.'); }
+                  }}>{copiedResult ? 'Copied' : 'Copy'}</button>
+                </div>
+                <pre className="ws-code max-h-96">{JSON.stringify(result, null, 2)}</pre>
+              </div>
+            )}
+          </section>
+        ) : (
+          <div className="ws-card ws-empty"><p>Choose a tool from the catalog to see its inputs.</p></div>
+        )}
       </div>
     </div>
   );

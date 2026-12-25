@@ -10,6 +10,7 @@ export interface TestServerBundle {
 
 export async function createTestServer(options?: {
   fetchImpl?: typeof fetch;
+  remoteFetch?: typeof fetch;
   envOverrides?: Record<string, string>;
   databaseUrl?: string;
   queueDriver?: 'redis' | 'memory';
@@ -41,6 +42,7 @@ export async function createTestServer(options?: {
   const server = await createApiServer({
     dbHandle,
     fetchImpl: options?.fetchImpl,
+    remoteFetch: options?.remoteFetch,
     env,
     queueDriver: options?.queueDriver ?? 'memory',
     loggerLevel: 'silent',

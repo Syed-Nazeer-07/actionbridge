@@ -12,7 +12,7 @@ describe('Hosted operational safety', () => {
       const before = await handle.db.execute(sql`SELECT to_regclass('users') AS existing`);
       expect(before.rows[0]?.existing).toBeNull();
       expect((await handle.db.execute(sql`SELECT name FROM "_actionbridge_migrations"`)).rows).toHaveLength(0);
-      expect(await runMigrations(handle)).toContain('0008_github_webhook_subscriptions.sql');
+      expect(await runMigrations(handle)).toContain('0009_email_verification.sql');
       expect(await runMigrations(handle, { requireLedger: true })).toEqual([]);
     } finally { await handle.close(); }
   });

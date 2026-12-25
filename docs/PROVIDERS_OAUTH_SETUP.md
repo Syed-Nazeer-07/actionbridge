@@ -63,4 +63,19 @@ Use your own API token from Todoist Settings → Integrations → Developer. Act
 
 Enable Google Drive API in Google Cloud and configure OAuth consent. Create a dedicated web application OAuth client, separate from login, YouTube and Calendar. Set `GOOGLE_DRIVE_CLIENT_ID` and `GOOGLE_DRIVE_CLIENT_SECRET` on the API host. Register the exact callback: `<API_BASE_URL>/api/oauth/google-drive/callback` (local: `http://127.0.0.1:4000/api/oauth/google-drive/callback`).
 
-The only scope is `https://www.googleapis.com/auth/drive.file`. It permits access to files created by or explicitly authorized for the app, not the entire Drive. ActionBridge does not yet implement Google Picker, so existing-file selection is not available in the UI. Creation and rename operations require approval by default; sharing and deletion are excluded. Until dedicated OAuth credentials are configured, the integration shows Setup required.
+Enable the Google Sheets API too, for the spreadsheet actions.
+
+The only scope is `https://www.googleapis.com/auth/drive.file`. It permits access to files created by or explicitly authorized for the app, not the entire Drive. ActionBridge does not yet implement Google Picker, so existing-file selection is not available in the UI. Creation and rename operations require approval by default; sharing and deletion are excluded. Until dedicated OAuth credentials are configured, the integration shows Setup required. Rows can be added to spreadsheets created through ActionBridge; without Picker, older spreadsheets cannot be selected.
+
+## 9. Gmail
+
+Enable the Gmail API and create a web application OAuth client. Set `GMAIL_CLIENT_ID` and `GMAIL_CLIENT_SECRET` on the API host and register `<API_BASE_URL>/api/oauth/gmail/callback`. Add both scopes to the consent screen:
+
+- `https://www.googleapis.com/auth/gmail.metadata` (always requested; Google classes it as restricted)
+- `https://www.googleapis.com/auth/gmail.send` (only when the user ticks **Also allow sending email**; classed as sensitive)
+
+Public users need Google to verify the app. Until then only test users listed on the consent screen can connect. Restricted scopes get the strictest review.
+
+## 10. Telegram
+
+No server setup. Each user creates a bot with [@BotFather](https://t.me/BotFather) and pastes its token on the Apps page.

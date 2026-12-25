@@ -8,8 +8,8 @@ test.describe('ActionBridge Dashboard E2E', () => {
 
     // 1. Landing -> Register
     await page.goto('/');
-    await expect(page.getByRole('heading', { name: /Connect your tools.*Control what runs/ })).toBeVisible();
-    await page.getByRole('link', { name: 'Create account' }).first().click();
+    await expect(page.getByRole('heading', { name: /Your AI does the work\. You approve what matters\./ })).toBeVisible();
+    await page.getByRole('link', { name: 'Create free account' }).first().click();
     await expect(page).toHaveURL(/\/auth\?mode=signup/);
 
     await page.locator('#reg-name').fill('E2E Operator');
@@ -19,12 +19,14 @@ test.describe('ActionBridge Dashboard E2E', () => {
 
     // 2. Overview screen
     await expect(page).toHaveURL(/\/overview/);
-    await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
-    await expect(page.getByText('0 / 16')).toBeVisible();
-    await expect(page.getByText('Getting Started Checklist')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible();
+    const gettingStarted = page.getByRole('region', { name: 'Getting Started Checklist' });
+    await expect(gettingStarted).toBeVisible();
+    await expect(gettingStarted.getByText('0 of 17 apps connected')).toBeVisible();
 
     // Phase 1: operational metrics are actual API values and can be refreshed.
-    await expect(page.getByText('Active workflows')).toBeVisible();
+    await page.getByText('Usage and automation details').click();
+    await expect(page.getByText('Queued runs')).toBeVisible();
     await expect(page.getByText('Platform operational').first()).toBeVisible();
     await page.getByRole('button', { name: 'Refresh overview' }).click();
     await expect(page.getByText(/Last updated at/)).toBeVisible();
@@ -32,51 +34,51 @@ test.describe('ActionBridge Dashboard E2E', () => {
     // Command palette should open through the keyboard and close on Escape.
     await page.keyboard.press('Control+k');
     await expect(page.getByRole('dialog', { name: 'Command palette' })).toBeVisible();
-    await page.getByRole('textbox', { name: 'Search commands' }).fill('Integrations');
-    await expect(page.getByRole('button', { name: /Go to Integrations/ })).toBeVisible();
+    await page.getByRole('textbox', { name: 'Search commands' }).fill('Apps');
+    await expect(page.getByRole('button', { name: /Go to Apps/ })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog', { name: 'Command palette' })).toBeHidden();
 
     // 3. Integrations screen (honest disconnected state + OAuth missing env indicator)
-    await page.getByRole('link', { name: 'Integrations' }).first().click();
+    await page.getByRole('navigation', { name: 'Primary Navigation' }).getByRole('link', { name: 'Apps' }).click();
     await expect(page).toHaveURL(/\/integrations/);
-    await expect(page.getByRole('heading', { name: 'Integrations' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Apps', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'YouTube' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Google Calendar' })).toBeVisible();
     const github = page.getByRole('article', { name: 'GitHub', exact: true });
     await expect(github).toBeVisible();
-    const oauthUnavailable = github.getByRole('button', { name: 'OAuth unavailable' });
-    if (await oauthUnavailable.count()) await expect(oauthUnavailable).toBeDisabled();
-    await github.getByRole('button', { name: 'Inspect capabilities & scopes' }).click();
-    await expect(github.getByRole('button', { name: 'Hide capabilities' })).toHaveAttribute('aria-expanded', 'true');
-    await github.getByRole('button', { name: 'Hide capabilities' }).click();
-    const connectToken = github.getByRole('button', { name: 'Connect Token / Key' });
-    await connectToken.click();
+    const openGitHub = github.getByRole('button', { name: 'Connect GitHub' });
+    await openGitHub.click();
     const credentialDialog = page.getByRole('dialog', { name: 'Connect GitHub' });
     await expect(credentialDialog).toBeVisible();
+    const oauthUnavailable = credentialDialog.getByRole('button', { name: 'OAuth unavailable' });
+    if (await oauthUnavailable.count()) await expect(oauthUnavailable).toBeDisabled();
+    await credentialDialog.getByRole('button', { name: 'Inspect capabilities & scopes' }).click();
+    await expect(credentialDialog.getByRole('button', { name: 'Hide capabilities' })).toHaveAttribute('aria-expanded', 'true');
+    await credentialDialog.getByRole('button', { name: 'Hide capabilities' }).click();
     await expect(credentialDialog.getByRole('button', { name: 'Verify & Connect' })).toBeDisabled();
     await credentialDialog.getByLabel('Official Token / API Key').fill('not-a-real-token');
     await page.keyboard.press('Escape');
     await expect(credentialDialog).toBeHidden();
-    await connectToken.click();
+    await openGitHub.click();
     await expect(credentialDialog.getByLabel('Official Token / API Key')).toHaveValue('');
     await credentialDialog.getByRole('button', { name: 'Cancel' }).click();
-    await page.getByRole('textbox', { name: 'Search integrations' }).fill('no-provider-matches');
-    await expect(page.getByText('No providers match these filters.')).toBeVisible();
+    await page.getByRole('searchbox', { name: 'Search apps' }).fill('no-provider-matches');
+    await expect(page.getByText('No apps match these filters.')).toBeVisible();
     await page.getByRole('button', { name: 'Clear filters' }).click();
     await expect(github).toBeVisible();
 
     // 4. MCP Server screen (mint token, copy modal, toggle tool, run diagnostics)
-    await page.getByRole('link', { name: 'MCP Server' }).click();
+    await page.getByRole('navigation', { name: 'Primary Navigation' }).getByRole('link', { name: 'AI clients' }).click();
     await expect(page).toHaveURL(/\/mcp/);
-    await page.getByPlaceholder('Token label (e.g. Claude Desktop)').fill('Playwright MCP Client');
+    await page.getByLabel('Name', { exact: true }).fill('Playwright MCP Client');
     await expect(page.getByLabel('Token permissions')).toHaveValue('mcp:read');
     await page.getByLabel('Token lifetime').selectOption('7');
-    await page.getByRole('button', { name: 'Create Token' }).click();
-    await expect(page.getByText('New MCP Access Token (shown once)')).toBeVisible();
+    await page.getByRole('button', { name: 'Create token' }).click();
+    await expect(page.getByText('New MCP access token (shown once)')).toBeVisible();
     await expect(page.getByText(/ab_mcp_/).first()).toBeVisible();
     await page.getByRole('button', { name: 'Dismiss secret' }).click();
-    await expect(page.getByText('New MCP Access Token (shown once)')).toBeHidden();
+    await expect(page.getByText('New MCP access token (shown once)')).toBeHidden();
 
     // Edit the newly minted credential independently of endpoint permissions.
     await page.getByRole('button', { name: 'Edit agent policy Playwright MCP Client' }).click();
@@ -86,24 +88,25 @@ test.describe('ActionBridge Dashboard E2E', () => {
     await agentProfile.getByRole('button', { name: 'Save agent policy' }).click();
     await expect(page.getByRole('row', { name: /Playwright MCP Client/ }).getByText(/0 selected tools · 12\/min/)).toBeVisible();
 
-    // Toggle github_create_issue policy on
-    const createIssueCheckbox = page.getByLabel('Enable github_create_issue');
-    await createIssueCheckbox.check();
-    await expect(createIssueCheckbox).toBeChecked();
+    // Set github_create_issue to ask first
+    await page.getByRole('region', { name: 'Rules' }).locator('summary').filter({ hasText: 'GitHub' }).click();
+    const createIssueRule = page.getByRole('group', { name: 'Rule for github_create_issue' });
+    await createIssueRule.getByRole('button', { name: 'Ask' }).click();
+    await expect(createIssueRule.getByRole('button', { name: 'Ask' })).toHaveAttribute('aria-pressed', 'true');
 
     // Run real endpoint diagnostics
-    await page.getByRole('button', { name: 'Run Diagnostics' }).click();
-    await expect(page.getByText(/Endpoint Diagnostics/)).toBeVisible();
+    await page.getByRole('button', { name: 'Run a connection check' }).click();
+    await expect(page.getByRole('heading', { name: 'Connection check' })).toBeVisible();
     await page.getByRole('button', { name: 'VS Code' }).click();
     await expect(page.getByText(/"servers":/)).toBeVisible();
-    page.once('dialog', (dialog) => dialog.accept());
     await page.getByRole('button', { name: 'Revoke token Playwright MCP Client' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Revoke', exact: true }).click();
     await expect(page.getByRole('row', { name: /Playwright MCP Client/ }).getByText('Revoked')).toBeVisible();
 
     // 5. Tool Explorer screen (select tool, execute and observe real CONNECTION_NOT_READY error)
-    await page.getByRole('link', { name: 'Tool Explorer' }).click();
+    await page.getByRole('navigation', { name: 'Primary Navigation' }).getByRole('link', { name: 'Try a tool' }).click();
     await expect(page).toHaveURL(/\/explorer/);
-    await expect(page.getByRole('heading', { name: 'Tool Explorer' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Try a tool' })).toBeVisible();
     const toolCatalog = page.getByRole('region', { name: 'Tool catalog' });
     await toolCatalog.getByRole('textbox', { name: 'Search tools' }).fill('List GitHub Repositories');
     await expect(toolCatalog.getByRole('button', { name: /github_list_repositories/ })).toBeVisible();
@@ -124,16 +127,16 @@ test.describe('ActionBridge Dashboard E2E', () => {
     // 6. Approvals screen
     await page.getByRole('link', { name: 'Approvals' }).click();
     await expect(page).toHaveURL(/\/approvals/);
-    await expect(page.getByRole('heading', { name: 'Action Approvals' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Approvals', exact: true })).toBeVisible();
 
     // 7. Workflows screen (create deterministic transform workflow and run it!)
-    await page.getByRole('link', { name: 'Workflows' }).click();
+    await page.getByRole('navigation', { name: 'Primary Navigation' }).getByRole('link', { name: 'Automations' }).click();
     await expect(page).toHaveURL(/\/workflows/);
-    await page.getByRole('button', { name: 'New Workflow' }).click();
-    await page.getByLabel('Workflow Name').fill('Unsaved draft');
-    page.once('dialog', (dialog) => dialog.dismiss());
+    await page.getByRole('button', { name: 'New automation' }).click();
+    await page.getByLabel('Automation name').fill('Unsaved draft');
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await expect(page.getByLabel('Workflow Name')).toHaveValue('Unsaved draft');
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Keep editing' }).click();
+    await expect(page.getByLabel('Automation name')).toHaveValue('Unsaved draft');
     await page.locator('form input[type="text"]').first().fill('E2E Deterministic Transform');
     await page.getByRole('button', { name: 'Add transform' }).click();
     await page.getByRole('textbox', { name: 'Step 2 name' }).fill('Second transform');
@@ -160,28 +163,37 @@ test.describe('ActionBridge Dashboard E2E', () => {
     await page.getByRole('button', { name: 'Advanced JSON' }).click();
     await expect(page.getByLabel('Steps definition')).toHaveValue(/Second transform/);
     await page.getByRole('button', { name: 'Visual', exact: true }).click();
-    await page.getByRole('button', { name: 'Preview workflow' }).click();
-    await expect(page.getByText('Preview results · no provider calls')).toBeVisible();
-    await page.getByRole('button', { name: 'Save Workflow' }).click();
+    await page.getByRole('button', { name: 'Test steps' }).click();
+    await expect(page.getByText('Test results. Nothing was sent.')).toBeVisible();
+    await page.getByRole('button', { name: 'Save automation' }).click();
     await expect(page.getByText('E2E Deterministic Transform')).toBeVisible();
     await page.getByRole('button', { name: 'Edit E2E Deterministic Transform' }).click();
     await expect(page.getByRole('textbox', { name: 'Mapping message', exact: true }).first()).toHaveValue('Visual mapping verified');
-    await page.getByLabel('Workflow Name').fill('E2E Updated Workflow');
+    await page.getByLabel('Automation name').fill('E2E Updated Workflow');
+    await page.locator('summary').filter({ hasText: /^Advanced$/ }).click();
     await page.getByLabel('Maximum attempts').fill('2');
-    await page.getByRole('button', { name: 'Save Workflow' }).click();
+    await page.getByRole('button', { name: 'Save automation' }).click();
     await expect(page.getByText('E2E Updated Workflow')).toBeVisible();
     await expect(page.getByText('Retries: 2x exponential')).toBeVisible();
-    const library = page.getByRole('region', { name: 'Workflow library' });
-    await library.getByRole('textbox', { name: 'Search workflows' }).fill('not-a-matching-workflow');
-    await expect(page.getByText('No matching workflows')).toBeVisible();
+    const library = page.getByRole('region', { name: 'Your automations' });
+    await library.getByRole('searchbox', { name: 'Search automations' }).fill('not-a-matching-workflow');
+    await expect(page.getByText('No matching automations')).toBeVisible();
     await page.getByRole('button', { name: 'Clear filters' }).click();
     await expect(page.getByRole('heading', { name: 'E2E Updated Workflow' })).toBeVisible();
     await library.getByRole('button', { name: /^Paused/ }).click();
-    await expect(page.getByText('No matching workflows')).toBeVisible();
+    await expect(page.getByText('No matching automations')).toBeVisible();
     await library.getByRole('button', { name: /^All/ }).click();
     await expect(page.getByRole('heading', { name: 'E2E Updated Workflow' })).toBeVisible();
 
-    await page.getByRole('button', { name: 'Run with payload' }).first().click();
+    const moreActions = page.locator('summary[aria-label^="More actions for"]').first();
+    const customRun = page.getByRole('button', { name: 'Run with custom data' }).first();
+    await moreActions.click();
+    await expect(customRun).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(customRun).toBeHidden();
+    await moreActions.click();
+    await customRun.click();
+    await expect(customRun).toBeHidden();
     const runPayloadPanel = page.getByRole('region', { name: 'Manual run payload' });
     await expect(runPayloadPanel).toBeVisible();
     await runPayloadPanel.getByRole('textbox', { name: 'Trigger payload', exact: true }).fill('{"note":"Canvas E2E"}');
@@ -192,7 +204,7 @@ test.describe('ActionBridge Dashboard E2E', () => {
       if (++historyRequests === 1 && history.runs[0]) history.runs[0].status = 'queued';
       await route.fulfill({ response, json: history });
     });
-    await page.getByRole('button', { name: 'Execute with payload' }).click();
+    await page.getByRole('button', { name: 'Run with this data' }).click();
     await expect(page.getByText(/Workflow run .* · succeeded/)).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Execution history', exact: true })).toBeVisible();
     await expect(page.getByText(/Active runs refresh/)).toBeVisible();
@@ -245,13 +257,13 @@ test('mobile dashboard navigation traps focus and closes via Escape or link sele
   await expect(openNavigation).toHaveAttribute('aria-expanded', 'false');
 
   await openNavigation.click();
-  await dialog.getByRole('link', { name: 'Workflows' }).click();
+  await dialog.getByRole('link', { name: 'Automations' }).click();
   await expect(page).toHaveURL(/\/workflows/);
   await expect(dialog).toBeHidden();
 
   await openNavigation.click();
-  await dialog.getByRole('link', { name: 'MCP Server' }).click();
-  await expect(page.getByRole('heading', { name: 'Client Connection Instructions' })).toBeVisible();
+  await dialog.getByRole('link', { name: 'AI clients' }).click();
+  await expect(page.getByRole('heading', { name: 'Connect a client' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
@@ -274,10 +286,10 @@ test('dashboard navigation keeps its shell and shows visited pages during refres
     if (new URL(request.url()).pathname === '/api/auth/me') sessionChecks++;
   });
 
-  await nav.getByRole('link', { name: 'Integrations' }).click();
+  await nav.getByRole('link', { name: 'Apps' }).click();
   await expect(page.getByRole('heading', { name: 'GitHub', exact: true })).toBeVisible();
-  await nav.getByRole('link', { name: 'MCP Server' }).click();
-  await expect(page.getByRole('heading', { name: 'Client Connection Instructions' })).toBeVisible();
+  await nav.getByRole('link', { name: 'AI clients' }).click();
+  await expect(page.getByRole('heading', { name: 'Connect a client' })).toBeVisible();
   await page.getByRole('button', { name: 'VS Code' }).click();
   await expect(page.getByText(/"servers":/)).toBeVisible();
 
@@ -289,7 +301,7 @@ test('dashboard navigation keeps its shell and shows visited pages during refres
   });
   try {
     const refreshStarted = page.waitForRequest('**/api/integrations');
-    await nav.getByRole('link', { name: 'Integrations' }).click();
+    await nav.getByRole('link', { name: 'Apps' }).click();
     await refreshStarted;
     await expect(page.getByRole('heading', { name: 'GitHub', exact: true })).toBeVisible();
     await expect(nav).toHaveAttribute('data-navigation-probe', 'retained');
@@ -306,7 +318,7 @@ test('dashboard navigation keeps its shell and shows visited pages during refres
     headers: { 'X-CSRF-Token': csrf!.value },
   });
   expect(logout.ok()).toBe(true);
-  await nav.getByRole('link', { name: 'MCP Server' }).click();
+  await nav.getByRole('link', { name: 'AI clients' }).click();
   await expect(page).toHaveURL(/\/auth\?mode=signin&next=%2Fmcp/);
 });
 
@@ -377,12 +389,13 @@ test('workflow approval inbox requires explicit review and resumes one run',asyn
 test('public pages fit mobile viewports and theme navigation remains usable', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: /Connect your tools.*Control what runs/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Your AI does the work\. You approve what matters\./ })).toBeVisible();
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
   expect(await fits()).toBe(true);
   await page.getByRole('button', { name: 'Toggle theme' }).click();
-  await expect(page.getByRole('figure', { name: 'AI and workflows connect to apps through ActionBridge' })).toBeVisible();
-  await page.locator('main').getByRole('link', { name: 'Create account', exact: true }).first().click();
+  await expect(page.getByRole('figure', { name: 'Approval request example' })).toBeVisible();
+  expect(await fits()).toBe(true);
+  await page.locator('main').getByRole('link', { name: 'Create free account', exact: true }).first().click();
   await expect(page.getByRole('heading', { name: 'Create your ActionBridge account' })).toBeVisible();
   expect(await fits()).toBe(true);
   await page.getByRole('button', { name: 'Switch to sign in' }).click();
@@ -392,109 +405,150 @@ test('public pages fit mobile viewports and theme navigation remains usable', as
 
 
 
-test('landing includes visual product sections, security anchor, and no separate demo', async ({ page }) => {
+test('landing covers the product with working anchors, setup and theme', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: /Connect your tools.*Control what runs/ })).toBeVisible();
-  const bridge = page.getByRole('figure', { name: 'AI and workflows connect to apps through ActionBridge' });
-  await expect(bridge).toBeVisible();
-  await expect(bridge).toHaveAttribute('data-motion','paused');
+  await expect(page.getByRole('heading', { name: /Your AI does the work\. You approve what matters\./ })).toBeVisible();
+  await expect(page.getByRole('figure', { name: 'Approval request example' })).toHaveAttribute('data-decision','waiting');
   await expect(page.getByRole('link', { name: 'Demo', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('link', { name: 'See how it works' })).toHaveAttribute('href','#platform');
-  await page.getByRole('link', { name: 'See how it works' }).click();
+  await expect(page.getByRole('link', { name: 'See how a request flows' })).toHaveAttribute('href','#platform');
+  await page.getByRole('link', { name: 'See how a request flows' }).click();
   await expect(page).toHaveURL(/#platform/);
-  await page.getByRole('navigation', { name: 'Product preview chapters' }).getByRole('link', { name: 'Workflows' }).click();
-  const workflow = page.getByRole('figure', { name: 'Illustrative workflow sequence' });
-  await workflow.getByRole('button', { name: 'YouTube to Notion' }).click();
-  await expect(workflow.getByText('Create page', { exact: true })).toBeVisible();
-  await expect(workflow.getByRole('button', { name: 'YouTube to Notion' })).toHaveAttribute('aria-pressed','true');
-  await workflow.getByRole('button', { name: 'GitHub to Slack' }).click();
-  await expect(workflow.getByText('Notify channel', { exact: true })).toBeVisible();
-  await page.getByRole('navigation', { name: 'Product navigation' }).getByRole('link', { name: 'Security' }).click();
+  const nav = page.getByRole('navigation', { name: 'Product navigation' });
+  await nav.getByRole('link', { name: 'Setup' }).click();
+  await expect(page).toHaveURL(/#connect/);
+  const clients = page.getByRole('group', { name: 'AI client' });
+  await expect(clients.getByRole('button', { name: 'Claude Code' })).toHaveAttribute('aria-pressed','true');
+  await expect(page.getByLabel('Claude Code configuration')).toContainText('claude mcp add --transport http');
+  await clients.getByRole('button', { name: 'VS Code' }).click();
+  await expect(clients.getByRole('button', { name: 'VS Code' })).toHaveAttribute('aria-pressed','true');
+  await expect(page.getByLabel('VS Code configuration')).toContainText('"type": "http"');
+  await expect(page.getByLabel('VS Code configuration')).toContainText('YOUR_ACTIONBRIDGE_TOKEN');
+  await nav.getByRole('link', { name: 'Security' }).click();
   await expect(page).toHaveURL(/#security/);
-  await expect(page.getByRole('figure', { name: 'Illustrative access policy' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Decide what runs.' })).toBeVisible();
-  await expect(page.locator('.ab-simple-features')).toHaveCount(0);
-  await page.getByRole('navigation', { name: 'Product preview chapters' }).getByRole('link', { name: 'Activity' }).click();
-  await expect(page.getByRole('figure', { name: 'Illustrative activity history' })).toBeVisible();
-  // The expanded product narrative is intentional; retain a concise content budget.
-  expect(await page.locator('main').innerText().then(s=>s.trim().split(/\s+/).length)).toBeLessThan(650);
-  await expect(page.locator('#use-cases').getByRole('button',{name:/Engineering operations/})).toBeVisible();
+  for (const name of ['Encrypted credentials','Server-side rules','Separate client tokens','Full history']) {
+    await expect(page.locator('#security').getByRole('heading', { name })).toBeVisible();
+  }
+  for (const id of ['platform','features','connect','integrations','use-cases','security','questions']) {
+    await expect(page.locator('#' + id)).toBeVisible();
+  }
   expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1)).toBe(true);
-  await expect(page.locator('#connections')).toBeVisible();
-  await expect(page.locator('#getting-started')).toBeVisible();
-  await expect(page.locator('html')).toHaveCSS('--ab-accent','#36566d');
+  // The first visit follows the system; an explicit choice is remembered.
+  await expect(page.locator('html')).toHaveCSS('--ab-accent','#067a48');
   await page.getByRole('button', { name:'Toggle theme' }).click();
-  await expect(page.locator('html')).toHaveCSS('--ab-accent','#a9c2d3');
+  await expect(page.locator('html')).toHaveCSS('--ab-accent','#19e68c');
+  await page.reload();
+  await expect(page.locator('html')).toHaveCSS('--ab-accent','#19e68c');
   await page.goto('/demo');
   await expect(page).toHaveURL(/\/#platform$/);
 });
 
-test('connection motion loops and can be paused', async ({ page }) => {
+test('approval demo takes decisions, and all motion can be paused', async ({ page }) => {
+  test.setTimeout(90_000);
   await page.setViewportSize({ width:1280,height:900 });
   await page.emulateMedia({ reducedMotion:'no-preference' });
   await page.goto('/');
-  const bridge = page.getByRole('figure', { name:'AI and workflows connect to apps through ActionBridge' });
-  await expect(bridge).toHaveAttribute('data-motion','running');
-  await expect(bridge.locator('.ab-bridge-signal').first()).toHaveCSS('animation-iteration-count','infinite');
-  await bridge.getByRole('button', {name:'Pause connection animation'}).click();
-  await expect(bridge).toHaveAttribute('data-motion','paused');
-  await bridge.getByRole('button', {name:'Resume connection animation'}).click();
-  await expect(bridge).toHaveAttribute('data-motion','running');
+  const demo = page.getByRole('figure', { name:'Approval request example' });
+  const approve = demo.getByRole('button', { name:'Approve once' });
+  await expect(demo).toHaveAttribute('data-decision','reading');
+  await expect(approve).toHaveAttribute('aria-disabled','true');
+  await expect(demo).toHaveAttribute('data-decision','waiting',{ timeout:20_000 });
+  await approve.click();
+  await expect(demo).toHaveAttribute('data-decision','approved');
+  await expect(demo.getByRole('status')).toContainText('Approved once');
+  await expect(demo.getByRole('list', { name:'Recent calls' })).toContainText('approved');
+  await expect(demo).toHaveAttribute('data-decision','waiting',{ timeout:30_000 });
+  await demo.getByRole('button', { name:'Deny' }).click();
+  await expect(demo).toHaveAttribute('data-decision','denied');
+  await expect(demo.getByRole('status')).toContainText('never receives the request');
+  const running = () => page.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running').length);
+  expect(await running()).toBeGreaterThan(0);
+  await page.getByRole('button', { name:'Pause motion' }).click();
+  await expect.poll(running).toBe(0);
+  await expect(page.getByRole('button', { name:'Play motion' })).toBeVisible();
+  // The scripted loop freezes too, not only the CSS.
+  await page.waitForTimeout(4_000);
+  await expect(demo).toHaveAttribute('data-decision','denied');
   await page.setViewportSize({width:360,height:800});
-  await page.getByRole('figure',{name:'Illustrative activity history'}).scrollIntoViewIfNeeded();
-  await expect(bridge).toHaveAttribute('data-motion','paused');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1)).toBe(true);
 });
 
-test('landing scroll updates the workspace preview and captures public design screenshots', async ({page},testInfo)=>{
-  await page.setViewportSize({width:1440,height:900});
-  await page.emulateMedia({reducedMotion:'reduce',colorScheme:'light'});
+test('the untouched demo plays by itself, and stays still for reduced motion', async ({ page }) => {
+  await page.setViewportSize({ width:1280,height:900 });
+  await page.emulateMedia({ reducedMotion:'no-preference' });
   await page.goto('/');
-  await page.locator('#security').evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));
-  await expect(page.getByRole('navigation',{name:'Product preview chapters'}).getByRole('link',{name:'Approvals'})).toHaveAttribute('aria-current','location');
-  await expect(page.getByRole('figure',{name:'Illustrative access policy'})).toBeVisible();
-  await page.locator('#activity').evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));
-  await expect(page.getByRole('figure',{name:'Illustrative activity history'})).toBeVisible();
-  await page.locator('#workflows').evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));
-  await expect(page.getByRole('figure',{name:'Illustrative workflow sequence'})).toBeVisible();
-  await page.evaluate(()=>window.scrollTo(0,0));
-  await page.screenshot({path:testInfo.outputPath('landing-desktop.png'),fullPage:true,animations:'disabled'});
-  await page.setViewportSize({width:1280,height:650});
-  await expect(page.getByRole('navigation',{name:'Product preview chapters'})).toBeHidden();
-  await expect(page.getByRole('figure',{name:'Illustrative access policy'})).toBeVisible();
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
-  await page.setViewportSize({width:390,height:844});
-  await expect(page.getByRole('navigation',{name:'Product preview chapters'})).toBeHidden();
-  await expect(page.getByRole('figure',{name:'Illustrative workflow sequence'})).toBeVisible();
-  await expect(page.getByRole('figure',{name:'Illustrative access policy'})).toBeVisible();
-  await expect(page.getByRole('figure',{name:'Illustrative activity history'})).toBeVisible();
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
-  await page.screenshot({path:testInfo.outputPath('landing-mobile.png'),fullPage:true,animations:'disabled'});
+  const demo = page.getByRole('figure', { name:'Approval request example' });
+  await expect(demo).toHaveAttribute('data-decision','approved',{ timeout:20_000 });
+  await page.emulateMedia({ reducedMotion:'reduce' });
+  await page.reload();
+  expect(await page.evaluate(()=>document.getAnimations().filter(a=>a.effect?.getTiming().iterations===Infinity).length)).toBe(0);
+  await page.waitForTimeout(7_000);
+  await expect(demo).toHaveAttribute('data-decision','waiting');
+  // Without motion the visitor can still decide and move on.
+  await demo.getByRole('button', { name:'Approve once' }).click();
+  await expect(demo).toHaveAttribute('data-decision','approved');
+  await demo.getByRole('button', { name:'Try another request' }).click();
+  await expect(demo).toHaveAttribute('data-decision','waiting');
+  await expect(demo).toContainText('slack_send_message');
 });
 
-test('expanded landing explores providers, MCP access and setup without external requests', async ({page})=>{
+test('landing keeps its content at every width and captures public design screenshots', async ({page},testInfo)=>{
   await page.setViewportSize({width:1440,height:900});
   await page.emulateMedia({reducedMotion:'reduce'});
   await page.goto('/');
-  const catalog=page.getByRole('group',{name:'Explore integrations'});
-  await catalog.getByRole('button',{name:/Google Calendar/}).click();
-  await expect(page.locator('#connections').getByText('Check availability',{exact:true})).toBeVisible();
-  await catalog.getByRole('button',{name:/YouTube/}).click();
-  await expect(page.locator('#connections').getByText('Get statistics',{exact:true})).toBeVisible();
-  const gateway=page.getByRole('figure',{name:'AI access through ActionBridge'});
-  await expect(gateway).toBeVisible();
-  await expect(page.locator('#client-access').getByRole('button')).toHaveCount(0);
-  await expect(page.getByRole('heading',{name:'Ready to connect?'})).toHaveCount(0);
-  await expect(page.locator('#client-access').getByRole('link',{name:'Explore permissions'})).toHaveAttribute('href','#security');
-  await page.getByRole('link',{name:'Questions',exact:true}).click();
+  const content = async () => {
+    await expect(page.getByRole('figure',{name:'Approval request example'})).toBeVisible();
+    await expect(page.getByRole('group',{name:'AI client'})).toBeVisible();
+    await expect(page.getByRole('list',{name:'Integrations'})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Encrypted credentials'})).toBeVisible();
+    await expect(page.getByRole('navigation',{name:'Product navigation'})).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+  };
+  await content();
+  await page.screenshot({path:testInfo.outputPath('landing-desktop.png'),fullPage:true,animations:'disabled'});
+  await page.setViewportSize({width:1280,height:650});
+  await content();
+  await page.setViewportSize({width:390,height:844});
+  await content();
+  await page.screenshot({path:testInfo.outputPath('landing-mobile.png'),fullPage:true,animations:'disabled'});
+});
+
+test('landing explores apps, automations and questions without external requests', async ({page})=>{
+  const external: string[] = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.protocol.startsWith('http') && !['127.0.0.1','localhost'].includes(url.hostname)) external.push(url.origin);
+  });
+  await page.setViewportSize({width:1440,height:900});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.goto('/');
+  await expect(page.getByRole('region',{name:'Supported apps'}).getByRole('listitem')).toHaveCount(17);
+  await expect(page.getByText('17 apps, 70 actions, one MCP endpoint')).toBeVisible();
+  const catalog=page.getByRole('list',{name:'Integrations'});
+  await expect(catalog.locator('> li')).toHaveCount(17);
+  const calendar=catalog.getByRole('listitem',{name:'Google Calendar'});
+  await calendar.scrollIntoViewIfNeeded();
+  await expect(calendar.getByText('Check availability',{exact:true})).not.toBeInViewport();
+  await calendar.focus();
+  await expect(calendar.getByText('Check availability',{exact:true})).toBeInViewport();
+  const outlook=catalog.getByRole('listitem',{name:'Outlook'});
+  await outlook.focus();
+  await expect(outlook.getByText('This app can only list names today.')).toBeInViewport();
+  await page.getByRole('group',{name:'App category'}).getByRole('button',{name:'Media'}).click();
+  await expect(catalog.locator('> li[data-off]')).toHaveCount(16);
+  const flows=page.locator('#use-cases');
+  for (const [name, last] of [['New issue to Slack','Post message'],['Morning report','Create page'],['Note to task','Create task']] as const) {
+    await flows.getByRole('button',{name}).click();
+    await expect(flows.getByText(last,{exact:true})).toBeVisible();
+  }
+  await page.getByRole('navigation',{name:'Footer'}).getByRole('link',{name:'Questions'}).click();
   await expect(page).toHaveURL(/#questions/);
   await page.getByText('Do I need an AI model to run a workflow?',{exact:true}).click();
-  await expect(page.getByText(/No. Workflow triggers, transforms/)).toBeVisible();
+  await expect(page.getByText(/No. Triggers, transforms/)).toBeVisible();
   await page.setViewportSize({width:360,height:800});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
-  await expect(page.getByRole('heading',{name:'Good to know.'})).toBeVisible();
+  expect(external).toEqual([]);
 });
 
 
@@ -563,25 +617,26 @@ test('workspace overview has actionable setup, real metrics and a single desktop
   const setup=page.getByRole('region',{name:'Getting Started Checklist'});
   await expect(setup.getByRole('progressbar')).toHaveAttribute('aria-valuenow','0');
   await expect(setup.getByRole('link',{name:/Connect an app/})).toHaveAttribute('href','/integrations');
-  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 16')).toBeVisible();
-  await expect(page.getByRole('region',{name:'Recent executions'}).getByText('No executions yet')).toBeVisible();
+  await expect(setup.getByText('0 of 17 apps connected')).toBeVisible();
+  await expect(page.getByRole('region',{name:'Recent executions'}).getByText('No activity yet')).toBeVisible();
   await expect(page.getByRole('button',{name:/Search workspace/})).toHaveCount(1);
-  const shortcuts=page.getByRole('region',{name:'Quick actions'});
-  await expect(shortcuts.getByRole('link',{name:/Build a workflow/})).toHaveAttribute('href','/workflows');
-  await expect(shortcuts.getByRole('link',{name:/Manage AI access/})).toHaveAttribute('href','/mcp');
+  await expect(setup.getByRole('link',{name:'Connect GitHub'})).toHaveAttribute('href','/integrations?app=github');
+  await expect(setup.getByRole('link',{name:'Connect your AI client'})).toHaveAttribute('href','/mcp');
+  await expect(page.getByRole('region',{name:'Automations'}).getByRole('link',{name:'Build an automation'})).toHaveAttribute('href','/workflows');
   await page.setViewportSize({width:2560,height:1440});
   await expect(page.locator('#main-content')).toBeVisible();
   expect(await page.locator('#main-content').evaluate(el=>el.getBoundingClientRect().width)).toBeGreaterThan(1480);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+  await expect(page.locator('html')).not.toHaveClass(/dark/);
   await page.getByRole('button',{name:'Toggle theme'}).click();
   await expect(page.locator('html')).toHaveClass(/dark/);
   await page.setViewportSize({width:390,height:844});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
   await page.getByRole('button',{name:'Open navigation'}).click();
   await expect(page.getByRole('dialog',{name:'Navigation menu'})).toBeVisible();
-  await page.getByRole('dialog',{name:'Navigation menu'}).getByRole('link',{name:'Workflows',exact:true}).click();
+  await page.getByRole('dialog',{name:'Navigation menu'}).getByRole('link',{name:'Automations',exact:true}).click();
   await expect(page).toHaveURL(/\/workflows$/);
-  await expect(page.getByRole('heading',{name:'Workflows',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Automations',exact:true})).toBeVisible();
 });
 
 
@@ -594,13 +649,13 @@ test('slow session verification shows safe feedback and redirects a rejected ses
   });
   try {
     await page.goto('/overview');
-    await expect(page.getByRole('heading',{name:'Overview',exact:true})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Home',exact:true})).toBeVisible();
     await expect(page.getByText('Verifying session...')).toHaveCount(0);
     await expect(page.getByRole('navigation',{name:'Primary Navigation'})).toBeVisible();
     await expect(page.locator('header.ab-workspace-header').getByRole('status')).toHaveText('Connecting');
     await expect(page.getByText('Loading workspace…',{exact:true})).toHaveCount(0);
     await expect(page.locator('header.ab-workspace-header').getByRole('status')).toHaveText('Server starting',{timeout:8000});
-    await expect(page.getByRole('region',{name:'Workspace metrics'})).toHaveCount(0);
+    await expect(page.getByRole('region',{name:'Getting Started Checklist'})).toHaveCount(0);
     await expect(page.getByRole('button',{name:'Sign out'})).toHaveCount(0);
   } finally {
     release();
@@ -609,20 +664,12 @@ test('slow session verification shows safe feedback and redirects a rejected ses
   await expect(page.getByRole('heading',{name:'Sign in to ActionBridge'})).toBeVisible();
 });
 
-test('authentication uses its own policy illustration and landing contains real use cases', async ({page}) => {
+test('authentication uses its own policy illustration, not the landing demo', async ({page}) => {
   await page.setViewportSize({width:1440,height:900});
-  await page.goto('/');
-  const scenarios=page.getByRole('group',{name:'Workflow scenarios'});
-  await expect(scenarios.getByRole('button',{name:/Engineering operations/})).toHaveAttribute('aria-pressed','true');
-  await expect(page.getByRole('figure',{name:'Engineering operations example'}).getByText('Send channel message',{exact:true})).toBeVisible();
-  await scenarios.getByRole('button',{name:/Personal productivity/}).click();
-  await expect(page.getByRole('figure',{name:'Personal productivity example'}).getByText('Review requested event',{exact:true})).toBeVisible();
-  await scenarios.getByRole('button',{name:/Creator reporting/}).click();
-  await expect(page.getByRole('figure',{name:'Creator reporting example'}).getByText('Create report page',{exact:true})).toBeVisible();
   await page.goto('/auth?mode=signup');
   await expect(page.getByRole('complementary',{name:'Workspace access controls'})).toBeVisible();
   await expect(page.getByText('Illustrative access policy',{exact:true})).toBeVisible();
-  await expect(page.locator('.ab-account-art .ab-bridge-preview')).toHaveCount(0);
+  await expect(page.locator('.ab-account-art .lp-window')).toHaveCount(0);
 });
 
 
@@ -664,7 +711,7 @@ test('account mode changes keep the same frame, panel and desktop card dimension
 test('interactive controls use pointer cursors without mislabeling text inputs or disabled buttons', async ({page})=>{
   await page.goto('/');
   await expect(page.getByRole('button',{name:'Toggle theme'})).toHaveCSS('cursor','pointer');
-  await expect(page.getByRole('group',{name:'Workflow scenarios'}).getByRole('button').first()).toHaveCSS('cursor','pointer');
+  await expect(page.getByRole('group',{name:'AI client'}).getByRole('button').first()).toHaveCSS('cursor','pointer');
   await expect(page.getByRole('link',{name:'Create account'}).first()).toHaveCSS('cursor','pointer');
   await page.goto('/auth?mode=signin');
   await expect(page.getByRole('button',{name:'Switch to sign up'})).toHaveCSS('cursor','pointer');
@@ -695,10 +742,10 @@ test('sign-in handoff and overview use compact reads while a secondary request f
   });
   try {
     await page.getByRole('button', { name: 'Create account', exact: true }).click();
-    const metrics = page.getByRole('region', { name: 'Workspace metrics' });
-    await expect(metrics.getByText('0 / 16', { exact: true })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Recent executions' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'No executions yet' })).toHaveCount(0);
+    const setup = page.getByRole('region', { name: 'Getting Started Checklist' });
+    await expect(setup.getByText('0 of 17 apps connected')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Recent activity' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'No activity yet' })).toHaveCount(0);
     expect(requests.filter(path => path === '/api/workspace/overview')).toHaveLength(1);
     expect(requests.filter(path => path === '/api/workspace/status')).toHaveLength(1);
     expect(requests).not.toContain('/api/auth/me');
@@ -708,7 +755,7 @@ test('sign-in handoff and overview use compact reads while a secondary request f
   await expect(activity.getByRole('alert')).toHaveText(/Recent activity unavailable/);
   failActivity = false;
   await activity.getByRole('button', { name: 'Retry' }).click();
-  await expect(activity.getByRole('heading', { name: 'No executions yet' })).toBeVisible();
+  await expect(activity.getByRole('heading', { name: 'No activity yet' })).toBeVisible();
 });
 
 test('settings renders verified profile while the first session list is delayed after reload', async ({page})=>{
@@ -771,16 +818,16 @@ test('first visit prefetches workflows on sidebar intent and keeps real controls
   await page.locator('#reg-email').fill('prefetch-'+Date.now()+'@actionbridge.dev');
   await page.locator('#reg-password').fill('PrefetchReview123!');
   await page.getByRole('button',{name:'Create account',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'Overview',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Home',exact:true})).toBeVisible();
   await expect(page.locator('header.ab-workspace-header').getByRole('status')).toHaveText('Platform operational');
-  const link=page.getByRole('navigation',{name:'Primary Navigation'}).getByRole('link',{name:'Workflows'});
+  const link=page.getByRole('navigation',{name:'Primary Navigation'}).getByRole('link',{name:'Automations'});
   const templates=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/workflows/templates' && response.ok());
   await link.hover();
   await templates;
   await link.click();
-  await expect(page.getByRole('heading',{name:'Workflows',exact:true})).toBeVisible();
-  await expect(page.getByRole('button',{name:'New Workflow'})).toBeVisible();
-  await expect(page.getByRole('region',{name:'Workflow library'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Automations',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'New automation'})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Your automations'})).toBeVisible();
   await expect(page.getByText('Loading workspace data…',{exact:true})).toHaveCount(0);
 });
 
@@ -791,12 +838,12 @@ test('authenticated homepage handoff verifies identity only once', async ({page}
   await page.locator('#reg-email').fill('handoff-'+Date.now()+'@actionbridge.dev');
   await page.locator('#reg-password').fill('HandoffReview123!');
   await page.getByRole('button',{name:'Create account',exact:true}).click();
-  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 16',{exact:true})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Getting Started Checklist'}).getByText('0 of 17 apps connected')).toBeVisible();
   let checks = 0;
   page.on('request',request=>{ if(new URL(request.url()).pathname==='/api/auth/me') checks++; });
   await page.goto('/');
   await expect(page).toHaveURL(/\/overview$/);
-  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 16',{exact:true})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Getting Started Checklist'}).getByText('0 of 17 apps connected')).toBeVisible();
   expect(checks).toBe(1);
 });
 
@@ -807,15 +854,15 @@ test('measure hard loads and warm navigation across every workspace route', asyn
   await page.locator('#reg-email').fill('benchmark-'+Date.now()+'@actionbridge.dev');
   await page.locator('#reg-password').fill('BenchmarkReview123!');
   await page.getByRole('button',{name:'Create account',exact:true}).click();
-  await expect(page.getByRole('region',{name:'Workspace metrics'}).getByText('0 / 16',{exact:true})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Getting Started Checklist'}).getByText('0 of 17 apps connected')).toBeVisible();
   const routes = [
-    {path:'/overview',label:'Overview',heading:'Overview',api:'/api/workspace/overview'},
-    {path:'/integrations',label:'Integrations',heading:'Integrations',api:'/api/integrations'},
-    {path:'/mcp',label:'MCP Server',heading:'MCP Server',api:'/api/mcp/endpoints'},
-    {path:'/explorer',label:'Tool Explorer',heading:'Tool Explorer',api:'/api/tools'},
-    {path:'/workflows',label:'Workflows',heading:'Workflows',api:'/api/workflows'},
-    {path:'/approvals',label:'Approvals',heading:'Action Approvals',api:'/api/approvals'},
-    {path:'/activity',label:'Activity',heading:'Activity Log',api:'/api/activity'},
+    {path:'/overview',label:'Home',heading:'Home',api:'/api/workspace/overview'},
+    {path:'/integrations',label:'Apps',heading:'Apps',api:'/api/integrations'},
+    {path:'/mcp',label:'AI clients',heading:'AI clients',api:'/api/mcp/endpoints'},
+    {path:'/explorer',label:'Try a tool',heading:'Try a tool',api:'/api/tools'},
+    {path:'/workflows',label:'Automations',heading:'Automations',api:'/api/workflows'},
+    {path:'/approvals',label:'Approvals',heading:'Approvals',api:'/api/approvals'},
+    {path:'/activity',label:'Activity',heading:'Activity',api:'/api/activity'},
     {path:'/settings',label:'Settings',heading:'Settings',api:'/api/auth/sessions'},
   ];
   const results: Array<Record<string,string|number>> = [];
@@ -869,12 +916,12 @@ test('registered GitHub webhook setup displays a one-time secret and supports re
     if(method==='DELETE'){active=false;revoked++;return route.fulfill({json:{ok:true}});}
     return route.fulfill({json:{subscription:active?subscription:null}});
   });
-  await page.getByRole('navigation',{name:'Primary Navigation'}).getByRole('link',{name:'Workflows',exact:true}).click();
-  await page.getByRole('button',{name:'New Workflow'}).click();
-  await page.getByLabel('Workflow Name').fill('Registered GitHub');
-  await page.getByLabel('Trigger Type').selectOption('webhook_github');
+  await page.getByRole('navigation',{name:'Primary Navigation'}).getByRole('link',{name:'Automations',exact:true}).click();
+  await page.getByRole('button',{name:'New automation'}).click();
+  await page.getByLabel('Automation name').fill('Registered GitHub');
+  await page.getByLabel('This happens').selectOption('webhook_github');
   await page.getByLabel('GitHub source',{exact:true}).selectOption('registered');
-  await page.getByRole('button',{name:'Save Workflow'}).click();
+  await page.getByRole('button',{name:'Save automation'}).click();
   await page.getByRole('button',{name:'Manage webhook'}).click();
   await page.getByLabel('GitHub repository (owner/name)').fill('acme/project');
   await page.getByRole('button',{name:'Verify repository and generate webhook'}).click();
@@ -884,8 +931,8 @@ test('registered GitHub webhook setup displays a one-time secret and supports re
   await page.getByRole('button',{name:'Manage webhook'}).click();
   await expect(page.getByLabel('Payload URL')).toBeVisible();
   await expect(page.getByLabel('Signing secret',{exact:false})).toHaveCount(0);
-  page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:'Revoke endpoint'}).click();
+  await page.getByRole('alertdialog').getByRole('button',{name:'Revoke',exact:true}).click();
   await expect(page.getByRole('button',{name:'Verify repository and generate webhook'})).toBeVisible();
   expect(registered).toBe(1);expect(revoked).toBe(1);
 });
@@ -897,35 +944,42 @@ test('expanded provider directory filters apps and preserves an honest connectio
   await page.locator('#reg-email').fill(`directory-${Date.now()}@actionbridge.dev`);
   await page.locator('#reg-password').fill('E2EStrongPassword123!');
   await page.getByRole('button',{name:'Create account'}).click();
-  await page.getByRole('navigation',{name:'Primary Navigation'}).getByRole('link',{name:'Integrations',exact:true}).click();
+  await page.getByRole('navigation',{name:'Primary Navigation'}).getByRole('link',{name:'Apps',exact:true}).click();
   const discord=page.getByRole('article',{name:'Discord',exact:true});
   const todoist=page.getByRole('article',{name:'Todoist',exact:true});
   const drive=page.getByRole('article',{name:'Google Drive',exact:true});
   await expect(discord).toBeVisible();
   await expect(todoist).toBeVisible();
   await expect(drive.getByText('Setup required',{exact:true})).toBeVisible();
-  await expect(drive.getByRole('button',{name:'OAuth unavailable'})).toBeDisabled();
-  await expect(discord.getByRole('button',{name:'OAuth unavailable'})).toHaveCount(0);
-  await expect(todoist.getByRole('button',{name:'Connect Token / Key'})).toBeVisible();
+  await drive.getByRole('button',{name:'Details Google Drive'}).click();
+  const driveDetails=page.getByRole('dialog',{name:'Connect Google Drive'});
+  await expect(driveDetails.getByRole('button',{name:'OAuth unavailable'})).toBeDisabled();
+  await driveDetails.getByRole('button',{name:'Close'}).click();
+  await discord.getByRole('button',{name:'Connect Discord'}).click();
+  const discordDetails=page.getByRole('dialog',{name:'Connect Discord'});
+  await expect(discordDetails.getByLabel('Official Token / API Key')).toBeVisible();
+  await expect(discordDetails.getByRole('button',{name:'OAuth unavailable'})).toHaveCount(0);
+  await discordDetails.getByRole('button',{name:'Close'}).click();
   await page.screenshot({path:testInfo.outputPath('directory-desktop.png'),fullPage:true});
   await page.getByRole('button',{name:'Communication',exact:true}).click();
   await expect(discord).toBeVisible();
   await expect(todoist).toHaveCount(0);
   await page.getByRole('button',{name:'All apps'}).click();
-  await page.getByRole('textbox',{name:'Search integrations'}).fill('todoist');
+  await page.getByRole('searchbox',{name:'Search apps'}).fill('todoist');
   await expect(todoist).toBeVisible();
   await expect(discord).toHaveCount(0);
-  await todoist.getByRole('button',{name:'Connect Token / Key'}).click();
+  await todoist.getByRole('button',{name:'Connect Todoist'}).click();
   const modal=page.getByRole('dialog',{name:'Connect Todoist'});
   await expect(modal.getByLabel('Authentication Method')).toHaveValue('pat');
   await modal.getByRole('button',{name:'Cancel'}).click();
-  await page.getByRole('textbox',{name:'Search integrations'}).fill('');
+  await page.getByRole('searchbox',{name:'Search apps'}).fill('');
   await page.setViewportSize({width:390,height:844});
   await expect(discord).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   await page.screenshot({path:testInfo.outputPath('directory-mobile.png'),fullPage:true});
-  await discord.getByRole('button',{name:'Inspect capabilities & scopes'}).click();
-  await expect(discord.getByText('discord_send_message',{exact:true})).toBeVisible();
+  await discord.getByRole('button',{name:'Connect Discord'}).click();
+  await discordDetails.getByRole('button',{name:'Inspect capabilities & scopes'}).click();
+  await expect(discordDetails.getByText('discord_send_message',{exact:true})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
 });
 
@@ -935,10 +989,10 @@ test('cross-tab sign-out hides the old private workspace before revalidating ide
   await page.locator('#reg-email').fill('cross-tab-'+Date.now()+'@actionbridge.dev');
   await page.locator('#reg-password').fill('CrossTabPassword123!');
   await page.getByRole('button',{name:'Create account',exact:true}).click();
-  await expect(page.getByRole('region',{name:'Workspace metrics'})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Getting Started Checklist'})).toBeVisible();
   const other=await context.newPage();
   await other.goto('/overview');
-  await expect(other.getByRole('region',{name:'Workspace metrics'})).toBeVisible();
+  await expect(other.getByRole('region',{name:'Getting Started Checklist'})).toBeVisible();
   let release!:()=>void;
   const gate=new Promise<void>(resolve=>{release=resolve;});
   let checks=0;
@@ -947,7 +1001,7 @@ test('cross-tab sign-out hides the old private workspace before revalidating ide
     await page.getByRole('button',{name:'Sign out',exact:true}).click();
     await expect(page).toHaveURL(/\/auth\?mode=signin/);
     await expect.poll(()=>checks).toBeGreaterThan(0);
-    await expect(other.getByRole('region',{name:'Workspace metrics'})).toHaveCount(0);
+    await expect(other.getByRole('region',{name:'Getting Started Checklist'})).toHaveCount(0);
     await expect(other.getByRole('button',{name:'Sign out'})).toHaveCount(0);
   } finally {release();}
   await expect(other).toHaveURL(/\/auth\?mode=signin/);
@@ -960,10 +1014,10 @@ test('an unexpected successful HTTP response is surfaced as a recoverable error'
   await page.locator('#reg-email').fill('recovery-'+Date.now()+'@actionbridge.dev');
   await page.locator('#reg-password').fill('RecoveryPassword123!');
   await page.getByRole('button',{name:'Create account',exact:true}).click();
-  await expect(page.getByRole('region',{name:'Workspace metrics'})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Getting Started Checklist'})).toBeVisible();
   const intercept = async (route:import('@playwright/test').Route)=>route.fulfill({status:200,contentType:'text/html',body:'<html>Unexpected proxy response</html>'});
   await page.route('**/api/integrations', intercept);
-  await page.getByRole('navigation',{name:'Primary Navigation'}).getByRole('link',{name:'Integrations',exact:true}).click();
+  await page.getByRole('navigation',{name:'Primary Navigation'}).getByRole('link',{name:'Apps',exact:true}).click();
   await expect(page.getByText('The server returned an unexpected response. Try again shortly.')).toBeVisible();
   await expect(page.getByRole('article',{name:'Discord'})).toHaveCount(0);
   await page.unroute('**/api/integrations',intercept);

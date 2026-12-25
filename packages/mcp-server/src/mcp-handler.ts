@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   createMcpHandler,
+  fromJsonSchema,
   McpServer,
   type McpHttpHandler,
 } from '@modelcontextprotocol/server';
@@ -13,6 +14,7 @@ import {
 } from '@actionbridge/db';
 import { toolAccess, type ProviderRegistry } from '@actionbridge/providers';
 import { toSafeErrorPayload } from '@actionbridge/shared';
+import { acceptAnySchema, registryFor } from './custom-servers.js';
 import type { ToolExecutionEngine } from './execution-engine.js';
 import type { McpTokenPrincipal } from './oauth-provider.js';
 
@@ -48,6 +50,16 @@ function extendToolSchemaWithMeta(
   }
 
   return schema;
+}
+
+// The same two extra fields, for a tool whose schema comes from a remote server.
+function extendRemoteSchema(schema: Record<string, unknown>, includeApproval: boolean, includeIdempotency: boolean) {
+  const properties = {
+    ...(schema.properties as Record<string, unknown> | undefined),
+    ...(includeApproval ? { _approvalId: { type: 'string', description: 'Approval ID from the ActionBridge Approvals page, when retrying an approved action.' } } : {}),
+    ...(includeIdempotency ? { _idempotencyKey: { type: 'string', maxLength: 128, description: 'Optional key to prevent duplicate writes on retry.' } } : {}),
+  };
+  return fromJsonSchema({ ...schema, type: 'object', properties }, acceptAnySchema);
 }
 
 export function createActionBridgeMcpHandler(options: {
@@ -107,16 +119,17 @@ export function createActionBridgeMcpHandler(options: {
 
       const policyMap = new Map(policies.map((p) => [p.toolName, p]));
 
-      for (const tool of options.registry.listTools()) {
+      const registry = await registryFor(options.db, options.registry, principal.userId);
+
+      for (const tool of registry.listTools()) {
         const access = toolAccess(tool, endpoint, policyMap.get(tool.name), connectedMap.get(tool.provider), principal);
         if (access !== 'Allowed' && access !== 'Approval required') continue;
         const needsApproval = access === 'Approval required';
 
-        const exposedSchema = extendToolSchemaWithMeta(
-          tool.inputSchema,
-          needsApproval,
-          tool.idempotent || tool.actionType !== 'read'
-        );
+        const retryable = tool.idempotent || tool.actionType !== 'read';
+        const exposedSchema = tool.inputJsonSchema
+          ? extendRemoteSchema(tool.inputJsonSchema, needsApproval, retryable)
+          : extendToolSchemaWithMeta(tool.inputSchema, needsApproval, retryable);
 
         server.registerTool(
           tool.name,

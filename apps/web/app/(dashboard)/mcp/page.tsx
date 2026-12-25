@@ -1,23 +1,16 @@
 'use client';
 
-import { PROVIDERS } from '@/lib/provider-directory';
-
-import {
-  Activity,
-  Check,
-  Copy,
-  KeyRound,
-  Plus,
-  Search,
-  ShieldCheck,
-  Terminal,
-  Trash2,
-} from 'lucide-react';
+import { Check, Copy } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { useConfirm } from '@/components/app/ConfirmProvider';
+import { AppIcon, PageHeader, Tag, actionLabel, ago } from '@/components/app/ui';
 import { useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
 import { useToast } from '@/components/ToastProvider';
 import { ToggleSwitch } from '@/components/ToggleSwitch';
 import { ApiClientError, apiFetch } from '@/lib/api';
+import { CLIENT_NAMES, clientSetup, type ClientName } from '@/lib/client-setup';
+import { useCustomServers } from '@/lib/custom-servers';
+import { PROVIDERS, providerName } from '@/lib/provider-directory';
 
 interface EndpointInfo {
   id: string;
@@ -74,10 +67,15 @@ interface DiagnosticsReport {
   warnings: string[];
 }
 
-const ALL_PROVIDERS: string[] = PROVIDERS.map(p=>p.id);
+const BUILT_IN: string[] = PROVIDERS.map(p=>p.id);
 
 export default function McpServerPage() {
   const { toast } = useToast();
+  const confirm = useConfirm();
+  const { servers, reload: reloadServers } = useCustomServers();
+  const allProviders = [...BUILT_IN, ...servers.map((server) => server.id)];
+  const appName = (id: string) => servers.find((server) => server.id === id)?.name ?? providerName(id);
+  const changedTools = new Set(servers.flatMap((server) => server.tools.filter((tool) => tool.changed).map((tool) => tool.name)));
   const [cachedEndpoint, saveEndpoint] = useWorkspaceSnapshot<EndpointInfo | null>('mcp-endpoint');
   const [cachedTokens, saveTokens] = useWorkspaceSnapshot<McpToken[]>('mcp-tokens');
   const [cachedTools, saveTools] = useWorkspaceSnapshot<McpToolPolicy[]>('mcp-tools');
@@ -91,12 +89,14 @@ export default function McpServerPage() {
   const [search, setSearch] = useState('');
   const [providerFilter, setProviderFilter] = useState('all');
   const [riskFilter, setRiskFilter] = useState<'all' | 'read' | 'write'>('all');
-  const [setupTab, setSetupTab] = useState<'inspector' | 'json' | 'oauth'>('inspector');
+  const [client, setClient] = useState<ClientName>('Claude Code');
+  // The newest token, watched until a client uses it for the first time.
+  const [watching, setWatching] = useState<string | null>(null);
   const [newTokenName, setNewTokenName] = useState('');
   const [newTokenScope, setNewTokenScope] = useState<'mcp:tools' | 'mcp:read'>('mcp:read');
   const [revealedToken, setRevealedToken] = useState<string | null>(null);
   const [tokenDays, setTokenDays] = useState(30);
-  const [tokenProviders, setTokenProviders] = useState<string[]>([...ALL_PROVIDERS]);
+  const [tokenProviders, setTokenProviders] = useState<string[]>([...BUILT_IN]);
   const [newAllowedTools, setNewAllowedTools] = useState<string[] | null>(null);
   const [newCallLimit, setNewCallLimit] = useState<number | null>(60);
   const [profile, setProfile] = useState<{id:string;name:string;allowedTools:string[]|null;maxCallsPerMinute:number|null}|null>(null);
@@ -112,6 +112,11 @@ export default function McpServerPage() {
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const [loadingTokens, setLoadingTokens] = useState(cachedTokens === undefined);
+  // "All apps" on a new token includes your own servers. Their actions still start blocked.
+  const serverIds = servers.map((server) => server.id).join(',');
+  useEffect(() => {
+    if (serverIds) setTokenProviders((chosen) => [...new Set([...chosen, ...serverIds.split(',')])]);
+  }, [serverIds]);
   const loadTokens = async (signal?: AbortSignal) => {
     const result = await apiFetch<{ tokens: McpToken[] }>('/api/mcp/tokens', { signal });
     if (signal?.aborted) return;
@@ -147,6 +152,19 @@ export default function McpServerPage() {
     return () => controller.abort();
   }, [retry]);
 
+  const watched = tokens.find((token) => token.id === watching);
+  const firstCall = watched?.lastUsedAt ?? null;
+  useEffect(() => {
+    if (!watching || firstCall) return;
+    let checks = 0;
+    const timer = window.setInterval(() => {
+      // Ten minutes is plenty; after that the token list still shows "last used".
+      if (++checks > 120) window.clearInterval(timer);
+      else if (!document.hidden) void loadTokens().catch(() => undefined);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [watching, firstCall]);
+
   const copyText = async (key: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -158,7 +176,12 @@ export default function McpServerPage() {
 
   const toggleEndpointSetting = async (patch: Partial<EndpointInfo>) => {
     if (!endpoint || !endpointReady || policyMutation.current) return;
-    if (patch.requireApprovalForWrites === false && !window.confirm('Allow writes without the endpoint-wide approval requirement? Individual tool approval policies still apply.')) return;
+    if (patch.requireApprovalForWrites === false && !(await confirm({
+      title: 'Stop asking before writes?',
+      body: 'Allow writes without the endpoint-wide approval requirement? Individual tool approval policies still apply.',
+      action: 'Stop asking', danger: true,
+    }))) return;
+    if (policyMutation.current) return;
     policyMutation.current = true;
     setSavingPolicy(true);
     const prevEndpoint = endpoint;
@@ -184,7 +207,7 @@ export default function McpServerPage() {
 
   const toggleProviderAccess = async (provider: string) => {
     if (!endpoint) return;
-    const current = new Set(endpoint.allowedProviders.length ? endpoint.allowedProviders : ALL_PROVIDERS);
+    const current = new Set(endpoint.allowedProviders.length ? endpoint.allowedProviders : allProviders);
     if (current.has(provider)) current.delete(provider);
     else current.add(provider);
     if (current.size === 0) { toast.error('Disable the endpoint to block all providers. An empty list means unrestricted access.'); return; }
@@ -198,7 +221,7 @@ export default function McpServerPage() {
     setCreatingToken(true);
     setError(null);
     try {
-      const res = await apiFetch<{ plainToken: string }>('/api/mcp/tokens', {
+      const res = await apiFetch<{ plainToken: string; token?: { id: string } }>('/api/mcp/tokens', {
         method: 'POST',
         body: JSON.stringify({
           endpointId: endpoint?.id,
@@ -211,6 +234,7 @@ export default function McpServerPage() {
         }),
       });
       setRevealedToken(res.plainToken);
+      setWatching(res.token?.id ?? null);
       setDiagnostics(null);
       setNewTokenName('');
       toast.success('MCP access token created. Copy it now—it will not be shown again.');
@@ -245,7 +269,9 @@ export default function McpServerPage() {
 
   const revokeToken = async (id: string) => {
     const token = tokens.find((item) => item.id === id && !item.revokedAt);
-    if (!token || !tokensReady || tokenMutation.current || !window.confirm(`Revoke the token “${token.name}”? Clients using it will lose access.`)) return;
+    if (!token || !tokensReady || tokenMutation.current) return;
+    if (!(await confirm({ title: `Revoke ${token.name}?`, body: `Revoke the token “${token.name}”? Clients using it will lose access.`, action: 'Revoke', cancel: 'Keep it', danger: true }))) return;
+    if (tokenMutation.current) return;
     tokenMutation.current = true;
     setRevokingId(id);
     setError(null);
@@ -270,7 +296,13 @@ export default function McpServerPage() {
     patch: { enabled?: boolean; requireApproval?: boolean }
   ) => {
     if (!endpointReady || !toolsReady || policyMutation.current) return;
-    if (patch.requireApproval === false && !window.confirm('Remove this tool-specific approval requirement? Endpoint-wide rules still apply.')) return;
+    const current = tools.find((tool) => tool.name === toolName);
+    if (patch.requireApproval === false && current?.requireApproval && !(await confirm({
+      title: 'Allow without asking?',
+      body: 'Remove this tool-specific approval requirement? Endpoint-wide rules still apply.',
+      action: 'Allow', danger: true,
+    }))) return;
+    if (policyMutation.current) return;
     policyMutation.current = true;
     setSavingPolicy(true);
     setError(null);
@@ -284,6 +316,7 @@ export default function McpServerPage() {
           ...patch,
         }),
       });
+      if (toolName.startsWith('mcp_')) void reloadServers();
       saveTools(snapshot.map((tool) => tool.name === toolName ? { ...tool, ...patch } : tool));
       setDiagnostics(null);
     } catch (err) {
@@ -328,574 +361,292 @@ export default function McpServerPage() {
 
 
   const profileFields = (
-    allowedTools:string[]|null, setAllowedTools:(value:string[]|null)=>void,
-    callLimit:number|null, setCallLimit:(value:number|null)=>void,
-    eligibleTools:McpToolPolicy[], disabled:boolean
+    allowedTools: string[] | null, setAllowedTools: (value: string[] | null) => void,
+    callLimit: number | null, setCallLimit: (value: number | null) => void,
+    eligibleTools: McpToolPolicy[], disabled: boolean
   ) => (
-    <div className="space-y-3">
-      <label className="flex flex-wrap items-center gap-2 text-xs font-medium">
-        Tool access
-        <select aria-label="Agent tool access" value={allowedTools === null ? 'inherit' : 'selected'}
-          disabled={disabled || !toolsReady} onChange={e=>setAllowedTools(e.target.value==='inherit'?null:[])}
-          className="rounded-lg border border-zinc-300 bg-transparent px-2 py-1.5 dark:border-zinc-700">
-          <option value="inherit">Inherit endpoint permissions</option>
-          <option value="selected">Allow selected tools only</option>
-        </select>
-      </label>
-      {allowedTools !== null && <div className="max-h-44 overflow-y-auto rounded-lg border border-zinc-200 p-2 dark:border-zinc-800">
-        {eligibleTools.length === 0 ? <p className="text-xs text-zinc-500">No matching tools available.</p> :
-          eligibleTools.map(tool=><label key={tool.name} className="flex items-start gap-2 py-1 text-xs">
-            <input type="checkbox" disabled={disabled} checked={allowedTools.includes(tool.name)} onChange={e=>setAllowedTools(e.target.checked?[...allowedTools,tool.name]:allowedTools.filter(name=>name!==tool.name))}/>
-            <span>{tool.title} <span className="text-zinc-500">· {tool.provider} · {tool.actionType}</span></span>
-          </label>)}
-        <p className="mt-2 text-xs text-zinc-500">{allowedTools.length} selected. Zero selected blocks every tool.</p>
-      </div>}
-      <label className="flex flex-wrap items-center gap-2 text-xs font-medium">Agent call limit
-        <input type="number" aria-label="Agent calls per minute" min={1} max={300} value={callLimit??''} placeholder="No extra cap"
-          disabled={disabled} onChange={e=>setCallLimit(e.target.value===''?null:Number(e.target.value))}
-          className="w-32 rounded-lg border border-zinc-300 bg-transparent px-2 py-1.5 dark:border-zinc-700"/>
-        <span className="font-normal text-zinc-500">calls / minute</span>
-      </label>
-      <p className="text-xs text-zinc-500">Endpoint, provider, scope and approval rules still apply. Leave the call limit blank to use existing tool limits.</p>
+    <div className="ws-stack">
+      <div className="ws-two">
+        <label className="ws-field">Tool access
+          <select className="ws-input" aria-label="Agent tool access" value={allowedTools === null ? 'inherit' : 'selected'}
+            disabled={disabled || !toolsReady} onChange={(e) => setAllowedTools(e.target.value === 'inherit' ? null : [])}>
+            <option value="inherit">Everything your rules allow</option>
+            <option value="selected">Only the actions I pick</option>
+          </select>
+        </label>
+        <label className="ws-field">Calls per minute
+          <input className="ws-input" type="number" aria-label="Agent calls per minute" min={1} max={300} value={callLimit ?? ''} placeholder="No extra cap"
+            disabled={disabled} onChange={(e) => setCallLimit(e.target.value === '' ? null : Number(e.target.value))} />
+        </label>
+      </div>
+      {allowedTools !== null && (
+        <div className="ws-stack">
+          <div className="grid max-h-52 gap-2 overflow-y-auto sm:grid-cols-2" tabIndex={0} role="group" aria-label="Actions this token may use">
+            {eligibleTools.length === 0 ? <p className="ws-muted ws-small">No matching actions.</p> :
+              eligibleTools.map((tool) => (
+                <label key={tool.name} className="ws-check">
+                  <input type="checkbox" disabled={disabled} checked={allowedTools.includes(tool.name)} onChange={(e) => setAllowedTools(e.target.checked ? [...allowedTools, tool.name] : allowedTools.filter((name) => name !== tool.name))} />
+                  <span>{tool.title} <span className="ws-muted">({appName(tool.provider)}, {tool.actionType})</span></span>
+                </label>
+              ))}
+          </div>
+          <p className="ws-muted ws-small">{allowedTools.length} selected. Zero selected blocks every action.</p>
+        </div>
+      )}
+      <p className="ws-muted ws-small">Your rules, the app permissions and approvals still apply. Leave the call limit blank to use the existing limits.</p>
     </div>
   );
 
-  const inspectorCmd = endpoint
-    ? `npx @modelcontextprotocol/inspector --cli ${endpoint.url} --transport http --method tools/list --header "Authorization: Bearer <YOUR_MCP_TOKEN>"`
-    : '';
+  const liveTokens = tokens.filter((t) => !t.revokedAt && (!t.expiresAt || Date.parse(t.expiresAt) > Date.now()));
+  const setup = clientSetup(client, endpoint?.url ?? 'https://YOUR-ENDPOINT/mcp', revealedToken ?? 'YOUR_ACTIONBRIDGE_TOKEN');
+  const step = firstCall ? 3 : revealedToken || watching ? 2 : 1;
+  const stepState = (n: number) => (step > n || (n === 3 && firstCall) ? 'done' : step === n ? 'now' : 'later');
 
-  const clientJson = endpoint
-    ? JSON.stringify(
-        {
-          servers: {
-            actionbridge: {
-              type: 'http',
-              url: endpoint.url,
-              headers: {
-                Authorization: 'Bearer <YOUR_MCP_TOKEN>',
-              },
-            },
-          },
-        },
-        null,
-        2
-      )
-    : '';
-
-  const oauthMetaBlock = endpoint
-    ? `Protected Resource Metadata (RFC 9728):\n${endpoint.protectedResourceMetadataUrl}\n\nAuthorization Server Metadata (RFC 8414):\n${endpoint.authorizationServerMetadataUrl}\n\nStreamable HTTP Endpoint:\n${endpoint.url}`
-    : '';
+  const groups = allProviders
+    .map((id) => ({ id, list: filteredTools.filter((tool) => tool.provider === id) }))
+    .filter((group) => group.list.length)
+    // Apps you have connected come first.
+    .sort((a, b) => Number(b.list.some((t) => t.connected)) - Number(a.list.some((t) => t.connected)));
+  const filtering = Boolean(search.trim()) || providerFilter !== 'all' || riskFilter !== 'all';
 
   return (
-    <div className="ws-page space-y-6" aria-busy={!endpointReady && !error}>
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">MCP Server</h1>
-          <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-            Manage your endpoint, client tokens and tool permissions.
-          </p>
-        </div>
-        <label className="flex flex-wrap items-center gap-2 text-sm">Inspect permissions
-          <select className="max-w-48 rounded-lg border bg-transparent p-2" disabled={checking} value={agentId} onChange={e=>{setAgentId(e.target.value);setDiagnostics(null);}}>
-            <option value="">Endpoint defaults</option>
-            {tokens.filter(t=>!t.revokedAt && (!t.expiresAt || Date.parse(t.expiresAt)>Date.now())).map(t=><option value={t.id} key={t.id}>{t.name} · {t.id.slice(0,6)}</option>)}
+    <div className="ws-page" aria-busy={!endpointReady && !error}>
+      <PageHeader title="AI clients" intro="Give Claude, Cursor or VS Code one safe connection to your apps.">
+        <label className="ws-row ws-small">Check as
+          <select className="ws-input !w-auto" aria-label="Inspect permissions" disabled={checking} value={agentId} onChange={(e) => { setAgentId(e.target.value); setDiagnostics(null); }}>
+            <option value="">Workspace rules</option>
+            {liveTokens.map((t) => <option value={t.id} key={t.id}>{t.name} · {t.id.slice(0, 6)}</option>)}
           </select>
         </label>
-        <button
-          type="button"
-          disabled={checking || !endpoint}
-          onClick={runDiagnostics}
-          className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-xs transition-colors hover:bg-indigo-500"
-        >
-          <Activity className="h-4 w-4" />
-          {checking ? 'Checking…' : 'Run Diagnostics'}
-        </button>
-      </div>
+        <button type="button" className="ws-btn" disabled={checking || !endpoint} onClick={runDiagnostics}>{checking ? 'Checking…' : 'Run a connection check'}</button>
+      </PageHeader>
 
       {error && (
-        <div
-          role="alert"
-          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300"
-        >
+        <div role="alert" className="ws-notice" data-tone="deny">
           <span>{error}</span>
-          {(!endpointReady || !tokensReady || !toolsReady) && (
-            <button type="button" className="ml-2 underline" onClick={() => {
-              setError(null);
-              setRetry((attempt) => attempt + 1);
-            }}>Retry MCP data</button>
-          )}
-        </div>
-      )}
-
-      {revealedToken && (
-        <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-4 dark:border-emerald-500/40 dark:bg-emerald-500/10">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <div className="text-sm font-semibold text-emerald-900 dark:text-emerald-200">
-                New MCP Access Token (shown once)
-              </div>
-              <div className="mt-1 break-all font-mono text-xs text-emerald-800 dark:text-emerald-300">
-                {revealedToken}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => copyText('newToken', revealedToken)}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
-            >
-              {copiedKey === 'newToken' ? (
-                <Check className="h-3.5 w-3.5" />
-              ) : (
-                <Copy className="h-3.5 w-3.5" />
-              )}
-              {copiedKey === 'newToken' ? 'Copied' : 'Copy Token'}
-            </button>
-            <button type="button" onClick={() => setRevealedToken(null)} className="rounded-lg border border-emerald-600 px-3 py-1.5 text-xs font-semibold">Dismiss secret</button>
-          </div>
+          {(!endpointReady || !tokensReady || !toolsReady) && <button type="button" className="ws-btn ws-btn-sm" onClick={() => { setError(null); setRetry((attempt) => attempt + 1); }}>Retry</button>}
         </div>
       )}
 
       {diagnostics && (
-        <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 text-xs dark:border-indigo-500/30 dark:bg-indigo-500/10">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="font-semibold text-indigo-950 dark:text-indigo-200">
-              Endpoint Diagnostics ({diagnostics.sdk} · {diagnostics.transport})
-            </div>
-            <span className="font-mono text-indigo-700 dark:text-indigo-300">
-              {diagnostics.discoverableToolsCount} discoverable tool(s) ·{' '}
-              {diagnostics.activeTokensCount} active token(s)
-            </span>
+        <section className="ws-card ws-pad ws-stack" aria-label="Connection check">
+          <div className="ws-between">
+            <h2>Connection check</h2>
+            <span className="ws-muted ws-small">{diagnostics.discoverableToolsCount} actions visible, {diagnostics.activeTokensCount} active token{diagnostics.activeTokensCount === 1 ? '' : 's'} ({diagnostics.sdk}, {diagnostics.transport})</span>
           </div>
-          {diagnostics.warnings.length > 0 && (
-            <ul className="mt-2 list-disc pl-5 text-amber-800 dark:text-amber-300">
-              {diagnostics.warnings.map((w) => (
-                <li key={w}>{w}</li>
-              ))}
-            </ul>
+          {diagnostics.warnings.length > 0 && <ul className="ws-notice !block list-disc !pl-8">{diagnostics.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
+          {diagnostics.access && (
+            <details>
+              <summary className="font-semibold">What is allowed or blocked, and why</summary>
+              <ul className="mt-2 grid max-h-64 gap-1 overflow-y-auto ws-small">{diagnostics.access.map((t) => <li key={t.name} className="ws-between"><code className="ws-break">{t.name}</code><span className="ws-muted">{t.decision}</span></li>)}</ul>
+            </details>
           )}
-          {diagnostics.access && <details className="mt-3"><summary className="cursor-pointer font-medium">Tool permissions and blocked reasons</summary>
-            <ul className="mt-2 max-h-72 overflow-auto">{diagnostics.access.map(t=><li key={t.name} className="flex flex-wrap justify-between gap-2 border-b py-2"><code className="break-all">{t.name}</code><span>{t.decision}</span></li>)}</ul>
-          </details>}
-          {diagnostics.discoverableTools.length > 0 && (
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {diagnostics.discoverableTools.map((t) => (
-                <span
-                  key={t}
-                  className="rounded-md bg-white px-2 py-0.5 font-mono text-[11px] ring-1 ring-inset ring-indigo-200 dark:bg-zinc-900 dark:ring-indigo-500/30"
-                >
-                  {t}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
+          {diagnostics.discoverableTools.length > 0 && <div className="ws-chips">{diagnostics.discoverableTools.map((t) => <code key={t} className="ws-tag">{t}</code>)}</div>}
+        </section>
       )}
 
-      {endpoint && (
-        <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-2">
-          <div className="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
-            <h2 className="text-sm font-semibold">Endpoint &amp; Security Policy</h2>
-
-            <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 dark:border-zinc-800 dark:bg-zinc-950">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-zinc-500">Streamable HTTP Endpoint</span>
-                <button
-                  type="button"
-                  onClick={() => copyText('epUrl', endpoint.url)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 dark:text-indigo-400"
-                >
-                  {copiedKey === 'epUrl' ? (
-                    <Check className="h-3 w-3" />
-                  ) : (
-                    <Copy className="h-3 w-3" />
-                  )}
-                  Copy
-                </button>
-              </div>
-              <div className="mt-1 break-all font-mono text-xs">{endpoint.url}</div>
-              <div className="mt-2 text-[11px] text-zinc-500">
-                OAuth discovery:{' '}
-                <span className="break-all font-mono">{endpoint.protectedResourceMetadataUrl}</span>
-              </div>
-            </div>
-
-            <div className="space-y-2.5 text-sm">
-              <div className="flex items-center justify-between rounded-xl border border-zinc-100 bg-zinc-50/50 px-3.5 py-2.5 dark:border-zinc-800/80 dark:bg-zinc-950/50">
-                <span className="text-xs font-medium">Endpoint Enabled</span>
-                <ToggleSwitch
-                  ariaLabel="Endpoint Enabled"
-                  disabled={savingPolicy || !endpointReady}
-                  checked={endpoint.enabled}
-                  onChange={(checked) => void toggleEndpointSetting({ enabled: checked })}
-                />
-              </div>
-
-              <div className="flex items-center justify-between rounded-xl border border-zinc-100 bg-zinc-50/50 px-3.5 py-2.5 dark:border-zinc-800/80 dark:bg-zinc-950/50">
-                <span className="text-xs font-medium">
-                  Require Approval for All Write / Destructive Tools
-                </span>
-                <ToggleSwitch
-                  ariaLabel="Require Approval for All Write / Destructive Tools"
-                  disabled={savingPolicy || !endpointReady}
-                  checked={endpoint.requireApprovalForWrites}
-                  tone="amber"
-                  onChange={(checked) =>
-                    void toggleEndpointSetting({ requireApprovalForWrites: checked })
-                  }
-                />
-              </div>
-            </div>
-
-            <div>
-              <div className="mb-2 text-xs font-medium text-zinc-500 dark:text-zinc-400">
-                Allowed Providers
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {ALL_PROVIDERS.map((p) => {
-                  const active = endpoint.allowedProviders.length === 0 || endpoint.allowedProviders.includes(p);
-                  return (
-                    <button
-                      key={p}
-                      type="button"
-                      disabled={savingPolicy || !endpointReady}
-                      aria-pressed={active}
-                      onClick={() => toggleProviderAccess(p)}
-                      className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
-                        active
-                          ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300'
-                          : 'border-zinc-200 text-zinc-500 dark:border-zinc-700'
-                      }`}
-                    >
-                      {p}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex min-w-0 flex-col justify-between rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
-            <div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Terminal className="h-4 w-4 text-indigo-500" />
-                  <h2 className="text-sm font-semibold">Client Connection Instructions</h2>
-                </div>
-                <div className="flex rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-[11px] dark:border-zinc-800 dark:bg-zinc-950">
-                  {[
-                    { id: 'inspector', label: 'Inspector CLI' },
-                    { id: 'json', label: 'VS Code' },
-                    { id: 'oauth', label: 'OAuth 2.1' },
-                  ].map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      aria-pressed={setupTab === t.id}
-                      onClick={() => setSetupTab(t.id as 'inspector' | 'json' | 'oauth')}
-                      className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
-                        setupTab === t.id
-                          ? 'bg-white text-zinc-900 shadow-2xs dark:bg-zinc-800 dark:text-zinc-100'
-                          : 'text-zinc-500 hover:text-zinc-700 dark:text-zinc-400'
-                      }`}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="mt-4 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950">
-                <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-900 px-3.5 py-2 text-[11px] text-zinc-400">
-                  <span>
-                    {setupTab === 'inspector'
-                      ? 'Official MCP Inspector CLI'
-                      : setupTab === 'json'
-                        ? 'VS Code · .vscode/mcp.json'
-                        : 'RFC 9728 / RFC 8414 Endpoints'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      copyText(
-                        `tab-${setupTab}`,
-                        setupTab === 'inspector'
-                          ? inspectorCmd
-                          : setupTab === 'json'
-                            ? clientJson
-                            : oauthMetaBlock
-                      )
-                    }
-                    className="inline-flex items-center gap-1 text-indigo-400 hover:text-indigo-300"
-                  >
-                    {copiedKey === `tab-${setupTab}` ? (
-                      <Check className="h-3 w-3" />
-                    ) : (
-                      <Copy className="h-3 w-3" />
-                    )}
-                    {copiedKey === `tab-${setupTab}` ? 'Copied' : 'Copy'}
-                  </button>
-                </div>
-                <pre tabIndex={0} className="max-h-56 overflow-x-auto p-3.5 font-mono text-[11px] leading-relaxed text-zinc-100">
-                  {setupTab === 'inspector'
-                    ? inspectorCmd
-                    : setupTab === 'json'
-                      ? clientJson
-                      : oauthMetaBlock}
-                </pre>
-              </div>
-            </div>
-
-            <p className="mt-3 text-[11px] text-zinc-500 dark:text-zinc-400">
-              {setupTab === 'json'
-                ? 'Add this configuration to .vscode/mcp.json. Replace the placeholder locally and keep the file with your token out of version control.'
-                : 'Start with a read-only token and allow only the providers your client needs.'}
-            </p>
-          </div>
-        </div>
-      )}
-
-      <div className="min-w-0 rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-2">
-            <KeyRound className="h-4 w-4 text-indigo-500" />
-            <h2 className="text-sm font-semibold">MCP Client Access Tokens</h2>
-          </div>
-
-          <form onSubmit={createToken} className="flex flex-wrap items-center gap-2">
-            <input
-              type="text"
-              required
-              value={newTokenName}
-              onChange={(e) => setNewTokenName(e.target.value)}
-              placeholder="Token label (e.g. Claude Desktop)"
-              className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs dark:border-zinc-700 dark:bg-zinc-950"
-            />
-            <select
-              aria-label="Token permissions"
-              value={newTokenScope}
-              onChange={(e) => setNewTokenScope(e.target.value as 'mcp:tools' | 'mcp:read')}
-              className="rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs dark:border-zinc-700 dark:bg-zinc-950"
-            >
-              <option value="mcp:tools">Full Enabled Tools (mcp:tools)</option>
-              <option value="mcp:read">Read-Only (mcp:read)</option>
-            </select>
-            <label className="text-xs">Expires in <select aria-label="Token lifetime" value={tokenDays} onChange={(e) => setTokenDays(Number(e.target.value))} className="rounded-lg border border-zinc-300 bg-transparent px-2 py-1.5 dark:border-zinc-700">{[1,7,30,90,365].map((days) => <option key={days} value={days}>{days} days</option>)}</select></label>
-            <fieldset className="w-full rounded-lg border border-zinc-200 p-2 dark:border-zinc-800"><legend className="px-1 text-xs font-medium">Token provider access</legend><div className="flex flex-wrap gap-3">{ALL_PROVIDERS.map((p) => <label key={p} className="flex items-center gap-1 text-xs"><input type="checkbox" checked={tokenProviders.includes(p)} onChange={(e) => setTokenProviders((prev) => e.target.checked ? [...prev,p] : prev.filter((v) => v !== p))} />{p}</label>)}</div><p className="mt-1 text-xs text-zinc-500">Select at least one provider. Endpoint permissions also apply.</p></fieldset>
-            <fieldset className="w-full rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
-              <legend className="px-1 text-xs font-medium">Agent permission profile</legend>
-              {profileFields(newAllowedTools,setNewAllowedTools,newCallLimit,setNewCallLimit,
-                tools.filter(t=>tokenProviders.includes(t.provider)&&(newTokenScope==='mcp:tools'||t.actionType==='read')||(newAllowedTools?.includes(t.name)??false)), creatingToken)}
-            </fieldset>
-            <button
-              type="submit"
-              disabled={!endpointReady || !toolsReady || creatingToken || savingProfile || revokingId !== null || !endpoint || !tokenProviders.length || !!revealedToken}
-              className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {creatingToken ? 'Creating…' : 'Create Token'}
-            </button>
-          </form>
+      <section className="ws-card ws-pad ws-stack" aria-label="Connect a client">
+        <h2>Connect a client</h2>
+        <ol className="ws-steps">
+          {['Create a token', 'Paste into your client', 'See the first call'].map((label, i) => (
+            <li key={label} data-state={stepState(i + 1)}><i>{stepState(i + 1) === 'done' ? <Check size={12} aria-label="Done" /> : i + 1}</i>{label}</li>
+          ))}
+        </ol>
+        <div className="ws-seg justify-self-start" role="group" aria-label="AI client">
+          {CLIENT_NAMES.map((name) => <button key={name} type="button" aria-pressed={client === name} onClick={() => setClient(name)}>{name}</button>)}
         </div>
 
-        {profile && (
-          <form aria-label="Edit agent permission profile" onSubmit={e=>{e.preventDefault();void saveProfile();}} className="mt-5 space-y-4 rounded-xl border border-zinc-200 p-4 dark:border-zinc-800">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold">Edit agent policy: {profile.name}</h3>
-              <button type="button" disabled={savingProfile} className="text-xs text-zinc-500 underline" onClick={()=>setProfile(null)}>Cancel</button>
+        {!revealedToken && (
+          <form onSubmit={createToken} className="ws-stack">
+            <div className="ws-two">
+              <label className="ws-field">Name
+                <input className="ws-input" type="text" required value={newTokenName} onChange={(e) => setNewTokenName(e.target.value)} placeholder={`e.g. ${client === 'Other' ? 'My agent' : client} on my laptop`} />
+              </label>
+              <div className="ws-two !gap-3">
+                <label className="ws-field">What it may do
+                  <select className="ws-input" aria-label="Token permissions" value={newTokenScope} onChange={(e) => setNewTokenScope(e.target.value as 'mcp:tools' | 'mcp:read')}>
+                    <option value="mcp:read">Read only</option>
+                    <option value="mcp:tools">Read and write</option>
+                  </select>
+                </label>
+                <label className="ws-field">Expires in
+                  <select className="ws-input" aria-label="Token lifetime" value={tokenDays} onChange={(e) => setTokenDays(Number(e.target.value))}>{[1, 7, 30, 90, 365].map((days) => <option key={days} value={days}>{days} day{days === 1 ? '' : 's'}</option>)}</select>
+                </label>
+              </div>
             </div>
-            {profileFields(profile.allowedTools,allowedTools=>setProfile(current=>current?{...current,allowedTools}:current),
-              profile.maxCallsPerMinute,maxCallsPerMinute=>setProfile(current=>current?{...current,maxCallsPerMinute}:current),tools,savingProfile)}
-            <button type="submit" disabled={savingProfile||!toolsReady||!tokensReady} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
-              {savingProfile?'Saving…':'Save agent policy'}
-            </button>
+            <details>
+              <summary className="ws-small font-semibold">Which apps and limits ({tokenProviders.length} of {allProviders.length} apps)</summary>
+              <div className="ws-stack mt-3">
+                <fieldset>
+                  <legend className="ws-small font-semibold mb-2">Token provider access</legend>
+                  <div className="ws-chips">{allProviders.map((p) => <label key={p} className="ws-chip"><input type="checkbox" checked={tokenProviders.includes(p)} onChange={(e) => setTokenProviders((prev) => e.target.checked ? [...prev, p] : prev.filter((v) => v !== p))} />{appName(p)}</label>)}</div>
+                </fieldset>
+                {profileFields(newAllowedTools, setNewAllowedTools, newCallLimit, setNewCallLimit,
+                  tools.filter((t) => tokenProviders.includes(t.provider) && (newTokenScope === 'mcp:tools' || t.actionType === 'read') || (newAllowedTools?.includes(t.name) ?? false)), creatingToken)}
+              </div>
+            </details>
+            <div>
+              <button type="submit" className="ws-btn ws-btn-pri" disabled={!endpointReady || !toolsReady || creatingToken || savingProfile || revokingId !== null || !endpoint || !tokenProviders.length}>
+                {creatingToken ? 'Creating…' : 'Create token'}
+              </button>
+            </div>
           </form>
         )}
-        <div className="mt-4 overflow-x-auto" role="region" aria-label="Client access tokens" tabIndex={0}>
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-zinc-200 text-zinc-500 dark:border-zinc-800">
-              <tr>
-                <th className="py-2 pr-4">Name</th>
-                <th className="py-2 pr-4">Prefix</th>
-                <th className="py-2 pr-4">Scopes</th>
-                <th className="py-2 pr-4">Status</th>
-                <th className="py-2 pr-4">Last Used</th>
-                <th className="py-2 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
-              {tokens.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="py-6 text-center text-zinc-500">
-                    {loadingTokens ? '—' : error && !tokens.length ? 'Token list unavailable.' : 'No MCP access tokens created yet.'}
-                  </td>
-                </tr>
-              ) : (
-                tokens.map((tok) => (
-                  <tr key={tok.id}>
-                    <td className="py-2.5 pr-4 font-medium">{tok.name}</td>
-                    <td className="py-2.5 pr-4 font-mono text-zinc-500">{tok.tokenPrefix}...</td>
-                    <td className="py-2.5 pr-4"><div className="font-mono">{tok.scopes.join(', ')}</div><div className="mt-1 text-zinc-500">{tok.allowedProviders.length ? tok.allowedProviders.join(', ') : 'All providers (legacy unrestricted)'}</div><div className="mt-1 text-zinc-500">{tok.allowedTools == null ? 'Inherits endpoint tools' : `${tok.allowedTools.length} selected tools`}{tok.maxCallsPerMinute != null ? ` · ${tok.maxCallsPerMinute}/min` : ''}</div><div className="mt-1 text-zinc-500">Expires: {tok.expiresAt ? new Date(tok.expiresAt).toLocaleDateString() : 'No expiry'}</div></td>
-                    <td className="py-2.5 pr-4">
-                      {tok.revokedAt ? (
-                        <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-rose-600 dark:text-rose-400">
-                          Revoked
-                        </span>
-                      ) : tok.expiresAt && new Date(tok.expiresAt).getTime() <= Date.now() ? (
-                        <span className="rounded-full bg-zinc-500/15 px-2 py-0.5 text-zinc-600 dark:text-zinc-400">Expired</span>
-                      ) : (
-                        <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-emerald-700 dark:text-emerald-300">
-                          Active
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-2.5 pr-4 text-zinc-500">
-                      {tok.lastUsedAt ? new Date(tok.lastUsedAt).toLocaleString() : 'Never'}
-                    </td>
-                    <td className="py-2.5 text-right">
-                      {!tok.revokedAt && (!tok.expiresAt || new Date(tok.expiresAt).getTime()>Date.now()) && (
-                        <button type="button" disabled={!toolsReady||!tokensReady||savingProfile||creatingToken||revokingId!==null}
-                          aria-label={`Edit agent policy ${tok.name}`} onClick={()=>setProfile({id:tok.id,name:tok.name,allowedTools:tok.allowedTools??null,maxCallsPerMinute:tok.maxCallsPerMinute??null})}
-                          className="mr-1 rounded-md px-2 py-1 text-indigo-600 hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-500/10">Edit policy</button>
-                      )}
-                      {!tok.revokedAt && (
-                        <button
-                          type="button"
-                          aria-label={`Revoke token ${tok.name}`}
-                          disabled={!tokensReady || revokingId !== null || creatingToken || savingProfile}
-                          onClick={() => void revokeToken(tok.id)}
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/10"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          {revokingId === tok.id ? 'Revoking…' : 'Revoke'}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
 
-      <div className="min-w-0 rounded-xl border border-zinc-200 bg-white p-5 shadow-2xs dark:border-zinc-800 dark:bg-[#111114]">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="h-4 w-4 text-indigo-500" />
-            <h2 className="text-sm font-semibold">Tool Catalog &amp; Granular Permissions</h2>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 text-[11px] dark:border-zinc-800 dark:bg-zinc-950">
-              {(['all', 'read', 'write'] as const).map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  onClick={() => setRiskFilter(r)}
-                  className={`rounded-md px-2.5 py-1 capitalize ${
-                    riskFilter === r
-                      ? 'bg-white font-semibold text-zinc-900 shadow-2xs dark:bg-zinc-800 dark:text-zinc-100'
-                      : 'text-zinc-500'
-                  }`}
-                >
-                  {r}
-                </button>
-              ))}
+        {revealedToken && (
+          <div className="ws-notice" data-tone="ok">
+            <div className="ws-grow">
+              <strong>New MCP access token (shown once)</strong>
+              <code className="mt-1 block ws-break">{revealedToken}</code>
             </div>
-            <div className="relative">
-              <Search className="absolute top-2 left-2.5 h-3.5 w-3.5 text-zinc-400" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                aria-label="Search tool permissions"
-                placeholder="Filter tools..."
-                className="rounded-lg border border-zinc-300 bg-white py-1.5 pr-3 pl-8 text-xs dark:border-zinc-700 dark:bg-zinc-950"
-              />
-            </div>
-            <select
-              aria-label="Filter tool permissions by provider"
-              value={providerFilter}
-              onChange={(e) => setProviderFilter(e.target.value)}
-              className="rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs dark:border-zinc-700 dark:bg-zinc-950"
-            >
-              <option value="all">All providers</option>
-              {ALL_PROVIDERS.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
+            <button type="button" className="ws-btn ws-btn-sm" onClick={() => copyText('newToken', revealedToken)}>{copiedKey === 'newToken' ? 'Copied' : 'Copy token'}</button>
+            <button type="button" className="ws-btn ws-btn-sm" onClick={() => setRevealedToken(null)}>Dismiss secret</button>
           </div>
-        </div>
+        )}
 
-        <div className="mt-4 overflow-x-auto" role="region" aria-label="Tool permissions" tabIndex={0}>
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-zinc-200 text-zinc-500 dark:border-zinc-800">
-              <tr>
-                <th className="py-2 pr-4">Tool</th>
-                <th className="py-2 pr-4">Provider</th>
-                <th className="py-2 pr-4">Risk</th>
-                <th className="py-2 pr-4">Provider Ready</th>
-                <th className="py-2 pr-4">Exposed via MCP</th>
-                <th className="py-2">Require Approval</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
-              {filteredTools.map((t) => (
-                <tr key={t.name} className="hover:bg-zinc-50/70 dark:hover:bg-zinc-900/40">
-                  <td className="py-2.5 pr-4">
-                    <div className="font-mono font-medium">{t.name}</div>
-                    <div className="text-[11px] text-zinc-500">{t.title}</div>
-                  </td>
-                  <td className="py-2.5 pr-4 font-mono">{t.provider}</td>
-                  <td className="py-2.5 pr-4">
-                    <span
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
-                        t.actionType === 'read'
-                          ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-                          : t.actionType === 'write'
-                            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                            : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                      }`}
-                    >
-                      {t.actionType}
-                    </span>
-                  </td>
-                  <td className="py-2.5 pr-4">
-                    {t.connected && t.scopesSatisfied ? (
-                      <span className="text-emerald-600 dark:text-emerald-400">Ready</span>
-                    ) : (
-                      <span className="text-zinc-400">
-                        {t.connected ? 'Missing scope' : 'Disconnected'}
-                      </span>
-                    )}
-                  </td>
-                  <td className="py-2.5 pr-4">
-                    <ToggleSwitch
-                      ariaLabel={`Enable ${t.name}`}
-                      disabled={savingPolicy || !endpointReady || !toolsReady}
-                      checked={t.enabled}
-                      onChange={(checked) => void updateToolPolicy(t.name, { enabled: checked })}
-                    />
-                  </td>
-                  <td className="py-2.5">
-                    <ToggleSwitch
-                      ariaLabel={`Require approval for ${t.name}`}
-                      disabled={savingPolicy || !endpointReady || !toolsReady}
-                      checked={t.requireApproval}
-                      tone="amber"
-                      onChange={(checked) =>
-                        void updateToolPolicy(t.name, { requireApproval: checked })
-                      }
-                    />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        {endpoint && (
+          <div className="ws-stack !gap-2 min-w-0">
+            <div className="ws-between">
+              <span className="ws-small ws-muted">{setup.where}</span>
+              <button type="button" className="ws-btn ws-btn-sm" onClick={() => copyText('setup', setup.code)}>
+                {copiedKey === 'setup' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}{copiedKey === 'setup' ? 'Copied' : 'Copy setup'}
+              </button>
+            </div>
+            <pre tabIndex={0} aria-label={`${client} setup`} className="ws-code">{setup.code}</pre>
+            {!revealedToken && <p className="ws-small ws-muted">Create a token above and it is filled in here. Keep files containing a token out of version control.</p>}
+            {client === 'Other' && (
+              <details className="ws-small">
+                <summary className="font-semibold">Test from a terminal, or use OAuth 2.1</summary>
+                <pre tabIndex={0} className="ws-code mt-2">{`npx @modelcontextprotocol/inspector --cli ${endpoint.url} --transport http --method tools/list --header "Authorization: Bearer <YOUR_MCP_TOKEN>"\n\nProtected Resource Metadata (RFC 9728):\n${endpoint.protectedResourceMetadataUrl}\n\nAuthorization Server Metadata (RFC 8414):\n${endpoint.authorizationServerMetadataUrl}`}</pre>
+              </details>
+            )}
+          </div>
+        )}
+
+        {watching && (
+          <div className="ws-notice" role="status" data-tone={firstCall ? 'ok' : undefined}>
+            <span>{firstCall ? <><strong>Connected.</strong> {watched?.name} made its first call {ago(firstCall)}.</> : 'Waiting for the first call. Ask your client to list your repositories.'}</span>
+            <button type="button" className="ws-btn ws-btn-sm" onClick={() => { setWatching(null); setRevealedToken(null); }}>{firstCall ? 'Add another client' : 'Stop waiting'}</button>
+          </div>
+        )}
+      </section>
+
+      <section className="ws-card">
+        <div className="ws-card-head"><div><h2>Your tokens</h2><p>One per client, so you can revoke any of them on its own.</p></div></div>
+        {profile && (
+          <form aria-label="Edit agent permission profile" onSubmit={(e) => { e.preventDefault(); void saveProfile(); }} className="ws-stack border-t border-[var(--ab-border)] p-[18px]">
+            <div className="ws-between">
+              <h3>Limits for {profile.name}</h3>
+              <button type="button" className="ws-btn ws-btn-sm" disabled={savingProfile} onClick={() => setProfile(null)}>Cancel</button>
+            </div>
+            {profileFields(profile.allowedTools, (allowedTools) => setProfile((current) => current ? { ...current, allowedTools } : current),
+              profile.maxCallsPerMinute, (maxCallsPerMinute) => setProfile((current) => current ? { ...current, maxCallsPerMinute } : current), tools, savingProfile)}
+            <div><button type="submit" className="ws-btn ws-btn-pri" disabled={savingProfile || !toolsReady || !tokensReady}>{savingProfile ? 'Saving…' : 'Save agent policy'}</button></div>
+          </form>
+        )}
+        {tokens.length === 0 ? (
+          <p className="ws-pad ws-muted border-t border-[var(--ab-border)]">{loadingTokens ? 'Loading tokens…' : error ? 'Token list unavailable.' : 'No MCP access tokens created yet.'}</p>
+        ) : (
+          <div className="ws-scroll" role="region" aria-label="Client access tokens" tabIndex={0}>
+            <table className="ws-table">
+              <thead><tr><th>Name</th><th>Access</th><th>Status</th><th>Last used</th><th><span className="sr-only">Actions</span></th></tr></thead>
+              <tbody>
+                {tokens.map((tok) => {
+                  const expired = Boolean(tok.expiresAt && Date.parse(tok.expiresAt) <= Date.now());
+                  return (
+                    <tr key={tok.id}>
+                      <td><strong>{tok.name}</strong><div className="ws-muted ws-small"><code>{tok.tokenPrefix}…</code></div></td>
+                      <td className="ws-small">
+                        <div>{tok.scopes.includes('mcp:tools') ? 'Read and write' : 'Read only'}</div>
+                        <div className="ws-muted">{!tok.allowedProviders.length ? 'All apps (legacy unrestricted)' : allProviders.every((p) => tok.allowedProviders.includes(p)) ? 'All apps' : tok.allowedProviders.map(appName).join(', ')}</div>
+                        <div className="ws-muted">{tok.allowedTools == null ? 'All allowed actions' : `${tok.allowedTools.length} selected tools`}{tok.maxCallsPerMinute ? ` · ${tok.maxCallsPerMinute}/min` : ''}</div>
+                      </td>
+                      <td><Tag tone={tok.revokedAt || expired ? 'deny' : 'ok'}>{tok.revokedAt ? 'Revoked' : expired ? 'Expired' : 'Active'}</Tag></td>
+                      <td className="ws-small ws-muted">{tok.lastUsedAt ? ago(tok.lastUsedAt) : 'Never'}</td>
+                      <td>
+                        <div className="ws-row justify-end !flex-nowrap">
+                          {!tok.revokedAt && !expired && (
+                            <button type="button" className="ws-btn ws-btn-sm" disabled={!toolsReady || !tokensReady || savingProfile || creatingToken || revokingId !== null}
+                              aria-label={`Edit agent policy ${tok.name}`} onClick={() => setProfile({ id: tok.id, name: tok.name, allowedTools: tok.allowedTools ?? null, maxCallsPerMinute: tok.maxCallsPerMinute ?? null })}>Edit limits</button>
+                          )}
+                          {!tok.revokedAt && (
+                            <button type="button" className="ws-btn ws-btn-sm ws-btn-bad" aria-label={`Revoke token ${tok.name}`} disabled={!tokensReady || revokingId !== null || creatingToken || savingProfile} onClick={() => void revokeToken(tok.id)}>
+                              {revokingId === tok.id ? 'Revoking…' : 'Revoke'}
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="ws-card" aria-label="Rules">
+        <div className="ws-card-head"><div><h2>Rules</h2><p>These apply to every client. A token can only narrow them.</p></div></div>
+        {endpoint && (
+          <div className="ws-stack border-t border-[var(--ab-border)] p-[18px]">
+            <label className="ws-between"><span><strong>Always ask before any write</strong><span className="block ws-muted ws-small">Writes and deletes stop for your approval, whatever each action says.</span></span>
+              <ToggleSwitch tone="amber" ariaLabel="Always ask before any write" disabled={savingPolicy || !endpointReady} checked={endpoint.requireApprovalForWrites} onChange={(checked) => void toggleEndpointSetting({ requireApprovalForWrites: checked })} />
+            </label>
+            <label className="ws-between"><span><strong>Endpoint enabled</strong><span className="block ws-muted ws-small ws-break">{endpoint.url}</span></span>
+              <ToggleSwitch ariaLabel="Endpoint enabled" disabled={savingPolicy || !endpointReady} checked={endpoint.enabled} onChange={(checked) => void toggleEndpointSetting({ enabled: checked })} />
+            </label>
+            <details>
+              <summary className="ws-small font-semibold">Apps clients may reach ({BUILT_IN.filter((p) => !endpoint.allowedProviders.length || endpoint.allowedProviders.includes(p)).length} of {BUILT_IN.length})</summary>
+              <div className="ws-chips mt-3">
+                {BUILT_IN.map((p) => <button key={p} type="button" className="ws-chip" disabled={savingPolicy || !endpointReady} aria-pressed={endpoint.allowedProviders.length === 0 || endpoint.allowedProviders.includes(p)} onClick={() => toggleProviderAccess(p)}>{providerName(p)}</button>)}
+              </div>
+            </details>
+          </div>
+        )}
+        <div className="ws-row border-t border-[var(--ab-border)] p-[18px]">
+          <input className="ws-input ws-grow !w-auto" type="search" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search tool permissions" placeholder="Search actions" />
+          <div className="ws-seg" role="group" aria-label="Kind of action">
+            {(['all', 'read', 'write'] as const).map((r) => <button key={r} type="button" aria-pressed={riskFilter === r} onClick={() => setRiskFilter(r)}>{r === 'all' ? 'All' : r === 'read' ? 'Reads' : 'Writes'}</button>)}
+          </div>
+          <select className="ws-input !w-auto" aria-label="Filter tool permissions by provider" value={providerFilter} onChange={(e) => setProviderFilter(e.target.value)}>
+            <option value="all">All apps</option>
+            {allProviders.map((p) => <option key={p} value={p}>{appName(p)}</option>)}
+          </select>
         </div>
-      </div>
+        {!toolsReady && !tools.length && <p className="ws-pad ws-muted border-t border-[var(--ab-border)]">Loading actions…</p>}
+        {toolsReady && !groups.length && <p className="ws-pad ws-muted border-t border-[var(--ab-border)]">No actions match.</p>}
+        {groups.map((group) => (
+          <details key={`${group.id}-${filtering}`} className="border-t border-[var(--ab-border)]" open={filtering || undefined}>
+            <summary className="flex items-center gap-3 px-[18px] py-3">
+              <AppIcon provider={group.id} size={30} />
+              <strong>{appName(group.id)}</strong>
+              <span className="ws-muted ws-small">{group.list.length} action{group.list.length === 1 ? '' : 's'}{group.list.some((t) => t.connected) ? '' : ', not connected'}</span>
+            </summary>
+            <div className="ws-list border-t border-[var(--ab-border)]">
+              {group.list.map((t) => {
+                const forced = t.actionType !== 'read' && Boolean(endpoint?.requireApprovalForWrites);
+                const value = !t.enabled ? 'Block' : t.requireApproval || forced ? 'Ask' : 'Allow';
+                return (
+                  <div key={t.name}>
+                    <div className="ws-grow min-w-[13rem]">
+                      <div className="ws-row"><strong>{t.title || actionLabel(t.name)}</strong><Tag tone={t.actionType === 'read' ? undefined : t.actionType === 'write' ? 'wait' : 'deny'}>{t.actionType === 'read' ? 'reads' : t.actionType === 'write' ? 'writes' : 'deletes'}</Tag>{t.connected && !t.scopesSatisfied && <Tag tone="wait">missing permission</Tag>}</div>
+                      <code className="ws-muted ws-break">{t.name}</code>
+                      {changedTools.has(t.name) && <p className="ws-small"><Tag tone="wait">Changed on the server</Tag> Check what it does now before allowing it.</p>}
+                    </div>
+                    <div className="ws-seg" role="group" aria-label={`Rule for ${t.name}`}>
+                      {(['Allow', 'Ask', 'Block'] as const).map((option) => (
+                        <button key={option} type="button" data-tone={option === 'Allow' ? 'ok' : option === 'Ask' ? 'wait' : 'deny'} aria-pressed={value === option}
+                          disabled={savingPolicy || !endpointReady || !toolsReady || (option === 'Allow' && forced)}
+                          onClick={() => void updateToolPolicy(t.name, option === 'Block' ? { enabled: false } : { enabled: true, requireApproval: option === 'Ask' })}>{option}</button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </details>
+        ))}
+      </section>
     </div>
   );
 }

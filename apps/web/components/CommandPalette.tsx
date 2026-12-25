@@ -3,12 +3,12 @@
 import {
   Activity,
   Blocks,
-  Compass,
+  Play,
+  Plug,
   Copy,
   LayoutDashboard,
   Moon,
   Search,
-  Server,
   Settings,
   ShieldCheck,
   Sun,
@@ -55,13 +55,13 @@ export function CommandPalette({ open, onClose, endpointUrl }: CommandPalettePro
   if (!open) return null;
 
   const actions = [
-    { id: 'nav-overview', label: 'Go to Overview', group: 'Navigate', icon: LayoutDashboard, run: () => router.push('/overview') },
-    { id: 'nav-integrations', label: 'Go to Integrations', group: 'Navigate', icon: Blocks, run: () => router.push('/integrations') },
-    { id: 'nav-mcp', label: 'Go to MCP Server', group: 'Navigate', icon: Server, run: () => router.push('/mcp') },
-    { id: 'nav-explorer', label: 'Go to Tool Explorer', group: 'Navigate', icon: Compass, run: () => router.push('/explorer') },
+    { id: 'nav-overview', label: 'Go to Home', group: 'Navigate', icon: LayoutDashboard, run: () => router.push('/overview') },
     { id: 'nav-approvals', label: 'Go to Approvals', group: 'Navigate', icon: ShieldCheck, run: () => router.push('/approvals') },
-    { id: 'nav-workflows', label: 'Go to Workflows', group: 'Navigate', icon: Workflow, run: () => router.push('/workflows') },
-    { id: 'nav-activity', label: 'Go to Activity Log', group: 'Navigate', icon: Activity, run: () => router.push('/activity') },
+    { id: 'nav-mcp', label: 'Go to AI clients', group: 'Navigate', icon: Plug, run: () => router.push('/mcp') },
+    { id: 'nav-integrations', label: 'Go to Apps', group: 'Navigate', icon: Blocks, run: () => router.push('/integrations') },
+    { id: 'nav-workflows', label: 'Go to Automations', group: 'Navigate', icon: Workflow, run: () => router.push('/workflows') },
+    { id: 'nav-explorer', label: 'Go to Try a tool', group: 'Navigate', icon: Play, run: () => router.push('/explorer') },
+    { id: 'nav-activity', label: 'Go to Activity', group: 'Navigate', icon: Activity, run: () => router.push('/activity') },
     { id: 'nav-settings', label: 'Go to Settings', group: 'Navigate', icon: Settings, run: () => router.push('/settings') },
     {
       id: 'act-theme',

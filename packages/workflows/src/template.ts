@@ -1,4 +1,4 @@
-import { AppError } from '@actionbridge/shared';
+import { AppError, HTTP_STEP_URL } from '@actionbridge/shared';
 
 const blockedKeys = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -26,6 +26,21 @@ export function getByPath(root: unknown, rawPath: string): unknown {
 
 const EXACT_PLACEHOLDER_RE = /^\{\{\s*([A-Za-z0-9_.\[\]-]+)\s*\}\}$/;
 const INLINE_PLACEHOLDER_RE = /\{\{\s*([A-Za-z0-9_.\[\]-]+)\s*\}\}/g;
+
+/**
+ * Variables may fill in the path and query of a URL, never the host, and each value
+ * is encoded so event data cannot change which endpoint is called.
+ */
+export function resolveUrlTemplate(template: string, context: Record<string, unknown>): string {
+  const invalid = (safeMessage: string) => new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage });
+  if (!HTTP_STEP_URL.test(template)) throw invalid('An HTTP step needs a fixed https:// host before any variables.');
+  return template.replace(INLINE_PLACEHOLDER_RE, (_full, expr: string) => {
+    const value = getByPath(context, expr);
+    const text = value === null || value === undefined ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+    if (text === '.' || text === '..') throw invalid('A value in the URL would change its path.');
+    return encodeURIComponent(text);
+  });
+}
 
 export function resolveTemplateValue(
   template: unknown,

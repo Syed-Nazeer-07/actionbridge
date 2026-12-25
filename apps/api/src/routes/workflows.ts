@@ -2,11 +2,12 @@ import { and, desc, eq, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { workflows, workflowRuns, workflowStepRuns } from '@actionbridge/db';
-import { AppError, PROVIDER_IDS, redactString, redactSecrets } from '@actionbridge/shared';
+import { AppError, HTTP_STEP_METHODS, HTTP_STEP_URL, PROVIDER_IDS, redactString, redactSecrets } from '@actionbridge/shared';
 import {
   computeNextRunAt,
   evaluateConditions,
   resolveTemplateValue,
+  resolveUrlTemplate,
   isValidCronExpression,
   MISSED_SCHEDULE_POLICIES,
   WORKFLOW_TEMPLATES,
@@ -14,6 +15,7 @@ import {
 import { getAllowedOrigins, requireSession, verifyCsrfRequest } from '../auth.js';
 import type { ApiContext } from '../context.js';
 import { validateWebhookSource } from '../webhook-source.js';
+import { hookSettings, publicWorkflow } from '../incoming-webhooks.js';
 
 const conditionRuleSchema = z.object({
   path: z.string().min(1),
@@ -31,6 +33,17 @@ const workflowStepSchema = z.discriminatedUnion('type', [
     allowAutomatedWrite: z.boolean().optional(),
     requireRunApproval: z.boolean().optional(),
     inputMapping: z.record(z.string(), z.unknown()).default({}),
+  }),
+  z.object({
+    id: z.string().min(1).max(64),
+    name: z.string().min(1).max(120),
+    type: z.literal('http'),
+    method: z.enum(HTTP_STEP_METHODS),
+    url: z.string().max(2000).regex(HTTP_STEP_URL, 'Start the URL with https:// and a fixed host.'),
+    body: z.unknown().optional(),
+    useKey: z.boolean().optional(),
+    allowAutomatedWrite: z.boolean().optional(),
+    requireRunApproval: z.boolean().optional(),
   }),
   z.object({
     id: z.string().min(1).max(64),
@@ -53,7 +66,7 @@ const createWorkflowSchema = z.object({
   description: z.string().max(1000).default(''),
   enabled: z.boolean().default(true),
   paused: z.boolean().default(false),
-  triggerType: z.enum(['manual', 'schedule', 'webhook_github', 'webhook_slack']),
+  triggerType: z.enum(['manual', 'schedule', 'webhook_github', 'webhook_slack', 'webhook_incoming']),
   triggerConfig: z.record(z.string(), z.unknown()).default({}),
   steps: z.array(workflowStepSchema).min(1).max(20),
   retryPolicy: z
@@ -72,7 +85,7 @@ const updateWorkflowSchema = z.object({
   description: z.string().max(1000).optional(),
   enabled: z.boolean().optional(),
   paused: z.boolean().optional(),
-  triggerType: z.enum(['manual', 'schedule', 'webhook_github', 'webhook_slack']).optional(),
+  triggerType: z.enum(['manual', 'schedule', 'webhook_github', 'webhook_slack', 'webhook_incoming']).optional(),
   triggerConfig: z.record(z.string(), z.unknown()).optional(),
   steps: z.array(workflowStepSchema).min(1).max(20).optional(),
   retryPolicy: z.object({
@@ -89,6 +102,17 @@ function validateSteps(steps: z.infer<typeof workflowStepSchema>[], ctx: ApiCont
       throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Workflow step IDs must be unique, safe identifiers.' });
     }
     seen.add(step.id);
+    if (step.type === 'http') {
+      const write = step.method !== 'GET';
+      const modes = Number(step.allowAutomatedWrite === true) + Number(step.requireRunApproval === true);
+      if (write ? modes > 1 || (!preview && modes === 0) : step.requireRunApproval === true) {
+        throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'An HTTP step that sends data needs exactly one explicit mode: automated write or approval on every run.'});
+      }
+      if (JSON.stringify(step.body ?? null).length > 20_000) {
+        throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'The HTTP body is too large.'});
+      }
+      continue;
+    }
     if (step.type !== 'action') continue;
     const tool = ctx.registry.getTool(step.toolName);
     if (!tool || tool.provider !== step.provider) {
@@ -160,11 +184,22 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
         }
         continue;
       }
-      const template = step.type === 'action' ? step.inputMapping : step.outputTemplate;
+      const template = step.type === 'action' ? step.inputMapping : step.type === 'http' ? { url: step.url, body: step.body } : step.outputTemplate;
       if ((JSON.stringify(template).match(/\{\{/g) ?? []).length > 100) throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: 'Preview supports at most 100 variable references per step.' });
       const mapped = resolveTemplateValue(template, context);
       checkSize(mapped);
-      if (step.type === 'action') {
+      if (step.type === 'http') {
+        if (step.method === 'GET' && Object.hasOwn(parsed.data.fixtures, step.id)) {
+          const sample = parsed.data.fixtures[step.id];
+          outputs[step.id] = { data: sample };
+          checkSize(outputs);
+          results.push({ id: step.id, name: step.name, status: 'sample_read', detail: redactSecrets(sample) });
+          continue;
+        }
+        const request = { method: step.method, url: resolveUrlTemplate(step.url, context), ...(step.method !== 'GET' && step.body !== undefined ? { body: resolveTemplateValue(step.body, context) } : {}) };
+        results.push({ id: step.id, name: step.name, status: 'action_not_executed', detail: redactSecrets(request) });
+        stopped = true;
+      } else if (step.type === 'action') {
         const tool = ctx.registry.getTool(step.toolName)!;
         const input = tool.inputSchema.safeParse(mapped);
         if (input.success && tool.actionType === 'read' && Object.hasOwn(parsed.data.fixtures, step.id)) {
@@ -197,7 +232,7 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
       .from(workflows)
       .where(eq(workflows.userId, auth.user.id))
       .orderBy(desc(workflows.updatedAt));
-    return reply.send({ workflows: rows });
+    return reply.send({ workflows: rows.map(publicWorkflow) });
   });
 
   app.post('/api/workflows', async (request, reply) => {
@@ -232,14 +267,14 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
         enabled: parsed.data.enabled,
         paused: parsed.data.paused,
         triggerType: parsed.data.triggerType,
-        triggerConfig: parsed.data.triggerConfig,
+        triggerConfig: hookSettings(parsed.data.triggerConfig),
         steps: parsed.data.steps,
         retryPolicy: parsed.data.retryPolicy,
         nextRunAt,
       })
       .returning();
 
-    return reply.code(201).send({ workflow: created });
+    return reply.code(201).send({ workflow: publicWorkflow(created!) });
   });
 
   app.patch('/api/workflows/:id', async (request, reply) => {
@@ -294,8 +329,9 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
         ...(parsed.data.enabled !== undefined ? { enabled: parsed.data.enabled } : {}),
         ...(parsed.data.paused !== undefined ? { paused: parsed.data.paused } : {}),
         ...(parsed.data.triggerType !== undefined ? { triggerType: parsed.data.triggerType } : {}),
-        ...(parsed.data.triggerConfig !== undefined
-          ? { triggerConfig: parsed.data.triggerConfig }
+        // Changing the trigger type drops the old incoming address.
+        ...(parsed.data.triggerConfig !== undefined || parsed.data.triggerType !== undefined
+          ? { triggerConfig: hookSettings(nextTriggerConfig, nextTriggerType === 'webhook_incoming' ? existing : undefined) }
           : {}),
         ...(parsed.data.steps !== undefined ? { steps: parsed.data.steps } : {}),
         ...(parsed.data.retryPolicy !== undefined ? { retryPolicy: parsed.data.retryPolicy } : {}),
@@ -305,7 +341,7 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
       .where(and(eq(workflows.id, id), eq(workflows.userId, auth.user.id)))
       .returning();
 
-    return reply.send({ workflow: updated });
+    return reply.send({ workflow: publicWorkflow(updated!) });
   });
 
   app.delete('/api/workflows/:id', async (request, reply) => {

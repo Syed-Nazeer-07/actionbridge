@@ -1,0 +1,101 @@
+/* The one source of colour and type. Surfaces are black and white, and
+   .ab-invert flips one panel against the theme. Colour sits on top: a green to
+   lime signal for identity, and green/amber/red for decisions, plus each app's
+   own colour. There is deliberately no blue. */
+
+@theme inline {
+  --font-sans: var(--font-geist), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Consolas, monospace;
+  --font-display: var(--font-bricolage), var(--font-geist), ui-sans-serif, system-ui, sans-serif;
+}
+
+/* The workspace was written with indigo and sky utilities, which are blue. They
+   are remapped to green and teal so no screen needs every class renamed. */
+@theme {
+  /* Status text sits on tinted badges; keep it AA. */
+  --color-emerald-700: #05603f;
+
+  --color-indigo-50: #ecfdf5;
+  --color-indigo-100: #d1fae5;
+  --color-indigo-200: #a7f3d0;
+  --color-indigo-300: #6ee7b7;
+  --color-indigo-400: #34d399;
+  --color-indigo-500: #10b981;
+  --color-indigo-600: #047857;
+  --color-indigo-700: #05603f;
+  --color-indigo-800: #065f46;
+  --color-indigo-900: #064e3b;
+  --color-indigo-950: #022c22;
+
+  --color-sky-50: #f0fdfa;
+  --color-sky-100: #ccfbf1;
+  --color-sky-200: #99f6e4;
+  --color-sky-300: #5eead4;
+  --color-sky-400: #2dd4bf;
+  --color-sky-500: #14b8a6;
+  --color-sky-600: #0d9488;
+  --color-sky-700: #0f766e;
+  --color-sky-800: #115e59;
+  --color-sky-900: #134e4a;
+  --color-sky-950: #042f2e;
+}
+
+:root {
+  --ab-a: #19e68c;
+  --ab-a2: #c8ff3d;
+  --ab-ink: #03190d;
+  --ab-fill: linear-gradient(100deg, var(--ab-a), var(--ab-a2));
+}
+
+:root,
+.dark .ab-invert {
+  color-scheme: light;
+  --ab-canvas: #ffffff;
+  --ab-band: #f5f6f4;
+  --ab-surface: #ffffff;
+  --ab-surface-muted: #eff1ee;
+  --ab-border: #e3e6e2;
+  --ab-border-strong: #cdd2cc;
+  --ab-text: #0b0d0c;
+  --ab-muted-text: #535b56;
+  --ab-accent: #067a48;
+  --ab-brand: #067a48;
+  --ab-brand-ink: #ffffff;
+  --ab-ok: #05653c;
+  --ab-ok-ink: #ffffff;
+  --ab-wait: #835200;
+  --ab-deny: #b91f15;
+  --ab-shadow: none;
+}
+
+.dark,
+.ab-invert {
+  color-scheme: dark;
+  --ab-canvas: #08090a;
+  --ab-band: #0e1012;
+  --ab-surface: #131619;
+  --ab-surface-muted: #1a1e22;
+  --ab-border: #23282d;
+  --ab-border-strong: #343b42;
+  --ab-text: #f4f6f5;
+  --ab-muted-text: #98a19d;
+  --ab-accent: #19e68c;
+  --ab-brand: #19e68c;
+  --ab-brand-ink: #03190d;
+  --ab-ok: #19c97a;
+  --ab-ok-ink: #03190d;
+  --ab-wait: #ffab1a;
+  --ab-deny: #ff6a5f;
+}
+
+.ab-invert {
+  background: var(--ab-canvas);
+  color: var(--ab-text);
+}
+
+/* Solid action buttons in the workspace carry the signal gradient. */
+.ab-workspace :where(button, a).bg-indigo-600,
+.ab-workspace :where(button, a).bg-indigo-600:hover {
+  background: var(--ab-fill);
+  color: var(--ab-ink);
+}

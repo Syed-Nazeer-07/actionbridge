@@ -86,6 +86,8 @@ export interface ToolDefinition<TInput extends z.ZodType = z.ZodType, TOutput = 
   requiresApprovalByDefault: boolean;
   idempotent: boolean;
   inputSchema: TInput;
+  /** Set when the schema comes from a remote server rather than from `inputSchema`. */
+  inputJsonSchema?: Record<string, unknown>;
   summarizeAction: (input: z.infer<TInput>) => string;
   execute: (input: z.infer<TInput>, ctx: ToolExecutionContext) => Promise<TOutput>;
 }

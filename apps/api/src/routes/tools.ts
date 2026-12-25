@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { mcpEndpoints, providerConnections, toolPolicies } from '@actionbridge/db';
+import { registryFor } from '@actionbridge/mcp-server/custom-servers';
 import { hasRequiredScopes } from '@actionbridge/providers';
 import { AppError } from '@actionbridge/shared';
 import { getAllowedOrigins, requireSession, verifyCsrfRequest } from '../auth.js';
@@ -35,9 +36,10 @@ export async function registerToolRoutes(app: FastifyInstance, ctx: ApiContext) 
     const connByProvider = new Map(connections.map((c) => [c.provider, c]));
     const policyByTool = new Map(policies.map((p) => [p.toolName, p]));
 
-    const catalog = ctx.registry.listCatalog().map((item) => {
+    const registry = await registryFor(ctx.db, ctx.registry, auth.user.id);
+    const catalog = registry.listCatalog().map((item) => {
       const conn = connByProvider.get(item.provider);
-      const toolDef = ctx.registry.getTool(item.name)!;
+      const toolDef = registry.getTool(item.name)!;
       const scopeCheck =
         conn && conn.status === 'connected'
           ? hasRequiredScopes(toolDef, conn.scopes ?? [])

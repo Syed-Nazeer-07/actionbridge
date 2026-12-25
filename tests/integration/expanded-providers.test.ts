@@ -5,11 +5,11 @@ import { createDefaultProviderRegistry, DRIVE_FILE_SCOPE } from '@actionbridge/p
 import { createTestServer, registerTestUser } from './helpers.js';
 
 describe('Expanded integration catalog', () => {
-  it('registers 16 providers and 65 actions with immutable shared schema metadata', () => {
+  it('registers 17 providers and 70 actions with immutable shared schema metadata', () => {
     const registry = createDefaultProviderRegistry();
-    expect(registry.listProviders()).toHaveLength(16);
-    expect(registry.listCatalog()).toHaveLength(65);
-    for (const [provider, count] of [['discord', 4], ['todoist', 5], ['google-drive', 7]] as const) {
+    expect(registry.listProviders()).toHaveLength(17);
+    expect(registry.listCatalog()).toHaveLength(70);
+    for (const [provider, count] of [['discord', 4], ['todoist', 5], ['google-drive', 9]] as const) {
       const tools = registry.listCatalog(provider);
       expect(tools).toHaveLength(count);
       expect(tools.every(tool => tool.actionType === 'read' || tool.requiresApprovalByDefault)).toBe(true);
@@ -112,7 +112,7 @@ describe('Expanded integration catalog', () => {
       const responseText=await response.text();
       for(const token of [discordToken,todoistToken,driveToken,'drive-refresh','encryptedAccessToken']) expect(responseText).not.toContain(token);
       const integrations=JSON.parse(responseText).integrations;
-      expect(integrations).toHaveLength(16);
+      expect(integrations).toHaveLength(17);
       expect(integrations.filter((item:any)=>item.connection.status==='connected')).toHaveLength(3);
       const otherData=await (await request('/api/integrations','GET',undefined,other)).json() as {integrations:{connection:{status:string}}[]};
       expect(otherData.integrations.every(item=>item.connection.status!=='connected')).toBe(true);

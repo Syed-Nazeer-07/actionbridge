@@ -18,6 +18,10 @@
       "types": "./dist/oauth-provider.d.ts",
       "import": "./dist/oauth-provider.js"
     },
+    "./custom-servers": {
+      "types": "./dist/custom-servers.d.ts",
+      "import": "./dist/custom-servers.js"
+    },
     "./mcp-handler": {
       "types": "./dist/mcp-handler.d.ts",
       "import": "./dist/mcp-handler.js"
@@ -31,6 +35,7 @@
     "@actionbridge/db": "1.0.0",
     "@actionbridge/providers": "1.0.0",
     "@actionbridge/shared": "1.0.0",
+    "@modelcontextprotocol/client": "2.4.0",
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.4.0",
     "zod": "^4.6.0"
