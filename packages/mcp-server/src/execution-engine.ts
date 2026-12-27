@@ -81,6 +81,12 @@ function summarizeForLog(value: unknown, maxBytes = 8192): Record<string, unknow
   }
 }
 
+// What a person approves. Secrets are hidden, but unlike a log entry it is never cut short:
+// the approval covers every byte of the arguments, so all of them must be reviewable.
+function previewForApproval(args: Record<string, unknown>): Record<string, unknown> {
+  return redactSecrets(args);
+}
+
 export class ToolExecutionEngine {
   private readonly db: AppDatabase;
   private readonly registry: ProviderRegistry;
@@ -131,7 +137,7 @@ export class ToolExecutionEngine {
     const args = parsed.data as Record<string,unknown>;
     return {
       argumentsHash:hashArguments({toolName:tool.name,provider:tool.provider,arguments:args}),
-      preview:summarizeForLog(args),
+      preview:previewForApproval(args),
       summary:redactString(tool.summarizeAction(args)).slice(0,500),
     };
   }
@@ -506,7 +512,7 @@ export class ToolExecutionEngine {
               toolName: tool.name,
               riskLevel: tool.actionType,
               argumentsHash: argsHash,
-              argumentsPreview: summarizeForLog(validatedArgs),
+              argumentsPreview: previewForApproval(validatedArgs),
               summary,
               status: 'pending',
               requestedBySource: params.source,
