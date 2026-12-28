@@ -4,9 +4,9 @@
 
 # ActionBridge
 
-**Control which actions an AI client can take across your apps.**
+**One MCP endpoint for your apps, with approval rules for each action.**
 
-Let Claude Code, Cursor or VS Code list your GitHub repositories and ask before creating one.
+Let Claude Code, Cursor or VS Code search GitHub issues and ask before opening a new one.
 
 [![CI](https://github.com/Syed-Nazeer-07/actionbridge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Syed-Nazeer-07/actionbridge/actions/workflows/ci.yml)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
