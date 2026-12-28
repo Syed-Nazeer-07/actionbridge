@@ -18,7 +18,7 @@ import { Streams } from '@/components/landing/Streams';
 import { ActionBridgeLogo } from '@/components/ProviderIcon';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { ACTION_COUNT, PROVIDERS } from '@/lib/provider-directory';
-import { apiFetch, rememberSignIn, prefetchWorkspaceRoute, sessionIdentityPath, type VerifiedWorkspaceUser } from '@/lib/api';
+import { apiFetch, currentSessionBinding, rememberSignIn, prefetchWorkspaceRoute, sessionIdentityPath, type VerifiedWorkspaceUser } from '@/lib/api';
 
 const REPOSITORY = 'https://github.com/Syed-Nazeer-07/actionbridge';
 const COMMAND = `claude mcp add --transport http actionbridge ${URL_PLACEHOLDER}`;
@@ -46,12 +46,14 @@ export default function HomePage() {
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
+    const binding = currentSessionBinding();
     // A successful /me response already verifies the current session. Hand it
     // off to the dashboard just like a successful credentials sign-in.
     apiFetch<{ user: VerifiedWorkspaceUser; csrfToken: string }>(sessionIdentityPath, {
-      cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
+      // Use the API client's read timeout so a sleeping host can finish starting.
+      cache: 'no-store', signal: controller.signal,
     }).then(result => {
-      if (!active || controller.signal.aborted) return;
+      if (!active || controller.signal.aborted || binding !== currentSessionBinding()) return;
       rememberSignIn(result);
       prefetchWorkspaceRoute('/overview');
       router.replace('/overview');
