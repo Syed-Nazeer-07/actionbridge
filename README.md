@@ -4,9 +4,9 @@
 
 # ActionBridge
 
-**One MCP endpoint for all your tools. You approve what matters.**
+**Control which actions an AI client can take across your apps.**
 
-Connect Claude Code, Cursor or VS Code to your apps. Reads go straight through; writes wait for you.
+Let Claude Code, Cursor or VS Code list your GitHub repositories and ask before creating one.
 
 [![CI](https://github.com/Syed-Nazeer-07/actionbridge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Syed-Nazeer-07/actionbridge/actions/workflows/ci.yml)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
@@ -14,18 +14,17 @@ Connect Claude Code, Cursor or VS Code to your apps. Reads go straight through; 
 ![Node.js](https://img.shields.io/badge/Node.js-24-5FA04E?logo=nodedotjs&logoColor=white)
 ![MCP](https://img.shields.io/badge/MCP-Streamable_HTTP-19E68C)
 
-[**Live app**](https://actionbridge-app.vercel.app) · [Quick start](#quick-start) · [Documentation](#documentation)
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/landing-dark.png">
-  <img src="docs/images/landing-light.png" alt="ActionBridge landing page with a request waiting for approval" width="900">
-</picture>
+[**Try the interactive demo**](https://actionbridge-app.vercel.app) · [Quick start](#quick-start) · [Documentation](#documentation)
 
 </div>
 
-## Why
+## Try an approval without connecting an account
 
-AI clients are useful when they can act, and risky when they can act unchecked. ActionBridge sits between them and your apps: your credentials stay on the server, each client gets its own revocable token, and anything that changes something can stop and ask you first.
+On the [homepage](https://actionbridge-app.vercel.app), wait for the demo request, inspect its arguments and select **Approve once** or **Deny**. The demo uses sample data and runs in the page. It sends nothing to your accounts.
+
+In a connected workspace, each client uses its own revocable token. You set a rule for each action. When a rule requires approval, the client must retry the same request after you approve it. Changing the arguments requires a fresh approval.
+
+> **Hosted beta** · The API can take about a minute to wake after inactivity. The homepage demo works while it starts. Use a test account for your first integration.
 
 ## Features
 
@@ -81,7 +80,7 @@ sequenceDiagram
 
 ## Connect your AI client
 
-Create an account, connect an app, then create a token on the **AI clients** page. The page fills in your endpoint and token for you.
+Create an account, connect an app, then create a token on the **AI clients** page. Start with a test repository. Set the rule for creating an issue to **Ask** and review the repository, title and body before approving. The **AI clients** page provides the endpoint and token for the examples below.
 
 ```bash
 claude mcp add --transport http actionbridge <YOUR_ENDPOINT>/mcp \
@@ -219,9 +218,6 @@ docs/           Guides
 | [Database](docs/DATABASE_SCHEMA.md) | Tables and migrations |
 | [Security](docs/SECURITY.md) | Controls and limitations |
 | [Testing](docs/TESTING.md) | What is covered |
-
-> [!NOTE]
-> ActionBridge is in early beta on free hosting. The first request after a quiet period can take about a minute.
 
 ## Author
 
