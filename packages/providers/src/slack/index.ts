@@ -56,16 +56,18 @@ async function callSlackApi<T extends SlackApiPayload>(
     }
   }
 
+  const method = options.method ?? 'GET';
   const res = await requestProviderJson<T>({
     provider: 'slack',
     url: url.toString(),
-    method: options.method ?? 'GET',
+    method,
     headers: {
       Authorization: `Bearer ${token}`,
     },
     body: options.body,
-    idempotentRequest: (options.method ?? 'GET') === 'GET',
+    idempotentRequest: method === 'GET',
     fetchImpl: options.fetchImpl,
+    ...(method !== 'GET' ? { maxRetries: 0 } : {}),
   });
 
   if (!res.data.ok) {
@@ -344,8 +346,14 @@ export class SlackAdapter implements ProviderAdapter {
       this.listConversationsTool(),
       this.getConversationInfoTool(),
       this.readMessagesTool(),
+      this.readThreadTool(),
       this.searchMessagesTool(),
+      this.listUsersTool(),
+      this.getPermalinkTool(),
       this.sendMessageTool(),
+      this.addReactionTool(),
+      this.updateMessageTool(),
+      this.setChannelTopicTool(),
     ];
   }
 
@@ -639,6 +647,221 @@ export class SlackAdapter implements ProviderAdapter {
           channelId: data.channel ?? input.channelId,
           ts: data.ts ?? null,
           text: data.message?.text ?? input.text,
+        };
+      },
+    });
+  }
+
+  private readThreadTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'slack_read_thread',
+      title: 'Read Slack Thread Replies',
+      description: 'Read replies in a Slack thread identified by channelId and parent message ts.',
+      provider: 'slack',
+      actionType: 'read',
+      requiredScopes: [SLACK_SCOPE_CHANNELS_HISTORY],
+      acceptedScopeGroups: [[SLACK_SCOPE_CHANNELS_HISTORY], [SLACK_SCOPE_GROUPS_HISTORY]],
+      requiresApprovalByDefault: false,
+      idempotent: true,
+      inputSchema: z.object({
+        channelId: z.string().min(2),
+        threadTs: z.string().min(6),
+        limit: z.number().int().min(1).max(100).default(30),
+      }),
+      summarizeAction: (input) => `Read Slack thread ${input.threadTs} in ${input.channelId}`,
+      execute: async (input, ctx) => {
+        const data = await callSlackApi<
+          SlackApiPayload & {
+            has_more?: boolean;
+            messages?: Array<{ ts?: string; user?: string; bot_id?: string; text?: string; thread_ts?: string }>;
+          }
+        >('conversations.replies', ctx.credentials.accessToken, {
+          method: 'GET',
+          params: {
+            channel: input.channelId,
+            ts: input.threadTs,
+            limit: String(input.limit),
+          },
+          fetchImpl: ctx.fetchImpl,
+        });
+        return {
+          channelId: input.channelId,
+          threadTs: input.threadTs,
+          hasMore: Boolean(data.has_more),
+          messages: (data.messages ?? []).map((m) => ({
+            ts: m.ts ?? null,
+            user: m.user ?? m.bot_id ?? null,
+            text: m.text ?? '',
+          })),
+        };
+      },
+    });
+  }
+
+  private listUsersTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'slack_list_users',
+      title: 'List Slack Workspace Members',
+      description: 'List Slack workspace members (ID, handle and display name; never includes private tokens).',
+      provider: 'slack',
+      actionType: 'read',
+      requiredScopes: [SLACK_SCOPE_CHANNELS_READ],
+      requiresApprovalByDefault: false,
+      idempotent: true,
+      inputSchema: z.object({ limit: z.number().int().min(1).max(100).default(50) }),
+      summarizeAction: () => 'List Slack workspace members',
+      execute: async (input, ctx) => {
+        const data = await callSlackApi<
+          SlackApiPayload & {
+            members?: Array<{ id?: string; name?: string; real_name?: string; deleted?: boolean; is_bot?: boolean }>;
+          }
+        >('users.list', ctx.credentials.accessToken, {
+          method: 'GET',
+          params: { limit: String(input.limit) },
+          fetchImpl: ctx.fetchImpl,
+        });
+        return {
+          members: (data.members ?? []).map((m) => ({
+            id: m.id ?? null,
+            name: m.name ?? null,
+            realName: m.real_name ?? null,
+            deleted: Boolean(m.deleted),
+            isBot: Boolean(m.is_bot),
+          })),
+        };
+      },
+    });
+  }
+
+  private getPermalinkTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'slack_get_permalink',
+      title: 'Get Slack Message Permalink',
+      description: 'Retrieve the official Slack permalink URL for a specific channel message.',
+      provider: 'slack',
+      actionType: 'read',
+      requiredScopes: [SLACK_SCOPE_CHANNELS_HISTORY],
+      acceptedScopeGroups: [[SLACK_SCOPE_CHANNELS_HISTORY], [SLACK_SCOPE_GROUPS_HISTORY], [SLACK_SCOPE_CHANNELS_READ]],
+      requiresApprovalByDefault: false,
+      idempotent: true,
+      inputSchema: z.object({
+        channelId: z.string().min(2),
+        messageTs: z.string().min(6),
+      }),
+      summarizeAction: (input) => `Get Slack permalink for ${input.messageTs} in ${input.channelId}`,
+      execute: async (input, ctx) => {
+        const data = await callSlackApi<SlackApiPayload & { channel?: string; permalink?: string }>(
+          'chat.getPermalink',
+          ctx.credentials.accessToken,
+          {
+            method: 'GET',
+            params: { channel: input.channelId, message_ts: input.messageTs },
+            fetchImpl: ctx.fetchImpl,
+          }
+        );
+        return {
+          channelId: data.channel ?? input.channelId,
+          messageTs: input.messageTs,
+          permalink: data.permalink ?? null,
+        };
+      },
+    });
+  }
+
+  private addReactionTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'slack_add_reaction',
+      title: 'Add Slack Reaction',
+      description: 'Add an emoji reaction to a Slack message (requires approval).',
+      provider: 'slack',
+      actionType: 'write',
+      requiredScopes: [SLACK_SCOPE_CHAT_WRITE],
+      requiresApprovalByDefault: true,
+      idempotent: true,
+      inputSchema: z.object({
+        channelId: z.string().min(2),
+        messageTs: z.string().min(6),
+        emoji: z.string().trim().min(1).max(64).regex(/^[a-zA-Z0-9_+-]+$/),
+      }),
+      summarizeAction: (input) => `React :${input.emoji}: on Slack message ${input.messageTs} in ${input.channelId}`,
+      execute: async (input, ctx) => {
+        await callSlackApi('reactions.add', ctx.credentials.accessToken, {
+          method: 'POST',
+          body: {
+            channel: input.channelId,
+            timestamp: input.messageTs,
+            name: input.emoji,
+          },
+          fetchImpl: ctx.fetchImpl,
+        });
+        return { ok: true, channelId: input.channelId, messageTs: input.messageTs, emoji: input.emoji };
+      },
+    });
+  }
+
+  private updateMessageTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'slack_update_message',
+      title: 'Update Slack Message',
+      description: 'Edit text of an existing Slack message posted by the connected app/user (requires approval).',
+      provider: 'slack',
+      actionType: 'write',
+      requiredScopes: [SLACK_SCOPE_CHAT_WRITE],
+      requiresApprovalByDefault: true,
+      idempotent: true,
+      inputSchema: z.object({
+        channelId: z.string().min(2),
+        messageTs: z.string().min(6),
+        text: z.string().min(1).max(4000),
+      }),
+      summarizeAction: (input) => `Update Slack message ${input.messageTs} in ${input.channelId}`,
+      execute: async (input, ctx) => {
+        const data = await callSlackApi<SlackApiPayload & { channel?: string; ts?: string; text?: string }>(
+          'chat.update',
+          ctx.credentials.accessToken,
+          {
+            method: 'POST',
+            body: { channel: input.channelId, ts: input.messageTs, text: input.text },
+            fetchImpl: ctx.fetchImpl,
+          }
+        );
+        return {
+          channelId: data.channel ?? input.channelId,
+          ts: data.ts ?? input.messageTs,
+          text: data.text ?? input.text,
+        };
+      },
+    });
+  }
+
+  private setChannelTopicTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'slack_set_channel_topic',
+      title: 'Set Slack Channel Topic',
+      description: 'Update the topic of an authorized Slack channel (requires approval).',
+      provider: 'slack',
+      actionType: 'write',
+      requiredScopes: [SLACK_SCOPE_CHAT_WRITE],
+      requiresApprovalByDefault: true,
+      idempotent: true,
+      inputSchema: z.object({
+        channelId: z.string().min(2),
+        topic: z.string().max(250),
+      }),
+      summarizeAction: (input) => `Set topic on Slack channel ${input.channelId}`,
+      execute: async (input, ctx) => {
+        const data = await callSlackApi<SlackApiPayload & { topic?: string }>(
+          'conversations.setTopic',
+          ctx.credentials.accessToken,
+          {
+            method: 'POST',
+            body: { channel: input.channelId, topic: input.topic },
+            fetchImpl: ctx.fetchImpl,
+          }
+        );
+        return {
+          channelId: input.channelId,
+          topic: data.topic ?? input.topic,
         };
       },
     });

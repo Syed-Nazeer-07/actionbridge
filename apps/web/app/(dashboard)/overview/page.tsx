@@ -1,9 +1,9 @@
 'use client';
 
-import { ArrowRight, Check, Copy, RefreshCcw } from 'lucide-react';
+import { Activity, ArrowRight, Blocks, Check, Copy, KeyRound, Plug, RefreshCcw, ShieldCheck, Workflow } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppIcon, PageHeader, Tag, actionLabel, ago, type Tone } from '@/components/app/ui';
+import { AppIcon, EmptyState, PageHeader, ServiceStatusItem, StatCard, Tag, actionLabel, ago, type Tone } from '@/components/app/ui';
 import { useVerifiedWorkspaceUser, useWorkspaceRuntime, useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
 import { useToast } from '@/components/ToastProvider';
 import { apiFetch, recentExecutionsPath } from '@/lib/api';
@@ -29,16 +29,26 @@ interface ActivityLog {
 
 interface OverviewSnapshot {
   automation?: string;
-  usage?: { attempts: number; successes: number; activeDays: number };
+  worker?: {
+    status: string;
+    ok: boolean;
+    lastHeartbeatAt?: string | null;
+    heartbeatAgeMs?: number | null;
+    restarts?: number;
+  };
+  overdueSchedules?: number;
+  usage?: { attempts: number; successes: number; activeDays: number; avgDurationMs?: number | null };
   backlog?: { queued: number; review: number; oldest: string | null };
   firstReadSeconds?: number | null;
   repeatedWorkflows7d?: number;
   firstRead?: string | null;
   integrations: IntegrationItem[];
   activeTokens: number;
+  connectedClients?: number;
+  expiringTokensCount?: number;
   workflows: { active: number; total: number };
   // Absent from an API that has not been redeployed yet.
-  clients?: Array<{ name: string; lastUsedAt: string | null }>;
+  clients?: Array<{ id?: string; name: string; lastUsedAt: string | null; expiresAt?: string | null; connected?: boolean; expiringSoon?: boolean }>;
   automations?: Array<{ name: string; triggerType: string; enabled: boolean; paused: boolean; lastRun: { status: string; createdAt: string } | null }>;
 }
 
@@ -67,10 +77,16 @@ const TRIGGERS: Record<string, string> = {
   webhook_incoming: 'When another app calls its web address',
 };
 
+const SOURCE_LABELS: Record<string, string> = {
+  mcp: 'AI client',
+  explorer: 'Try a tool',
+  workflow: 'Automation',
+};
+
 export default function OverviewPage() {
   const { toast } = useToast();
   const user = useVerifiedWorkspaceUser();
-  const { status, health: platformStatus, refresh: refreshStatus } = useWorkspaceRuntime();
+  const { status, health: platformStatus, services, refresh: refreshStatus } = useWorkspaceRuntime();
   const [snapshot, saveSnapshot] = useWorkspaceSnapshot<OverviewSnapshot>('overview');
   const [recent, saveRecent] = useWorkspaceSnapshot<ActivityLog[]>('recent-executions');
   const [overview, setOverview] = useState(snapshot);
@@ -125,6 +141,20 @@ export default function OverviewPage() {
     };
   }, [loadOverview]);
 
+  // Keep the recent execution feed fresh in the background without jarring reloads.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible' || request.current) return;
+      void apiFetch<{ logs: ActivityLog[] }>(recentExecutionsPath)
+        .then((data) => {
+          setLogs(data.logs);
+          saveRecent(data.logs);
+        })
+        .catch(() => undefined);
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [saveRecent]);
+
   const pendingApprovals = status?.pendingApprovals ?? 0;
   useEffect(() => {
     if (!pendingApprovals) { setWaiting([]); return; }
@@ -144,12 +174,14 @@ export default function OverviewPage() {
   const integrations = overview?.integrations ?? [];
   const connected = integrations.filter((item) => item.connection.status === 'connected');
   const activeTokens = overview?.activeTokens ?? 0;
+  const connectedClients = overview?.connectedClients ?? (overview?.clients?.filter((c) => Boolean(c.lastUsedAt)).length ?? 0);
+  const expiringTokensCount = overview?.expiringTokensCount ?? status?.attention?.expiringTokens ?? 0;
   const endpoint = status?.endpoint;
   const firstName = user?.name.split(/\s+/)[0];
 
   const steps = [
     { title: 'Connect an app', href: '/integrations', done: connected.length > 0 },
-    { title: 'Connect your AI client', href: '/mcp', done: activeTokens > 0 },
+    { title: 'Connect your AI client', href: '/mcp', done: connectedClients > 0 },
     { title: 'Make the first call', href: '/explorer', done: Boolean(overview?.firstRead) || logs?.some((log) => log.status === 'success') === true },
   ];
   const doneCount = steps.filter((step) => step.done).length;
@@ -157,6 +189,56 @@ export default function OverviewPage() {
   // Only the last step depends on recent activity, so earlier steps do not wait for it.
   const showSetup = Boolean(overview && nextStep !== -1 && (nextStep < 2 || logs));
   const showBridge = Boolean(overview && (connected.length || activeTokens || pendingApprovals));
+
+  const reviewCount = overview?.backlog?.review ?? status?.attention?.interruptedRuns ?? 0;
+  const overdueCount = overview?.overdueSchedules ?? status?.attention?.overdueSchedules ?? 0;
+  const failedRuns7d = status?.attention?.failedRuns7d ?? 0;
+  const attentionTotal = pendingApprovals + reviewCount + overdueCount + failedRuns7d + expiringTokensCount;
+  const showAttentionPanel = Boolean(overview && (pendingApprovals > 0 || reviewCount > 0 || overdueCount > 0 || expiringTokensCount > 0));
+
+  const attempts = overview?.usage?.attempts ?? 0;
+  const successes = overview?.usage?.successes ?? 0;
+  const successRate = attempts > 0 ? Math.round((successes / attempts) * 100) : null;
+  const avgDurationMs = overview?.usage?.avgDurationMs ?? null;
+  const totalReadyTools = connected.reduce((sum, item) => sum + item.toolsAvailableCount, 0);
+
+  const workerStatus = services?.worker?.status ?? overview?.worker?.status ?? overview?.automation;
+  const workerOk = services?.worker?.ok ?? (workerStatus === 'healthy' || workerStatus === 'local');
+  const serviceList = [
+    {
+      name: 'API',
+      ok: services?.api ? services.api.ok : platformStatus === 'ok',
+      statusLabel: services?.api ? (services.api.ok ? 'Operational' : 'Degraded') : (platformStatus === 'ok' ? 'Operational' : platformStatus === 'degraded' ? 'Degraded' : 'Checking'),
+      tone: (services?.api ? (services.api.ok ? 'ok' : 'deny') : (platformStatus === 'ok' ? 'ok' : platformStatus === 'degraded' ? 'wait' : undefined)) as Tone | undefined,
+      detail: services?.api ? `Gateway uptime ${services.api.uptimeSeconds}s` : 'REST and MCP HTTP gateway',
+    },
+    {
+      name: 'Database',
+      ok: services?.database?.ok ?? (platformStatus === 'ok'),
+      statusLabel: services?.database ? (services.database.ok ? 'Connected' : 'Unavailable') : (platformStatus === 'ok' ? 'Connected' : 'Checking'),
+      tone: (services?.database ? (services.database.ok ? 'ok' : 'deny') : (platformStatus === 'ok' ? 'ok' : undefined)) as Tone | undefined,
+      detail: services?.database ? `${services.database.dialect}${services.database.latencyMs != null ? ` · ${services.database.latencyMs} ms` : ''}` : 'PostgreSQL storage',
+    },
+    {
+      name: 'Queue',
+      ok: services?.queue?.ok ?? (platformStatus === 'ok'),
+      statusLabel: services?.queue ? (services.queue.ok ? 'Connected' : 'Unavailable') : (platformStatus === 'ok' ? 'Connected' : 'Checking'),
+      tone: (services?.queue ? (services.queue.ok ? 'ok' : 'deny') : (platformStatus === 'ok' ? 'ok' : undefined)) as Tone | undefined,
+      detail: services?.queue ? `${services.queue.driver}${services.queue.latencyMs != null ? ` · ${services.queue.latencyMs} ms` : ''}` : 'Workflow job queue',
+    },
+    {
+      name: 'Automation worker',
+      ok: workerOk,
+      statusLabel: workerStatus === 'healthy' ? 'Healthy' : workerStatus === 'local' ? 'Local mode' : workerStatus === 'delayed' ? 'Delayed' : workerStatus === 'offline' ? 'Offline' : 'Checking',
+      tone: (workerStatus === 'healthy' || workerStatus === 'local' ? 'ok' : workerStatus === 'delayed' ? 'wait' : workerStatus === 'offline' ? 'deny' : undefined) as Tone | undefined,
+      detail: workerStatus === 'local'
+        ? 'In-process memory runner'
+        : (overview?.worker?.heartbeatAgeMs ?? services?.worker?.heartbeatAgeMs) != null
+          ? `Heartbeat ${Math.round(((overview?.worker?.heartbeatAgeMs ?? services?.worker?.heartbeatAgeMs) ?? 0) / 1000)}s ago`
+          : 'Background scheduler and dispatcher',
+    },
+  ];
+  const healthyServicesCount = serviceList.filter((s) => s.ok).length;
 
   const copyUrl = async () => {
     if (!endpoint) return;
@@ -171,13 +253,117 @@ export default function OverviewPage() {
   return (
     <div className="ws-page">
       <PageHeader title="Home" intro={pendingApprovals ? `${pendingApprovals} request${pendingApprovals === 1 ? ' is' : 's are'} waiting for you.` : 'Nothing is waiting for you.'}>
-        <button type="button" className="ws-btn" aria-label="Refresh overview" disabled={refreshing} onClick={() => { refreshStatus(); void loadOverview(); }}>
+        <button type="button" className="ws-btn" aria-label="Refresh overview" disabled={refreshing} onClick={() => { refreshStatus(true); void loadOverview(); }}>
           <RefreshCcw size={15} className={refreshing ? 'animate-spin' : ''} aria-hidden="true" />Refresh
         </button>
       </PageHeader>
 
+      <section className="ws-quick-actions" aria-label="Quick actions">
+        <Link href="/integrations" className="ws-btn ws-btn-sm">
+          <Blocks size={14} aria-hidden="true" />Connect app
+        </Link>
+        <Link href="/workflows" className="ws-btn ws-btn-sm">
+          <Workflow size={14} aria-hidden="true" />Create automation
+        </Link>
+        <Link href="/mcp" className="ws-btn ws-btn-sm">
+          <KeyRound size={14} aria-hidden="true" />Generate client token
+        </Link>
+        {endpoint && (
+          <button type="button" className="ws-btn ws-btn-sm" onClick={copyUrl}>
+            <Copy size={14} aria-hidden="true" />Copy endpoint
+          </button>
+        )}
+      </section>
+
       {overviewError && <div role="alert" className="ws-notice" data-tone="deny"><span>{overviewError}</span><button type="button" className="ws-btn ws-btn-sm" onClick={() => void loadOverview()}>Retry</button></div>}
-      {!overview && !overviewError && <div className="ws-card ws-empty" role="status"><p>Loading your workspace…</p></div>}
+      {!overview && !overviewError && (
+        <div className="sr-only" role="status" aria-live="polite" aria-busy="true">
+          Retrieving workspace summary
+        </div>
+      )}
+
+      {overview && (
+        <section className="ws-kpi-grid" aria-label="Workspace overview statistics">
+          <StatCard
+            label="Connected apps"
+            value={`${connected.length} / ${integrations.length}`}
+            hint={
+              connected.length > 0
+                ? `${totalReadyTools} action${totalReadyTools === 1 ? '' : 's'} ready · ${connectedClients > 0 ? `${connectedClients} client${connectedClients === 1 ? '' : 's'} connected` : activeTokens > 0 ? `${activeTokens} token${activeTokens === 1 ? '' : 's'} awaiting client` : '0 clients'}`
+                : 'Connect your first app'
+            }
+            tone={connected.length > 0 ? 'ok' : undefined}
+          />
+          <StatCard
+            label="Needs attention"
+            value={attentionTotal}
+            hint={attentionTotal > 0 ? `${pendingApprovals} waiting · ${reviewCount + overdueCount + failedRuns7d + expiringTokensCount} alert${reviewCount + overdueCount + failedRuns7d + expiringTokensCount === 1 ? '' : 's'}` : 'No pending reviews or alerts'}
+            tone={attentionTotal > 0 ? 'wait' : 'ok'}
+          />
+          <StatCard
+            label="AI activity (month)"
+            value={attempts}
+            hint={attempts > 0 ? `${successRate}% succeeded${avgDurationMs != null ? ` · ${avgDurationMs} ms avg` : ''}` : 'No calls recorded yet'}
+          />
+          <StatCard
+            label="System health"
+            value={`${healthyServicesCount} / 4`}
+            hint={platformStatus === 'ok' ? 'All services operational' : platformStatus === 'degraded' ? 'Service attention needed' : 'Checking platform status'}
+            tone={platformStatus === 'ok' ? 'ok' : platformStatus === 'degraded' ? 'wait' : undefined}
+          />
+        </section>
+      )}
+
+      {showAttentionPanel && (
+        <section className="ws-card ws-pad ws-stack" aria-label="Pending approvals and alerts">
+          <div className="ws-between">
+            <div>
+              <h2>Requires your attention</h2>
+              <p className="ws-small ws-muted">Pending write requests wait for your decision; interrupted or overdue runs need inspection.</p>
+            </div>
+            {pendingApprovals > 0 && (
+              <Link href="/approvals" className="ws-btn ws-btn-pri ws-btn-sm">
+                <ShieldCheck size={14} aria-hidden="true" />Review {pendingApprovals} request{pendingApprovals === 1 ? '' : 's'}
+              </Link>
+            )}
+          </div>
+          {waiting.length > 0 && (
+            <div className="ws-list rounded-[10px] border border-[var(--ab-border)]">
+              {waiting.slice(0, 4).map((item) => (
+                <div key={item.id}>
+                  <div className="ws-grow">
+                    <div className="ws-row !gap-2">
+                      <strong>{item.title}</strong>
+                      {item.app && <Tag>{item.app}</Tag>}
+                      <Tag tone="wait">Waiting</Tag>
+                    </div>
+                    <p className="ws-small ws-muted ws-break mt-0.5">{item.detail}</p>
+                  </div>
+                  <Link href={`/approvals?request=${encodeURIComponent(item.id)}`} className="ws-btn ws-btn-sm">Review</Link>
+                </div>
+              ))}
+            </div>
+          )}
+          {reviewCount > 0 && (
+            <div className="ws-notice" data-tone="wait">
+              <span>{reviewCount} interrupted workflow run{reviewCount === 1 ? '' : 's'} require reconciliation.</span>
+              <Link href="/workflows" className="ws-btn ws-btn-sm">Inspect runs</Link>
+            </div>
+          )}
+          {overdueCount > 0 && (
+            <div className="ws-notice" data-tone="wait">
+              <span>{overdueCount} scheduled automation{overdueCount === 1 ? ' is' : 's are'} overdue.</span>
+              <Link href="/workflows" className="ws-btn ws-btn-sm">Inspect schedules</Link>
+            </div>
+          )}
+          {expiringTokensCount > 0 && (
+            <div className="ws-notice" data-tone="wait">
+              <span>{expiringTokensCount} AI client token{expiringTokensCount === 1 ? ' expires' : 's expire'} within 72 hours.</span>
+              <Link href="/mcp" className="ws-btn ws-btn-sm">Rotate tokens</Link>
+            </div>
+          )}
+        </section>
+      )}
 
       {showSetup && (
         <section className="ws-card ws-pad ws-stack" aria-label="Getting Started Checklist">
@@ -201,7 +387,19 @@ export default function OverviewPage() {
               </div>
             </div>
           )}
-          {nextStep === 1 && <div className="ws-between"><div><h2>Now connect your AI client</h2><p className="ws-muted">Create a token and paste the setup into Claude Code, Cursor or VS Code.</p></div><Link href="/mcp" className="ws-btn ws-btn-pri">Connect a client</Link></div>}
+          {nextStep === 1 && (
+            <div className="ws-between">
+              <div>
+                <h2>{activeTokens > 0 ? 'Finish connecting your AI client' : 'Now connect your AI client'}</h2>
+                <p className="ws-muted">
+                  {activeTokens > 0
+                    ? `${activeTokens} active token${activeTokens === 1 ? ' exists' : 's exist'}, waiting for your AI client's first authenticated call.`
+                    : 'Create a token and paste the setup into Claude Code, Cursor, VS Code, Claude Desktop or Windsurf.'}
+                </p>
+              </div>
+              <Link href="/mcp" className="ws-btn ws-btn-pri">Connect a client</Link>
+            </div>
+          )}
           {nextStep === 2 && <div className="ws-between"><div><h2>Make the first call</h2><p className="ws-muted">Ask your client to list your GitHub repositories, or try a read here. It shows up in Activity.</p></div><Link href="/explorer" className="ws-btn ws-btn-pri">Try a tool</Link></div>}
         </section>
       )}
@@ -211,15 +409,21 @@ export default function OverviewPage() {
           <div>
             <h2>Your AI clients</h2>
             {overview?.clients?.map((client) => (
-              <Link key={client.name} href="/mcp" className="ws-node">
+              <Link key={client.id ?? client.name} href="/mcp" className="ws-node">
                 <span className="ws-avatar" aria-hidden="true">{client.name.charAt(0).toUpperCase()}</span>
-                <span><strong>{client.name}</strong><small>{client.lastUsedAt ? `Last call ${ago(client.lastUsedAt)}` : 'No calls yet'}</small></span>
+                <span>
+                  <strong>{client.name}</strong>
+                  <small>
+                    {client.lastUsedAt ? `Connected · Last call ${ago(client.lastUsedAt)}` : 'Token created · Awaiting first call'}
+                    {client.expiringSoon ? ' · Expiring soon' : ''}
+                  </small>
+                </span>
               </Link>
             ))}
-            {!overview?.clients?.length && <p className="ws-muted ws-small">{activeTokens ? `${activeTokens} active token${activeTokens === 1 ? '' : 's'}` : 'No client connected yet.'}</p>}
+            {!overview?.clients?.length && <p className="ws-muted ws-small">{connectedClients ? `${connectedClients} connected client${connectedClients === 1 ? '' : 's'}` : activeTokens ? `${activeTokens} token${activeTokens === 1 ? '' : 's'} waiting for first call` : 'No client connected yet.'}</p>}
             <Link href="/mcp" className="ws-btn ws-btn-sm mt-1">Add a client</Link>
           </div>
-          <div className="ws-wire" data-live={activeTokens > 0} aria-hidden="true" />
+          <div className="ws-wire" data-live={connectedClients > 0} aria-hidden="true" />
           <div className="ws-gate">
             <h2>{pendingApprovals ? 'Waiting for your approval' : 'Your rules are applied here'}</h2>
             {waiting.slice(0, 3).map((item) => (
@@ -255,23 +459,58 @@ export default function OverviewPage() {
 
       <div className="ws-two">
         <section className="ws-card" aria-label="Recent executions">
-          <div className="ws-card-head"><h2>Recent activity</h2><Link href="/activity" className="ws-btn ws-btn-sm">View all</Link></div>
+          <div className="ws-card-head">
+            <div><h2>Recent activity</h2><p>Live execution feed across clients and automations</p></div>
+            <Link href="/activity" className="ws-btn ws-btn-sm">View all</Link>
+          </div>
           {activityError && <div role="alert" className="ws-notice mx-4 mb-4" data-tone="deny"><span>{activityError}</span><button type="button" className="ws-btn ws-btn-sm" onClick={() => void loadOverview()}>Retry</button></div>}
           {logs && (logs.length === 0
-            ? <div className="ws-empty"><h3>No activity yet</h3><p>The first call from your AI client or a test run shows up here.</p><Link href="/explorer" className="ws-btn">Try a tool</Link></div>
-            : <div className="ws-list">{logs.slice(0, 5).map((log) => (
+            ? <EmptyState icon={<Activity size={20} />} title="No activity yet" description="The first call from your AI client or a test run shows up here." action={<Link href="/explorer" className="ws-btn">Try a tool</Link>} />
+            : <div className="ws-list">{logs.slice(0, 6).map((log) => (
                 <div key={log.id}>
                   <AppIcon provider={log.provider} size={30} />
-                  <div className="ws-grow"><strong>{actionLabel(log.toolName)}</strong><p className="ws-small ws-muted">{log.source}, {ago(log.createdAt)}</p></div>
+                  <div className="ws-grow">
+                    <strong>{actionLabel(log.toolName)}</strong>
+                    <p className="ws-small ws-muted">{SOURCE_LABELS[log.source] ?? log.source} · {log.durationMs} ms · {ago(log.createdAt)}</p>
+                  </div>
                   {statusTag(log.status)}
                 </div>
               ))}</div>)}
         </section>
 
+        <section className="ws-card" aria-label="Connected apps">
+          <div className="ws-card-head">
+            <div><h2>Connected apps</h2><p>{overview ? `${connected.length} of ${integrations.length} connected` : 'Integration status'}</p></div>
+            <Link href="/integrations" className="ws-btn ws-btn-sm">Manage all</Link>
+          </div>
+          {overview && (connected.length === 0
+            ? <EmptyState
+                icon={<Plug size={20} />}
+                title="No apps connected yet"
+                description="Connect GitHub, Slack, Gmail or Google Calendar once to share scoped access across your AI clients."
+                action={<Link href="/integrations" className="ws-btn">Open directory</Link>}
+              />
+            : <div className="ws-list">{connected.slice(0, 6).map((item) => (
+                <div key={item.provider}>
+                  <AppIcon provider={item.provider} size={30} />
+                  <div className="ws-grow">
+                    <strong>{item.displayName}</strong>
+                    <p className="ws-small ws-muted ws-break">
+                      {item.connection.externalAccountName ?? 'Connected'} · {item.toolsAvailableCount} action{item.toolsAvailableCount === 1 ? '' : 's'}
+                    </p>
+                  </div>
+                  <Tag tone={item.connection.lastErrorMessage ? 'wait' : 'ok'}>{item.connection.lastErrorMessage ? 'Warning' : 'Connected'}</Tag>
+                  <Link href={`/integrations?app=${item.provider}`} className="ws-btn ws-btn-sm">Manage</Link>
+                </div>
+              ))}</div>)}
+        </section>
+      </div>
+
+      <div className="ws-two">
         <section className="ws-card" aria-label="Automations">
           <div className="ws-card-head"><h2>Automations</h2><Link href="/workflows" className="ws-btn ws-btn-sm">Manage</Link></div>
           {overview && (overview.workflows.total === 0
-            ? <div className="ws-empty"><h3>No automations yet</h3><p>When something happens, do something: start from a ready-made one.</p><Link href="/workflows" className="ws-btn">Build an automation</Link></div>
+            ? <EmptyState icon={<Workflow size={20} />} title="No automations yet" description="When something happens, do something: start from a ready-made template." action={<Link href="/workflows" className="ws-btn">Build an automation</Link>} />
             : overview.automations
               ? <div className="ws-list">{overview.automations.map((item) => (
                   <div key={item.name}>
@@ -281,6 +520,27 @@ export default function OverviewPage() {
                 ))}</div>
               : <p className="ws-pad ws-muted">{overview.workflows.active} of {overview.workflows.total} turned on.</p>)}
           {Boolean(overview?.backlog?.review) && <div className="ws-notice mx-4 mb-4"><span>{overview!.backlog!.review} run{overview!.backlog!.review === 1 ? '' : 's'} need review</span><Link href="/workflows" className="ws-btn ws-btn-sm">Review <ArrowRight size={13} aria-hidden="true" /></Link></div>}
+          {Boolean(overview?.overdueSchedules) && <div className="ws-notice mx-4 mb-4" data-tone="wait"><span>{overview!.overdueSchedules} scheduled automation{overview!.overdueSchedules === 1 ? ' is' : 's are'} overdue</span><Link href="/workflows" className="ws-btn ws-btn-sm">Inspect <ArrowRight size={13} aria-hidden="true" /></Link></div>}
+        </section>
+
+        <section className="ws-card" aria-label="System health">
+          <div className="ws-card-head">
+            <div><h2>System health</h2><p>Independent readiness for each core service</p></div>
+            <Tag tone={platformStatus === 'ok' ? 'ok' : platformStatus === 'degraded' ? 'wait' : undefined}>
+              {platformStatus === 'ok' ? 'All operational' : platformStatus === 'degraded' ? 'Degraded' : 'Checking'}
+            </Tag>
+          </div>
+          <div className="ws-health-grid">
+            {serviceList.map((svc) => (
+              <ServiceStatusItem
+                key={svc.name}
+                name={svc.name}
+                statusLabel={svc.statusLabel}
+                detail={svc.detail}
+                tone={svc.tone}
+              />
+            ))}
+          </div>
         </section>
       </div>
 
@@ -288,7 +548,10 @@ export default function OverviewPage() {
         <details className="ws-card ws-pad ws-small">
           <summary className="font-semibold">Usage and automation details</summary>
           <dl className="ws-kv mt-3">
-            <dt>Automation</dt><dd>{overview.automation === 'local' ? 'Manual runs only' : overview.automation}</dd>
+            <dt>API</dt><dd>{services?.api ? `Operational (${services.api.uptimeSeconds}s uptime)` : platformStatus === 'ok' ? 'Operational' : platformStatus}</dd>
+            <dt>Database</dt><dd>{services?.database ? `${services.database.ok ? 'Connected' : 'Unavailable'} (${services.database.dialect}${services.database.latencyMs != null ? `, ${services.database.latencyMs} ms` : ''})` : 'Unknown'}</dd>
+            <dt>Queue</dt><dd>{services?.queue ? `${services.queue.ok ? 'Connected' : 'Unavailable'} (${services.queue.driver}${services.queue.latencyMs != null ? `, ${services.queue.latencyMs} ms` : ''})` : 'Unknown'}</dd>
+            <dt>Automation</dt><dd>{overview.automation === 'local' ? 'Manual runs only' : overview.automation}{overview.worker?.heartbeatAgeMs != null ? ` (worker heartbeat ${Math.round(overview.worker.heartbeatAgeMs / 1000)}s ago)` : ''}</dd>
             <dt>Queued runs</dt><dd>{overview.backlog.queued}{overview.backlog.oldest ? `, oldest ${new Date(overview.backlog.oldest).toLocaleString()}` : ''}</dd>
             <dt>This month (UTC)</dt><dd>{overview.usage.successes} successful of {overview.usage.attempts} logged attempts, {overview.usage.activeDays} active days</dd>
             {overview.repeatedWorkflows7d != null && <><dt>Repeat automations</dt><dd>{overview.repeatedWorkflows7d} succeeded on multiple UTC days in the last 7 days</dd></>}

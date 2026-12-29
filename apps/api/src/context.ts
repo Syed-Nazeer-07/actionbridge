@@ -12,6 +12,16 @@ export interface QueueCheckResult {
   error?: string;
 }
 
+export interface WorkerHealthDetail {
+  status: 'local' | 'healthy' | 'delayed' | 'offline';
+  ok: boolean;
+  lastHeartbeatAt: string | null;
+  lastDispatchAt: string | null;
+  lastScheduleAt: string | null;
+  heartbeatAgeMs: number | null;
+  restarts: number;
+}
+
 export interface ApiContext {
   dbHandle: DatabaseHandle;
   db: AppDatabase;
@@ -25,6 +35,7 @@ export interface ApiContext {
   /** Set only by tests; unset means the guarded public-HTTPS fetch. */
   remoteFetch?: typeof fetch;
   env: NodeJS.ProcessEnv;
+  startedAtMs: number;
   getApiBaseUrl: () => string;
   getAppBaseUrl: () => string;
   dispatchWorkflowRun: (params: {
@@ -36,5 +47,6 @@ export interface ApiContext {
     backoffMs?: number;
   }) => Promise<void>;
   automationHealth: () => Promise<'local' | 'healthy' | 'offline' | 'delayed'>;
+  checkWorkerHealth: () => Promise<WorkerHealthDetail>;
   checkQueueHealth: () => Promise<QueueCheckResult>;
 }

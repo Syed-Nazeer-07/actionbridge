@@ -350,12 +350,16 @@ export class YouTubeAdapter implements ProviderAdapter {
       this.getMyChannelTool(),
       this.listMyVideosTool(),
       this.listPlaylistsTool(),
+      this.listPlaylistItemsTool(),
       this.listCommentsTool(),
       this.listCommentRepliesTool(),
+      this.compareVideosTool(),
       this.getChannelAnalyticsTool(),
+      this.getTopVideosAnalyticsTool(),
       this.updateVideoTool(),
       this.managePlaylistTool(),
       this.postCommentTool(),
+      this.replyToCommentTool(),
       this.uploadVideoTool(),
     ];
   }
@@ -1320,6 +1324,206 @@ export class YouTubeAdapter implements ProviderAdapter {
           title: uploadRes.data.snippet?.title ?? input.title,
           privacyStatus: uploadRes.data.status?.privacyStatus ?? input.privacyStatus,
           url: uploadRes.data.id ? `https://www.youtube.com/watch?v=${uploadRes.data.id}` : null,
+        };
+      },
+    });
+  }
+
+  private listPlaylistItemsTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'youtube_list_playlist_items',
+      title: 'List YouTube Playlist Videos',
+      description: 'List videos inside a specific YouTube playlist via playlistItems.list.',
+      provider: 'youtube',
+      actionType: 'read',
+      requiredScopes: [YOUTUBE_SCOPE_READONLY],
+      acceptedScopeGroups: [[YOUTUBE_SCOPE_READONLY], [YOUTUBE_API_KEY_PUBLIC_SCOPE]],
+      requiresApprovalByDefault: false,
+      idempotent: true,
+      inputSchema: z.object({
+        playlistId: z.string().min(2).max(120),
+        maxResults: z.number().int().min(1).max(50).default(25),
+        pageToken: z.string().optional(),
+      }),
+      summarizeAction: (input) => `List items in YouTube playlist ${input.playlistId}`,
+      execute: async (input, ctx) => {
+        const url = new URL(`${YOUTUBE_API_BASE}/playlistItems`);
+        url.searchParams.set('part', 'snippet,contentDetails');
+        url.searchParams.set('playlistId', input.playlistId);
+        url.searchParams.set('maxResults', String(input.maxResults));
+        if (input.pageToken) url.searchParams.set('pageToken', input.pageToken);
+
+        const req = buildYouTubeAuth(url.toString(), ctx.credentials);
+        const res = await requestProviderJson<
+          YouTubeListResponse<{
+            id: string;
+            snippet?: { title?: string; position?: number; resourceId?: { videoId?: string } };
+            contentDetails?: { videoId?: string; videoPublishedAt?: string };
+          }>
+        >({
+          provider: 'youtube',
+          url: req.url,
+          headers: req.headers,
+          fetchImpl: ctx.fetchImpl,
+          redirect: 'error',
+        });
+
+        return {
+          playlistId: input.playlistId,
+          nextPageToken: res.data.nextPageToken ?? null,
+          items: (res.data.items ?? []).map((item) => ({
+            playlistItemId: item.id,
+            videoId: item.contentDetails?.videoId ?? item.snippet?.resourceId?.videoId ?? null,
+            title: item.snippet?.title ?? '',
+            position: item.snippet?.position ?? 0,
+            publishedAt: item.contentDetails?.videoPublishedAt ?? null,
+          })),
+        };
+      },
+    });
+  }
+
+  private compareVideosTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'youtube_compare_videos',
+      title: 'Compare YouTube Video Metrics',
+      description: 'Compare views, likes, comments and engagement rates side-by-side across 2 to 10 videos.',
+      provider: 'youtube',
+      actionType: 'read',
+      requiredScopes: [YOUTUBE_SCOPE_READONLY],
+      acceptedScopeGroups: [[YOUTUBE_SCOPE_READONLY], [YOUTUBE_API_KEY_PUBLIC_SCOPE]],
+      requiresApprovalByDefault: false,
+      idempotent: true,
+      inputSchema: z.object({
+        videoIds: z.array(z.string().min(3).max(64)).min(2).max(10),
+      }),
+      summarizeAction: (input) => `Compare performance of ${input.videoIds.length} YouTube videos`,
+      execute: async (input, ctx) => {
+        const url = new URL(`${YOUTUBE_API_BASE}/videos`);
+        url.searchParams.set('part', 'snippet,statistics');
+        url.searchParams.set('id', input.videoIds.join(','));
+
+        const req = buildYouTubeAuth(url.toString(), ctx.credentials);
+        const res = await requestProviderJson<YouTubeListResponse<YouTubeVideoItem>>({
+          provider: 'youtube',
+          url: req.url,
+          headers: req.headers,
+          fetchImpl: ctx.fetchImpl,
+          redirect: 'error',
+        });
+
+        const videos = (res.data.items ?? []).map((v) => {
+          const views = Number(v.statistics?.viewCount ?? 0);
+          const likes = Number(v.statistics?.likeCount ?? 0);
+          const comments = Number(v.statistics?.commentCount ?? 0);
+          const engagementRate = views > 0 ? Math.round(((likes + comments) / views) * 10_000) / 100 : 0;
+          return {
+            videoId: v.id,
+            title: v.snippet?.title ?? '',
+            publishedAt: v.snippet?.publishedAt ?? null,
+            views,
+            likes,
+            comments,
+            engagementRatePercent: engagementRate,
+          };
+        });
+        videos.sort((a, b) => b.views - a.views);
+
+        return {
+          comparedCount: videos.length,
+          topByViews: videos[0]?.videoId ?? null,
+          videos,
+        };
+      },
+    });
+  }
+
+  private getTopVideosAnalyticsTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'youtube_get_top_videos_analytics',
+      title: 'Top YouTube Videos Analytics Report',
+      description: 'Fetch top-performing videos for a date range ranked by views or watch time via YouTube Analytics API.',
+      provider: 'youtube',
+      actionType: 'read',
+      requiredScopes: [YOUTUBE_SCOPE_ANALYTICS],
+      requiresApprovalByDefault: false,
+      idempotent: true,
+      inputSchema: z.object({
+        startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD'),
+        endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD'),
+        sortBy: z.enum(['views', 'estimatedMinutesWatched', 'subscribersGained', 'likes']).default('views'),
+        maxResults: z.number().int().min(1).max(25).default(10),
+      }),
+      summarizeAction: (input) => `Fetch top ${input.maxResults} videos by ${input.sortBy} (${input.startDate} to ${input.endDate})`,
+      execute: async (input, ctx) => {
+        const url = new URL(YOUTUBE_ANALYTICS_BASE);
+        url.searchParams.set('ids', 'channel==MINE');
+        url.searchParams.set('startDate', input.startDate);
+        url.searchParams.set('endDate', input.endDate);
+        url.searchParams.set('dimensions', 'video');
+        url.searchParams.set('metrics', 'views,estimatedMinutesWatched,averageViewDuration,likes,subscribersGained');
+        url.searchParams.set('sort', `-${input.sortBy}`);
+        url.searchParams.set('maxResults', String(input.maxResults));
+
+        const res = await requestProviderJson<{
+          columnHeaders?: Array<{ name: string }>;
+          rows?: Array<Array<string | number>>;
+        }>({
+          provider: 'youtube',
+          url: url.toString(),
+          headers: { Authorization: `Bearer ${ctx.credentials.accessToken}` },
+          fetchImpl: ctx.fetchImpl,
+          redirect: 'error',
+        });
+
+        const headers = (res.data.columnHeaders ?? []).map((h) => h.name);
+        const rows = (res.data.rows ?? []).map((row) =>
+          Object.fromEntries(headers.map((h, i) => [h, row[i] ?? null]))
+        );
+        return { startDate: input.startDate, endDate: input.endDate, sortBy: input.sortBy, rows };
+      },
+    });
+  }
+
+  private replyToCommentTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'youtube_reply_to_comment',
+      title: 'Reply to YouTube Comment',
+      description: 'Post a reply to an existing top-level YouTube comment (requires approval).',
+      provider: 'youtube',
+      actionType: 'write',
+      requiredScopes: [YOUTUBE_SCOPE_FORCE_SSL],
+      requiresApprovalByDefault: true,
+      idempotent: false,
+      inputSchema: z.object({
+        parentCommentId: z.string().min(3).max(160),
+        text: z.string().min(1).max(2000),
+      }),
+      summarizeAction: (input) => `Reply to YouTube comment ${input.parentCommentId}`,
+      execute: async (input, ctx) => {
+        const res = await requestProviderJson<{
+          id: string;
+          snippet?: { parentId?: string; textDisplay?: string; publishedAt?: string };
+        }>({
+          provider: 'youtube',
+          url: `${YOUTUBE_API_BASE}/comments?part=snippet`,
+          method: 'POST',
+          headers: { Authorization: `Bearer ${ctx.credentials.accessToken}` },
+          body: {
+            snippet: {
+              parentId: input.parentCommentId,
+              textOriginal: input.text,
+            },
+          },
+          fetchImpl: ctx.fetchImpl,
+          redirect: 'error',
+          maxRetries: 0,
+        });
+        return {
+          commentId: res.data.id,
+          parentCommentId: res.data.snippet?.parentId ?? input.parentCommentId,
+          text: res.data.snippet?.textDisplay ?? input.text,
+          publishedAt: res.data.snippet?.publishedAt ?? null,
         };
       },
     });

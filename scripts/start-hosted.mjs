@@ -1,5 +1,5 @@
 // Free hosting runs the HTTP API and workflow worker in one web service.
-import { fork, spawn } from 'node:child_process';
+import { fork } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -54,36 +54,97 @@ if (!process.env.NODE_COMPILE_CACHE && process.env.NODE_DISABLE_COMPILE_CACHE !=
   }
 }
 
-const children = [];
+let apiChild = null;
+let workerChild = null;
+let workerRestarts = 0;
+let consecutiveWorkerFailures = 0;
+let workerStartedAt = 0;
+let workerRestartTimer = null;
 let stopping = false;
 let stopCode = 0;
 let deadline;
+
+function isFinished(child) {
+  return !child || child.exitCode !== null || child.signalCode !== null;
+}
+
+function activeChildren() {
+  return [apiChild, workerChild].filter((child) => child && !isFinished(child));
+}
 
 function stop(code = 0) {
   if (stopping) return;
   stopping = true;
   stopCode = code;
   clearTimeout(deadline);
-  for (const child of children) child.kill('SIGTERM');
-  if (children.every(isFinished)) process.exit(stopCode);
+  clearTimeout(workerRestartTimer);
+  workerRestartTimer = null;
+  for (const child of activeChildren()) child.kill('SIGTERM');
+  if (activeChildren().length === 0) process.exit(stopCode);
   setTimeout(() => {
-    for (const child of children) if (!isFinished(child)) child.kill('SIGKILL');
+    for (const child of activeChildren()) child.kill('SIGKILL');
     process.exit(stopCode);
   }, 8000).unref();
 }
 
-function isFinished(child) {
-  return child.exitCode !== null || child.signalCode !== null;
+function spawnWorker() {
+  if (stopping) return;
+  workerStartedAt = Date.now();
+  const child = fork('apps/worker/dist/index.js', {
+    stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
+    env: {
+      ...process.env,
+      ACTIONBRIDGE_HOSTED_WORKER: '1',
+      ACTIONBRIDGE_WORKER_RESTARTS: String(workerRestarts),
+    },
+  });
+  workerChild = child;
+
+  child.on('message', (message) => {
+    if (message === 'actionbridge-worker-ready') {
+      console.info('Hosted worker ready.', {
+        startupMs: Math.round(performance.now() - started),
+        restarts: workerRestarts,
+      });
+    }
+  });
+
+  child.on('error', () => {
+    if (stopping) return;
+    scheduleWorkerRestart('error');
+  });
+
+  child.on('exit', (code, signal) => {
+    if (workerChild === child) workerChild = null;
+    if (stopping) {
+      if (activeChildren().length === 0) process.exit(stopCode);
+      return;
+    }
+    scheduleWorkerRestart(`exit (${signal ?? code ?? 'unknown'})`);
+  });
 }
 
-function supervise(child) {
-  children.push(child);
-  child.on('error', () => stop(1));
-  child.on('exit', (code) => {
-    if (!stopping) stop(code || 1);
-    else if (children.every(isFinished)) process.exit(stopCode);
+function scheduleWorkerRestart(reason) {
+  if (stopping || workerRestartTimer) return;
+  const uptimeMs = Date.now() - workerStartedAt;
+  if (uptimeMs >= 60_000) {
+    consecutiveWorkerFailures = 0;
+  } else {
+    consecutiveWorkerFailures += 1;
+  }
+  workerRestarts += 1;
+  const delayMs = Math.min(30_000, 1000 * 2 ** Math.min(consecutiveWorkerFailures, 5));
+  console.warn('Hosted worker exited; scheduling automatic restart.', {
+    reason,
+    uptimeMs,
+    workerRestarts,
+    consecutiveWorkerFailures,
+    delayMs,
   });
-  return child;
+  workerRestartTimer = setTimeout(() => {
+    workerRestartTimer = null;
+    spawnWorker();
+  }, delayMs);
 }
 
 process.on('SIGTERM', () => stop());
@@ -94,13 +155,15 @@ deadline = setTimeout(() => {
   stop(1);
 }, 60_000);
 
-const api = supervise(fork('apps/api/dist/index.js', { stdio: ['inherit', 'inherit', 'inherit', 'ipc'] }));
-api.on('message', (message) => {
-  if (message !== 'actionbridge-api-ready' || stopping || children.length !== 1) return;
+apiChild = fork('apps/api/dist/index.js', { stdio: ['inherit', 'inherit', 'inherit', 'ipc'] });
+apiChild.on('error', () => stop(1));
+apiChild.on('exit', (code) => {
+  if (!stopping) stop(code || 1);
+  else if (activeChildren().length === 0) process.exit(stopCode);
+});
+apiChild.on('message', (message) => {
+  if (message !== 'actionbridge-api-ready' || stopping || workerChild || workerRestartTimer) return;
   clearTimeout(deadline);
   console.info('Hosted API available; starting workflow worker.', { startupMs: Math.round(performance.now() - started) });
-  supervise(spawn(process.execPath, ['apps/worker/dist/index.js'], {
-    stdio: 'inherit',
-    env: { ...process.env, ACTIONBRIDGE_HOSTED_WORKER: '1' },
-  }));
+  spawnWorker();
 });

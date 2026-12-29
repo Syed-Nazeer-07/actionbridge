@@ -91,5 +91,22 @@ export function planScheduledOccurrences(expr: string, cursor: Date | null, now:
     const date = new Date(t);
     if (matches(fields,date)) due.push(date);
   }
-  return { due: due.reverse(), nextRunAt: next(fields,new Date(current)) };
+  due.reverse();
+
+  let missedCount = 0;
+  let missedLatestAt: Date | null = null;
+  if (cursor) {
+    const dueTimes = new Set(due.map((d) => d.getTime()));
+    const scanStart = Math.max(current - 24 * 60 * MINUTE, cursor.getTime());
+    for (let t = current; t >= scanStart; t -= MINUTE) {
+      if (dueTimes.has(t)) continue;
+      const date = new Date(t);
+      if (matches(fields, date)) {
+        missedCount += 1;
+        if (!missedLatestAt) missedLatestAt = date;
+      }
+    }
+  }
+
+  return { due, nextRunAt: next(fields,new Date(current)), missedCount, missedLatestAt };
 }

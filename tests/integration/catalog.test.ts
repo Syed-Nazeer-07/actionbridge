@@ -37,8 +37,8 @@ for (const provider of Object.keys(scenarios) as Array<keyof typeof scenarios>) 
     expect(calls).toBe(2);
   });
 }
-it('has ten distinct templates with registered actions and no automatic consent',()=>{
-  expect(new Set(WORKFLOW_TEMPLATES.map(t=>t.key)).size).toBe(10);
+it('has eighteen distinct templates with registered actions and no automatic consent',()=>{
+  expect(new Set(WORKFLOW_TEMPLATES.map(t=>t.key)).size).toBe(18);
   for(const template of WORKFLOW_TEMPLATES) for(const step of template.steps) if(step.type==='action'){
     expect(registry.getTool(step.toolName)?.provider).toBe(step.provider);
     expect(step.allowAutomatedWrite).not.toBe(true);

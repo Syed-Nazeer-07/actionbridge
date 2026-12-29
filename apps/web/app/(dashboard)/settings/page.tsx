@@ -20,6 +20,31 @@ interface SessionInfo {
   isCurrent: boolean;
 }
 
+function describeDevice(userAgent: string | null): string {
+  if (!userAgent) return 'Browser / API session';
+  const browser = /Edg\//i.test(userAgent)
+    ? 'Edge'
+    : /Chrome\//i.test(userAgent) && !/Chromium\//i.test(userAgent)
+      ? 'Chrome'
+      : /Firefox\//i.test(userAgent)
+        ? 'Firefox'
+        : /Safari\//i.test(userAgent) && !/Chrome\//i.test(userAgent)
+          ? 'Safari'
+          : 'Browser / API session';
+  const os = /Windows/i.test(userAgent)
+    ? 'Windows'
+    : /iPhone|iPad|iOS/i.test(userAgent)
+      ? 'iOS'
+      : /Android/i.test(userAgent)
+        ? 'Android'
+        : /Macintosh|Mac OS X/i.test(userAgent)
+          ? 'macOS'
+          : /Linux/i.test(userAgent)
+            ? 'Linux'
+            : null;
+  return os ? `${browser} on ${os}` : browser;
+}
+
 export default function SettingsPage() {
   const router = useRouter();
   const confirm = useConfirm();
@@ -36,6 +61,7 @@ export default function SettingsPage() {
   const [sessionsError, setSessionsError] = useState<string | null>(null);
   const accountMutation = useRef(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [revokingOthers, setRevokingOthers] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [copiedTenant, setCopiedTenant] = useState(false);
 
@@ -91,6 +117,45 @@ export default function SettingsPage() {
     } finally {
       accountMutation.current = false;
       setRevokingId(null);
+    }
+  };
+
+  const revokeOtherSessions = async () => {
+    if (accountMutation.current || !sessions.some((s) => !s.isCurrent)) return;
+    if (
+      !(await confirm({
+        title: 'Sign out all other devices?',
+        body: 'Every other browser and device signed in to this account will be revoked immediately. This browser stays signed in.',
+        action: 'Sign out others',
+        cancel: 'Cancel',
+        danger: true,
+      }))
+    ) {
+      return;
+    }
+    if (accountMutation.current) return;
+    setError(null);
+    accountMutation.current = true;
+    setRevokingOthers(true);
+    try {
+      const res = await apiFetch<{ ok: true; revokedCount: number }>('/api/auth/sessions', {
+        method: 'DELETE',
+      });
+      setSessions((current) => current.filter((item) => item.isCurrent));
+      const msg =
+        res.revokedCount === 1
+          ? 'Signed out 1 other device.'
+          : `Signed out ${res.revokedCount} other devices.`;
+      setMessage(msg);
+      toast.success(msg);
+      await loadAll();
+    } catch (err) {
+      const msg = err instanceof ApiClientError ? err.message : 'Failed to sign out other devices.';
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      accountMutation.current = false;
+      setRevokingOthers(false);
     }
   };
 
@@ -168,7 +233,19 @@ export default function SettingsPage() {
       <section className="ws-card">
         <div className="ws-card-head">
           <h2>Active Sessions</h2>
-          <Tag>{loading ? 'Loading' : sessionsError && !snapshot ? 'Unavailable' : `${sessions.length} active`}</Tag>
+          <div className="ws-row !gap-2">
+            {sessions.some((s) => !s.isCurrent) && (
+              <button
+                type="button"
+                className="ws-btn ws-btn-sm ws-btn-bad"
+                disabled={checkingSnapshot || !!sessionsError || revokingOthers || revokingId !== null || deleting}
+                onClick={() => void revokeOtherSessions()}
+              >
+                {revokingOthers ? 'Signing out…' : 'Sign out other devices'}
+              </button>
+            )}
+            <Tag>{loading ? 'Loading' : sessionsError && !snapshot ? 'Unavailable' : `${sessions.length} active`}</Tag>
+          </div>
         </div>
         <div aria-busy={checkingSnapshot}>
           {loading && <p role="status" className="ws-pad ws-muted ws-small">Loading browser sessions…</p>}
@@ -178,10 +255,16 @@ export default function SettingsPage() {
             {sessions.map((s) => (
               <div key={s.id}>
                 <div className="ws-grow min-w-0">
-                  <div className="ws-row"><strong className="ws-break">{s.userAgent || 'Browser / API Session'}</strong>{s.isCurrent && <Tag tone="ok">Current</Tag>}</div>
-                  <p className="ws-small ws-muted">IP {s.ipAddress || 'unknown'}, last active {new Date(s.lastSeenAt).toLocaleString()}</p>
+                  <div className="ws-row">
+                    <strong className="ws-break">{describeDevice(s.userAgent)}</strong>
+                    {s.isCurrent && <Tag tone="ok">Current</Tag>}
+                  </div>
+                  <p className="ws-small ws-muted">
+                    IP {s.ipAddress || 'unknown'}, last active {new Date(s.lastSeenAt).toLocaleString()}, expires {new Date(s.expiresAt).toLocaleDateString()}
+                  </p>
+                  {s.userAgent && <p className="ws-small ws-muted ws-break">{s.userAgent}</p>}
                 </div>
-                <button type="button" className="ws-btn ws-btn-sm ws-btn-bad" disabled={checkingSnapshot || !!sessionsError || revokingId !== null || deleting} onClick={() => void revokeSession(s.id, s.isCurrent)}>{revokingId === s.id ? 'Revoking...' : 'Revoke'}</button>
+                <button type="button" className="ws-btn ws-btn-sm ws-btn-bad" disabled={checkingSnapshot || !!sessionsError || revokingOthers || revokingId !== null || deleting} onClick={() => void revokeSession(s.id, s.isCurrent)}>{revokingId === s.id ? 'Revoking...' : 'Revoke'}</button>
               </div>
             ))}
           </div>

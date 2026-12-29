@@ -9,6 +9,7 @@ import {
   decryptSecret,
   encryptSecret,
   parseKeyringFromEnv,
+  redactString,
   type KeyringConfig,
 } from '@actionbridge/shared';
 import type { DecryptedCredentials, ProviderAdapter } from './types.js';
@@ -146,13 +147,22 @@ export class TokenManager {
         metadata: row.metadata ?? {},
       };
     } catch (err) {
+      const revoked =
+        (err instanceof AppError && (err.statusCode === 401 || err.code === 'UNAUTHORIZED')) ||
+        (err instanceof Error && /\b(invalid_grant|revoked|unauthorized_client)\b/i.test(err.message));
+      const safeReason =
+        err instanceof AppError
+          ? redactString(err.safeMessage)
+          : revoked
+            ? 'Provider access was revoked. Please reconnect.'
+            : 'Automatic OAuth token refresh failed. Please reconnect.';
+
       await db
         .update(providerConnections)
         .set({
           status: 'needs_reauth',
-          lastErrorCode: 'TOKEN_REFRESH_FAILED',
-          lastErrorMessage:
-            err instanceof Error ? err.message : 'Automatic OAuth token refresh failed.',
+          lastErrorCode: revoked ? 'TOKEN_REVOKED' : 'TOKEN_REFRESH_FAILED',
+          lastErrorMessage: safeReason,
           updatedAt: new Date(),
         })
         .where(eq(providerConnections.id, row.id));
@@ -160,7 +170,9 @@ export class TokenManager {
       throw new AppError({
         code: 'TOKEN_REFRESH_FAILED',
         statusCode: 401,
-        safeMessage: `${adapter.displayName} token refresh failed. Please reconnect ${adapter.displayName}.`,
+        safeMessage: revoked
+          ? `${adapter.displayName} token refresh failed because access was revoked. Please reconnect ${adapter.displayName}.`
+          : `${adapter.displayName} token refresh failed. Please reconnect ${adapter.displayName}.`,
         internalDetails: err instanceof Error ? err.message : String(err),
       });
     }

@@ -77,10 +77,128 @@ export const currentSessionBinding = () => getCookieValue('ab_csrf');
 export const workspaceStatusPath = '/api/workspace/status';
 export const recentExecutionsPath = '/api/activity?limit=12&view=summary';
 
+const SNAPSHOT_CACHE_PREFIX = 'ab_ws_snap:';
+const SNAPSHOT_TTL_MS = 5 * 60_000;
+const SNAPSHOT_MAX_BYTES = 250_000;
+const CACHED_SNAPSHOT_KEYS = new Set([
+  'overview',
+  'recent-executions',
+  'integrations',
+  'workflows',
+  'workflow-templates',
+  'approvals:pending',
+  'explorer',
+  'mcp-tools',
+  'mcp-endpoint',
+  'mcp-onboarding',
+]);
+
+export function readCachedSnapshot<T>(csrf: string | null | undefined, key: string): T | undefined {
+  if (typeof window === 'undefined' || !csrf || !CACHED_SNAPSHOT_KEYS.has(key)) return undefined;
+  try {
+    const raw = window.sessionStorage.getItem(SNAPSHOT_CACHE_PREFIX + key);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as { csrf?: string; savedAt?: number; value?: unknown };
+    if (
+      parsed?.csrf !== csrf ||
+      typeof parsed.savedAt !== 'number' ||
+      Date.now() - parsed.savedAt > SNAPSHOT_TTL_MS
+    ) {
+      window.sessionStorage.removeItem(SNAPSHOT_CACHE_PREFIX + key);
+      return undefined;
+    }
+    return parsed.value as T;
+  } catch {
+    return undefined;
+  }
+}
+
+export function writeCachedSnapshot(csrf: string | null | undefined, key: string, value: unknown): void {
+  if (typeof window === 'undefined' || !csrf || !CACHED_SNAPSHOT_KEYS.has(key)) return;
+  try {
+    const raw = JSON.stringify({ csrf, savedAt: Date.now(), value });
+    if (raw.length > SNAPSHOT_MAX_BYTES) return;
+    window.sessionStorage.setItem(SNAPSHOT_CACHE_PREFIX + key, raw);
+  } catch {
+    // Ignore disabled or full sessionStorage.
+  }
+}
+
+export function clearCachedSnapshots(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < window.sessionStorage.length; i++) {
+      const k = window.sessionStorage.key(i);
+      if (k?.startsWith(SNAPSHOT_CACHE_PREFIX)) keys.push(k);
+    }
+    for (const k of keys) window.sessionStorage.removeItem(k);
+  } catch {
+    // Ignore storage access errors.
+  }
+}
+
+export interface GatewayHealthSummary {
+  status: string;
+  providersCount: number;
+  toolsCount: number;
+  api?: { ok: boolean; uptimeSeconds: number };
+  database?: { ok: boolean; dialect: string; latencyMs?: number };
+  queue?: { driver: string; ok: boolean; latencyMs?: number };
+  worker?: {
+    status: 'local' | 'healthy' | 'delayed' | 'offline';
+    ok: boolean;
+    lastHeartbeatAt?: string | null;
+    lastDispatchAt?: string | null;
+    lastScheduleAt?: string | null;
+    heartbeatAgeMs?: number | null;
+    restarts?: number;
+  };
+  services?: {
+    api: { ok: boolean; uptimeSeconds: number };
+    database: { ok: boolean; dialect: string; latencyMs?: number };
+    queue: { driver: string; ok: boolean; latencyMs?: number };
+    worker: {
+      status: 'local' | 'healthy' | 'delayed' | 'offline';
+      ok: boolean;
+      heartbeatAgeMs?: number | null;
+      restarts?: number;
+    };
+  };
+}
+
+let inFlightHealth: Promise<GatewayHealthSummary | null> | null = null;
+let lastHealth: { value: GatewayHealthSummary | null; expires: number } | null = null;
+
+export async function fetchGatewayHealth(force = false): Promise<GatewayHealthSummary | null> {
+  if (!force && lastHealth && lastHealth.expires > Date.now()) {
+    return lastHealth.value;
+  }
+  if (!force && inFlightHealth) {
+    return inFlightHealth;
+  }
+  const run: Promise<GatewayHealthSummary | null> = (async () => {
+    try {
+      const response = await fetch('/health', { cache: 'no-store', signal: AbortSignal.timeout(15_000) });
+      const body = (await response.json()) as GatewayHealthSummary;
+      // /health returns 503 for a degraded service; its JSON body is still useful.
+      const value = body?.status === 'ok' || body?.status === 'degraded' ? body : null;
+      lastHealth = { value, expires: Date.now() + 2_000 };
+      return value;
+    } catch {
+      return null;
+    }
+  })().finally(() => {
+    if (inFlightHealth === run) inFlightHealth = null;
+  });
+  inFlightHealth = run;
+  return run;
+}
+
 const startupPaths: Record<string, string[]> = {
   '/overview': ['/api/workspace/overview', recentExecutionsPath, workspaceStatusPath],
   '/integrations': ['/api/integrations'],
-  '/mcp': ['/api/mcp/tokens', '/api/mcp/tools', '/api/mcp/endpoints'],
+  '/mcp': ['/api/mcp/tokens', '/api/mcp/tools', '/api/mcp/endpoints', '/api/mcp/onboarding'],
   '/explorer': ['/api/tools'],
   '/workflows': ['/api/workflows', '/api/workflows/templates'],
   '/approvals': ['/api/approvals?status=pending'],
@@ -99,12 +217,24 @@ type WorkspaceRead = {
   consumed: boolean;
 };
 
+type InFlightRead = {
+  csrf: string | null;
+  controller: AbortController;
+  promise: Promise<unknown>;
+  subscribers: number;
+};
+
 const workspaceReads = new Map<string, WorkspaceRead>();
+const inFlightReads = new Map<string, InFlightRead>();
 
 export function clearWorkspaceStartupReads() {
   signedIn = undefined;
+  lastHealth = null;
   for (const entry of workspaceReads.values()) entry.controller.abort();
   workspaceReads.clear();
+  for (const entry of inFlightReads.values()) entry.controller.abort();
+  inFlightReads.clear();
+  clearCachedSnapshots();
 }
 
 function currentRead(path: string, csrf: string) {
@@ -186,11 +316,51 @@ export async function apiFetch<T = unknown>(path: string, options: RequestInit =
       if (typeof window !== 'undefined') window.dispatchEvent(new Event(workspaceMutationEvent));
     }
   }
-  const csrf = method === 'GET' && workspacePaths.has(path) && !options.headers && !options.body
-    ? getCookieValue('ab_csrf') : null;
-  if (!csrf) return requestApi<T>(path, options);
+  const csrf = getCookieValue('ab_csrf');
+  const useStartupQueue = method === 'GET' && workspacePaths.has(path) && !options.headers && !options.body && Boolean(csrf);
+  if (!useStartupQueue) {
+    // Deduplicate concurrent identical GETs across mounted components while
+    // keeping sequential refreshes fresh and honoring per-caller AbortSignals.
+    const canDeduplicate = method === 'GET' && !options.headers && !options.body;
+    if (!canDeduplicate) return requestApi<T>(path, options);
+    options.signal?.throwIfAborted();
+    const key = `${csrf ?? 'anon'}:${path}`;
+    let flight = inFlightReads.get(key);
+    if (!flight || flight.csrf !== csrf) {
+      if (flight) {
+        flight.controller.abort();
+        inFlightReads.delete(key);
+      }
+      const controller = new AbortController();
+      const promise = requestApi<T>(path, { cache: 'no-store', signal: controller.signal }, true).finally(() => {
+        if (inFlightReads.get(key)?.promise === promise) {
+          inFlightReads.delete(key);
+        }
+      });
+      flight = { csrf, controller, promise, subscribers: 0 };
+      inFlightReads.set(key, flight);
+    }
+    const activeFlight = flight;
+    activeFlight.subscribers += 1;
+    try {
+      const value = await readWithSignal(activeFlight.promise, options.signal);
+      if (activeFlight.controller.signal.aborted || csrf !== getCookieValue('ab_csrf')) {
+        throw new DOMException('Workspace changed', 'AbortError');
+      }
+      return value as T;
+    } catch (error) {
+      if (options.signal?.aborted) {
+        activeFlight.subscribers = Math.max(0, activeFlight.subscribers - 1);
+        if (activeFlight.subscribers === 0 && inFlightReads.get(key) === activeFlight) {
+          activeFlight.controller.abort();
+          inFlightReads.delete(key);
+        }
+      }
+      throw error;
+    }
+  }
   options.signal?.throwIfAborted();
-  const entry = currentRead(path, csrf) ?? startRead(path, csrf, true);
+  const entry = currentRead(path, csrf!) ?? startRead(path, csrf!, true);
   entry.consumed = true;
   // Completed prefetches are consumed by the page, while concurrent readers
   // always use the same in-flight request. Mutations cannot reuse either.

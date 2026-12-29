@@ -63,6 +63,9 @@ export function CommandPalette({ open, onClose, endpointUrl }: CommandPalettePro
     { id: 'nav-explorer', label: 'Go to Try a tool', group: 'Navigate', icon: Play, run: () => router.push('/explorer') },
     { id: 'nav-activity', label: 'Go to Activity', group: 'Navigate', icon: Activity, run: () => router.push('/activity') },
     { id: 'nav-settings', label: 'Go to Settings', group: 'Navigate', icon: Settings, run: () => router.push('/settings') },
+    { id: 'act-connect-app', label: 'Connect an app', group: 'Quick Actions', icon: Blocks, run: () => router.push('/integrations') },
+    { id: 'act-create-workflow', label: 'Create an automation', group: 'Quick Actions', icon: Workflow, run: () => router.push('/workflows') },
+    { id: 'act-create-token', label: 'Generate AI client token', group: 'Quick Actions', icon: Plug, run: () => router.push('/mcp') },
     {
       id: 'act-theme',
       label: `Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Theme`,
@@ -95,7 +98,7 @@ export function CommandPalette({ open, onClose, endpointUrl }: CommandPalettePro
         data-command-palette=""
         aria-label="Command palette"
         aria-modal="true"
-        className="ws-command-palette ws-command-dialog w-full max-w-lg overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-900"
+        className="ws-command-palette ws-command-dialog w-full max-w-lg overflow-hidden rounded-2xl border border-[var(--ab-border-strong)] bg-[var(--ab-surface)] text-[var(--ab-text)] shadow-2xl"
         onCancel={(event) => { event.preventDefault(); onClose(); }}
         onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
         onKeyDown={(event) => {
@@ -112,8 +115,8 @@ export function CommandPalette({ open, onClose, endpointUrl }: CommandPalettePro
           }
         }}
       >
-        <div className="flex items-center gap-2.5 border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
-          <Search className="h-4 w-4 text-zinc-400" />
+        <div className="flex items-center gap-2.5 border-b border-[var(--ab-border)] px-4 py-3">
+          <Search className="h-4 w-4 text-[var(--ab-muted-text)]" />
           <input
             type="text"
             ref={inputRef}
@@ -128,7 +131,7 @@ export function CommandPalette({ open, onClose, endpointUrl }: CommandPalettePro
               }
             }}
             placeholder="Jump to page or action..."
-            className="w-full bg-transparent text-sm outline-none placeholder:text-zinc-400"
+            className="w-full bg-transparent text-sm text-[var(--ab-text)] outline-none placeholder:text-[var(--ab-muted-text)]"
           />
           <button type="button" aria-label="Close command palette" onClick={onClose} className="ws-command-close">
             <X size={18}/>
@@ -138,7 +141,7 @@ export function CommandPalette({ open, onClose, endpointUrl }: CommandPalettePro
         <p role="status" className="sr-only">{filtered.length ? filtered.length + ' commands available' : 'No matching commands'}</p>
         <div id="command-results" className="max-h-[min(60vh,22rem)] overflow-y-auto p-2">
           {filtered.length === 0 ? (
-            <div className="py-8 text-center text-xs text-zinc-500">No matching commands.</div>
+            <div className="py-8 text-center text-xs text-[var(--ab-muted-text)]">No matching commands.</div>
           ) : (
             filtered.map((item) => {
               const Icon = item.icon;
@@ -159,13 +162,13 @@ export function CommandPalette({ open, onClose, endpointUrl }: CommandPalettePro
                     item.run();
                     onClose();
                   }}
-                  className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs hover:bg-indigo-50 hover:text-indigo-700 dark:hover:bg-indigo-500/15 dark:hover:text-indigo-200"
+                  className="ws-command-item flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs text-[var(--ab-text)] transition-colors hover:bg-[var(--ab-surface-muted)]"
                 >
                   <span className="flex items-center gap-2.5 font-medium">
-                    <Icon className="h-4 w-4 text-zinc-400" />
+                    <Icon className="h-4 w-4 text-[var(--ab-muted-text)]" />
                     {item.label}
                   </span>
-                  <span className="font-mono text-[10px] text-zinc-400">{item.group}</span>
+                  <span className="font-mono text-[10px] text-[var(--ab-muted-text)]">{item.group}</span>
                 </button>
               );
             })

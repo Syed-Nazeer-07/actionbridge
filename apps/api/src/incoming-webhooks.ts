@@ -12,18 +12,22 @@ import type { ApiContext } from './context.js';
 const MAX_BODY_BYTES = 256 * 1024;
 type Workflow = typeof workflows.$inferSelect;
 
-/** The stored hash never leaves the server. */
+/** The stored hash and internal version history never leave the top-level workflow payload. */
 export function publicWorkflow<T extends Workflow>(workflow: T): T {
-  const { hookHash: _hidden, ...triggerConfig } = workflow.triggerConfig ?? {};
+  const { hookHash: _hidden, _versions: _versions, ...triggerConfig } = workflow.triggerConfig ?? {};
   return { ...workflow, triggerConfig };
 }
 
-/** Keeps the address a request body cannot set, and drops one it tries to. */
+/** Keeps server-managed fields a request body cannot set, and drops any a client sends. */
 export function hookSettings(requested: Record<string, unknown>, existing?: Workflow): Record<string, unknown> {
-  const { hookHash: _hash, hookCreatedAt: _created, ...settings } = requested;
-  if (existing?.triggerType !== 'webhook_incoming') return settings;
+  const { hookHash: _hash, hookCreatedAt: _created, _versions: _versions, ...settings } = requested;
+  const existingVersions = Array.isArray(existing?.triggerConfig?._versions)
+    ? existing.triggerConfig._versions
+    : undefined;
+  const withVersions = existingVersions ? { ...settings, _versions: existingVersions } : settings;
+  if (existing?.triggerType !== 'webhook_incoming') return withVersions;
   const { hookHash, hookCreatedAt } = existing.triggerConfig;
-  return hookHash ? { ...settings, hookHash, hookCreatedAt } : settings;
+  return hookHash ? { ...withVersions, hookHash, hookCreatedAt } : withVersions;
 }
 
 /** Request logs must not contain the secret part of the address. */

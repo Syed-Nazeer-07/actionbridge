@@ -10,6 +10,8 @@ import {
   List,
   Menu,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Search,
   Settings,
   ShieldCheck,
@@ -20,8 +22,23 @@ import {
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiClientError, apiFetch, consumeSignIn, clearWorkspaceStartupReads, currentSessionBinding, sessionIdentityPath, workspaceSessionEvent, prefetchWorkspaceRoute, workspaceStatusPath, READ_TIMEOUT_MS } from '@/lib/api';
+import {
+  ApiClientError,
+  apiFetch,
+  consumeSignIn,
+  clearWorkspaceStartupReads,
+  currentSessionBinding,
+  fetchGatewayHealth,
+  prefetchWorkspaceRoute,
+  READ_TIMEOUT_MS,
+  sessionIdentityPath,
+  workspaceMutationEvent,
+  workspaceSessionEvent,
+  workspaceStatusPath,
+  type GatewayHealthSummary,
+} from '@/lib/api';
 import { ConfirmProvider } from './app/ConfirmProvider';
+import { NotificationCentre } from './app/NotificationCentre';
 import { CommandPalette } from './CommandPalette';
 import { ActionBridgeLogo } from './ProviderIcon';
 import { useTheme } from './ThemeProvider';
@@ -29,24 +46,7 @@ import { WorkspaceSnapshotProvider, type VerifiedWorkspaceUser, type WorkspaceSt
 
 export type CurrentUser = VerifiedWorkspaceUser;
 
-interface HealthSummary {
-  status: string;
-  providersCount: number;
-  toolsCount: number;
-  database?: { ok: boolean; dialect: string };
-  queue?: { driver: string; ok: boolean };
-}
-
-async function fetchGatewayHealth(): Promise<HealthSummary | null> {
-  try {
-    const response = await fetch('/health', { cache: 'no-store', signal: AbortSignal.timeout(15_000) });
-    const body = (await response.json()) as HealthSummary;
-    // /health returns 503 for a degraded service; its JSON body is still useful.
-    return body?.status === 'ok' || body?.status === 'degraded' ? body : null;
-  } catch {
-    return null;
-  }
-}
+type HealthSummary = GatewayHealthSummary;
 
 const ROUTE_TITLES: Record<string, string> = {
   '/overview': 'Home',
@@ -91,6 +91,27 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const statusVersion = useRef(0);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+
+  useEffect(() => {
+    try {
+      setSidebarCollapsed(window.localStorage.getItem('actionbridge_sidebar_collapsed') === '1');
+    } catch {
+      // Ignore storage access errors.
+    }
+  }, []);
+
+  const toggleSidebar = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('actionbridge_sidebar_collapsed', next ? '1' : '0');
+      } catch {
+        // Ignore storage access errors.
+      }
+      return next;
+    });
+  };
   const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
   const mobileDialogRef = useRef<HTMLDialogElement>(null);
   const mobileCloseButtonRef = useRef<HTMLButtonElement>(null);
@@ -115,13 +136,13 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [mobileOpen]);
 
-  const refreshWorkspaceStatus = useCallback(() => {
+  const refreshWorkspaceStatus = useCallback((force = true) => {
     const version = ++statusVersion.current;
     const signal = AbortSignal.timeout(15_000);
     void apiFetch<WorkspaceStatus>(workspaceStatusPath, { signal })
       .then(value => { if (statusVersion.current === version) setWorkspaceStatus(value); })
       .catch(() => undefined);
-    void fetchGatewayHealth().then(value => { if (statusVersion.current === version) setHealth(value); });
+    void fetchGatewayHealth(force).then(value => { if (statusVersion.current === version) setHealth(value); });
   }, []);
 
   useEffect(() => {
@@ -131,6 +152,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     let retryRejected = false;
     let lastCheck = 0;
     let checkVersion = 0;
+    let transientAttempts = 0;
+    let transientRetryTimer: number | undefined;
     let verifiedBinding: string | null = null;
     const controller = new AbortController();
     const slowTimer = window.setTimeout(() => { if (active && !verified) setSlowAuth(true); }, 4000);
@@ -138,6 +161,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     async function load() {
       if (checking || signingOutRef.current) return;
       checking = true;
+      let retryScheduled = false;
       lastCheck = Date.now();
       const version = ++checkVersion;
       const generation = sessionGeneration.current;
@@ -156,6 +180,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           verified = false;
           return;
         }
+        transientAttempts = 0;
         verifiedBinding = binding;
         verified = true;
         setUser(me.user);
@@ -164,7 +189,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         setSlowAuth(false);
         window.clearTimeout(slowTimer);
 
-        refreshWorkspaceStatus();
+        refreshWorkspaceStatus(false);
       } catch (error) {
         if (!active || version !== checkVersion || generation !== sessionGeneration.current || signingOutRef.current) return;
         if (error instanceof ApiClientError && error.status === 401) {
@@ -175,14 +200,28 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           setWorkspaceStatus(null);
           router.replace(`/auth?mode=signin&next=${encodeURIComponent(window.location.pathname)}`);
         } else if (!verified) {
-          setAuthError('The session could not be verified. The server may be waking up or the connection may be slow. Try again.');
+          if (transientAttempts < 2) {
+            transientAttempts += 1;
+            retryScheduled = true;
+            const delayMs = transientAttempts === 1 ? 1200 : 2500;
+            window.clearTimeout(transientRetryTimer);
+            transientRetryTimer = window.setTimeout(() => {
+              if (active && !verified && !signingOutRef.current && generation === sessionGeneration.current) {
+                void load();
+              }
+            }, delayMs);
+          } else {
+            setAuthError('The session could not be verified. The server may be waking up or the connection may be slow. Try again.');
+          }
         }
       } finally {
         checking = false;
         if (active && retryRejected && !signingOutRef.current) {
           retryRejected = false;
           void load();
-        } else if (active && generation === sessionGeneration.current && !signingOutRef.current) setLoadingAuth(false);
+        } else if (active && !retryScheduled && generation === sessionGeneration.current && !signingOutRef.current) {
+          setLoadingAuth(false);
+        }
       }
     }
 
@@ -190,6 +229,14 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       if (document.hidden) return;
       if (verified && currentSessionBinding() !== verifiedBinding) onRejected();
       else if (Date.now() - lastCheck >= 60_000) void load();
+    }
+
+    function onOnline() {
+      if (!active || verified || signingOutRef.current) return;
+      transientAttempts = 0;
+      setAuthError(null);
+      setLoadingAuth(true);
+      void load();
     }
 
     const justSignedIn = consumeSignIn();
@@ -203,14 +250,20 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       setUser(justSignedIn);
       setLoadingAuth(false);
       window.clearTimeout(slowTimer);
-      refreshWorkspaceStatus();
+      refreshWorkspaceStatus(false);
     }
     const timer = window.setInterval(refreshWhenVisible, 60_000);
+    const statusPoll = window.setInterval(() => {
+      if (verified && !document.hidden && !signingOutRef.current) refreshWorkspaceStatus(false);
+    }, 30_000);
     document.addEventListener('visibilitychange', refreshWhenVisible);
     window.addEventListener('focus', refreshWhenVisible);
+    window.addEventListener('online', onOnline);
     function onRejected() {
       if (signingOutRef.current) return;
       clearWorkspaceStartupReads();
+      window.clearTimeout(transientRetryTimer);
+      transientAttempts = 0;
       // Hide the old workspace immediately, even before the recheck starts.
       sessionGeneration.current++;
       verified = false;
@@ -228,18 +281,32 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     function onSessionTransition(event: StorageEvent) {
       if (event.key === workspaceSessionEvent) onRejected();
     }
+    let mutationTimer: number | undefined;
+    function onWorkspaceMutation() {
+      if (!verified || signingOutRef.current) return;
+      window.clearTimeout(mutationTimer);
+      mutationTimer = window.setTimeout(() => {
+        if (verified && !signingOutRef.current) refreshWorkspaceStatus(true);
+      }, 150);
+    }
     window.addEventListener('storage', onSessionTransition);
     window.addEventListener('actionbridge:session-rejected', onRejected);
+    window.addEventListener(workspaceMutationEvent, onWorkspaceMutation);
     return () => {
       active = false;
       statusVersion.current++;
       controller.abort();
       clearWorkspaceStartupReads();
       window.clearTimeout(slowTimer);
+      window.clearTimeout(transientRetryTimer);
+      window.clearTimeout(mutationTimer);
       window.clearInterval(timer);
+      window.clearInterval(statusPoll);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
       window.removeEventListener('focus', refreshWhenVisible);
+      window.removeEventListener('online', onOnline);
       window.removeEventListener('actionbridge:session-rejected', onRejected);
+      window.removeEventListener(workspaceMutationEvent, onWorkspaceMutation);
       window.removeEventListener('storage', onSessionTransition);
     };
   }, [router, authRetry, refreshWorkspaceStatus]);
@@ -322,13 +389,14 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     { href: '/mcp', label: 'Clients', icon: Plug },
   ];
 
-  const navLink = (item: { href: string; label: string; icon: typeof Settings; badge?: number }) => {
+  const navLink = (item: { href: string; label: string; icon: typeof Settings; badge?: number }, collapsed = false) => {
     const Icon = item.icon;
     return (
       <Link
         key={item.href}
         href={item.href}
         aria-current={pathname === item.href ? 'page' : undefined}
+        title={collapsed ? item.label : undefined}
         onMouseEnter={() => prefetchDestination(item.href)}
         onMouseLeave={clearIntent}
         onFocus={() => prefetchDestination(item.href)}
@@ -336,11 +404,11 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         onClick={() => { clearIntent(); if (user && item.href !== pathname) prefetchWorkspaceRoute(item.href); setMobileOpen(false); }}
         className="ab-nav-item"
       >
-        <span className="flex items-center gap-2.5">
+        <span className="flex items-center gap-2.5 min-w-0">
           <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-          {item.label}
+          <span className={collapsed ? 'sr-only' : 'truncate'}>{item.label}</span>
         </span>
-        {item.badge !== undefined && <span className="ws-count">{item.badge}</span>}
+        {item.badge !== undefined && <span className={collapsed ? 'ws-count ws-count-compact' : 'ws-count'}>{item.badge}</span>}
       </Link>
     );
   };
@@ -354,19 +422,29 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
   const pageTitle = ROUTE_TITLES[pathname] ?? 'Dashboard';
 
-  const sidebarContent = (
-    <div className="ab-sidebar ws-sidebar">
+  const renderSidebar = (collapsed: boolean) => (
+    <div className="ab-sidebar ws-sidebar" data-collapsed={collapsed ? 'true' : undefined}>
       <div>
         <div className="ws-brand-row">
-          <Link href="/overview" className="flex items-center gap-2.5">
+          <Link href="/overview" className="flex items-center gap-2.5 min-w-0" aria-label={collapsed ? 'ActionBridge Home' : undefined}>
             <ActionBridgeLogo className="h-8 w-8 shrink-0" />
-            <span className="ws-brand-name">ActionBridge</span>
+            <span className={collapsed ? 'sr-only' : 'ws-brand-name'}>ActionBridge</span>
           </Link>
           <button
             type="button"
-            ref={mobileCloseButtonRef}
+            onClick={toggleSidebar}
+            className="ws-collapse-btn hidden lg:inline-flex"
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-expanded={!collapsed}
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          >
+            {collapsed ? <PanelLeftOpen className="h-4 w-4" aria-hidden="true" /> : <PanelLeftClose className="h-4 w-4" aria-hidden="true" />}
+          </button>
+          <button
+            type="button"
+            ref={collapsed ? undefined : mobileCloseButtonRef}
             onClick={() => setMobileOpen(false)}
-            className="rounded-md p-1 text-zinc-500 hover:bg-zinc-100 lg:hidden dark:hover:bg-zinc-800"
+            className="rounded-md p-1 text-[var(--ab-muted-text)] hover:bg-[var(--ab-surface-muted)] lg:hidden"
             aria-label="Close navigation"
           >
             <X className="h-5 w-5" />
@@ -376,64 +454,124 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         <button
           type="button"
           disabled={!user}
+          aria-label={collapsed ? 'Search workspace' : undefined}
+          title={collapsed ? 'Search workspace (Ctrl K)' : undefined}
           onClick={() => { setMobileOpen(false); setPaletteOpen(true); }}
           className="ws-search disabled:opacity-60"
         >
           <span className="flex items-center gap-2">
-            <Search className="h-3.5 w-3.5" />
-            <span>Search workspace</span>
+            <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className={collapsed ? 'sr-only' : undefined}>Search workspace</span>
           </span>
-          <kbd>Ctrl K</kbd>
+          {!collapsed && <kbd aria-hidden="true">Ctrl K</kbd>}
         </button>
 
         <nav className="ws-nav" aria-label="Primary Navigation">
           {navGroups.map((group) => (
             <div key={group.label || 'top'}>
-              {group.label && <div className="ws-nav-label">{group.label}</div>}
-              <div className="space-y-0.5">{group.items.map(navLink)}</div>
+              {group.label && (
+                <div className={collapsed ? 'ws-nav-divider' : 'ws-nav-label'}>
+                  <span className={collapsed ? 'sr-only' : undefined}>{group.label}</span>
+                </div>
+              )}
+              <div className="space-y-0.5">{group.items.map((item) => navLink(item, collapsed))}</div>
             </div>
           ))}
-          <div className="mt-4">{navLink(settingsItem)}</div>
+          <div className="mt-4">{navLink(settingsItem, collapsed)}</div>
         </nav>
       </div>
 
       <div className="ws-account-footer">
-        {user ? <div className="flex items-center justify-between gap-2 px-1">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <div className="ws-avatar">{initials || 'AB'}</div>
-            <div className="min-w-0">
-              <div className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                {user.name}
-              </div>
-              <div className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
-                {user.email}
-              </div>
+        {user ? (
+          <div className={collapsed ? 'flex flex-col items-center gap-2' : 'flex items-center justify-between gap-2 px-1'}>
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="ws-avatar" title={collapsed ? `${user.name} (${user.email})` : undefined}>{initials || 'AB'}</div>
+              {!collapsed && (
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-semibold text-[var(--ab-text)]">
+                    {user.name}
+                  </div>
+                  <div className="truncate text-[11px] text-[var(--ab-muted-text)]">
+                    {user.email}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className={collapsed ? 'flex flex-col items-center gap-1' : 'flex items-center gap-0.5'}>
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label="Toggle theme"
+                title="Toggle theme"
+                className="rounded-lg p-1.5 text-[var(--ab-muted-text)] transition-colors hover:bg-[var(--ab-surface-muted)] hover:text-[var(--ab-text)]"
+              >
+                {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                disabled={signingOut}
+                aria-label="Sign out"
+                title="Sign out"
+                className="rounded-lg p-1.5 text-[var(--ab-muted-text)] transition-colors hover:bg-[var(--ab-surface-muted)] hover:text-[var(--ab-deny)]"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
             </div>
           </div>
-          <div className="flex items-center gap-0.5">
+        ) : (
+          <div className={collapsed ? 'flex justify-center' : 'flex items-center justify-between gap-2 px-1'}>
+            {!collapsed && <span className="text-xs text-[var(--ab-muted-text)]">Personal workspace</span>}
             <button
               type="button"
               onClick={toggleTheme}
               aria-label="Toggle theme"
-              title="Toggle theme"
-              className="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+              className="rounded-lg p-1.5 text-[var(--ab-muted-text)] transition-colors hover:bg-[var(--ab-surface-muted)] hover:text-[var(--ab-text)]"
             >
-              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-            <button
-              type="button"
-              onClick={handleLogout}
-              disabled={signingOut}
-              aria-label="Sign out"
-              title="Sign out"
-              className="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:text-zinc-400 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
-            >
-              <LogOut className="h-4 w-4" />
+              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
             </button>
           </div>
-        </div> : <div className="flex items-center justify-between gap-2 px-1"><span className="text-xs text-[var(--ab-muted-text)]">Personal workspace</span><button type="button" onClick={toggleTheme} aria-label="Toggle theme" className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800">{theme==='dark'?<Sun size={16}/>:<Moon size={16}/>}</button></div>}
+        )}
       </div>
     </div>
+  );
+
+  const workspaceHeader = (
+    <header className="ab-workspace-header ws-header sticky top-0 z-30 flex min-w-0 items-center justify-between gap-2 px-4 lg:px-8">
+      <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 text-xs text-[var(--ab-muted-text)]">
+          <span className="font-semibold text-[var(--ab-text)]">{pageTitle}</span>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          disabled={!user}
+          onClick={() => setPaletteOpen(true)}
+          aria-label="Search workspace"
+          className="ws-mobile-search inline-flex items-center gap-2 lg:hidden"
+        >
+          <Search className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Search</span>
+        </button>
+        {approvalsBadge !== undefined && <Link href="/approvals" className="ws-tag" data-tone="wait">{approvalsBadge} waiting</Link>}
+        {user && <NotificationCentre />}
+        <span
+          role="status"
+          className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] font-medium md:inline-flex ${
+            health?.status === 'ok'
+              ? 'border-[var(--ab-ok)]/30 text-[var(--ab-ok)]'
+              : health?.status === 'degraded'
+                ? 'border-[var(--ab-wait)]/35 text-[var(--ab-wait)]'
+                : 'border-[var(--ab-border)] text-[var(--ab-muted-text)]'
+          }`}
+        >
+          <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+          {health?.status === 'ok' ? 'Platform operational' : health?.status === 'degraded' ? 'Platform degraded' : loadingAuth ? (slowAuth ? 'Server starting' : 'Connecting') : 'Status unavailable'}
+        </span>
+      </div>
+    </header>
   );
 
   return (
@@ -444,7 +582,12 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       >
         Skip to main content
       </a>
-      <aside className="ws-desktop-sidebar sticky top-0 hidden h-screen shrink-0 lg:block">{sidebarContent}</aside>
+      <aside
+        className="ws-desktop-sidebar sticky top-0 hidden h-screen shrink-0 lg:block"
+        data-collapsed={sidebarCollapsed ? 'true' : undefined}
+      >
+        {renderSidebar(sidebarCollapsed)}
+      </aside>
 
       {mobileOpen && (
         <dialog
@@ -470,7 +613,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             }
           }}
         >
-          <div className="ab-mobile-drawer relative z-10 w-[min(18rem,85vw)] shadow-2xl">{sidebarContent}</div>
+          <div className="ab-mobile-drawer relative z-10 w-[min(18rem,85vw)] shadow-2xl">{renderSidebar(false)}</div>
           <button
             type="button"
             aria-label="Close navigation overlay"
@@ -481,53 +624,35 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       )}
 
       <div className="ws-content flex min-w-0 flex-1 flex-col">
-        <header className="ab-workspace-header ws-header sticky top-0 z-30 flex min-w-0 items-center justify-between gap-2 px-4 lg:px-8">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-              <span className="font-medium text-zinc-900 dark:text-zinc-100">{pageTitle}</span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={!user}
-              onClick={() => setPaletteOpen(true)}
-              aria-label="Search workspace" className="ws-mobile-search inline-flex items-center gap-2 lg:hidden"
-            >
-              <Search className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Search</span>
-            </button>
-            {approvalsBadge !== undefined && <Link href="/approvals" className="ws-tag" data-tone="wait">{approvalsBadge} waiting</Link>}
-            <span
-              role="status"
-              className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] font-medium md:inline-flex ${
-                health?.status === 'ok'
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300'
-                  : health?.status === 'degraded'
-                    ? 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300'
-                    : 'border-zinc-200 bg-zinc-100 text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400'
-              }`}
-            >
-              <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
-              {health?.status === 'ok' ? 'Platform operational' : health?.status === 'degraded' ? 'Platform degraded' : loadingAuth ? (slowAuth ? 'Server starting' : 'Connecting') : 'Status unavailable'}
-            </span>
-          </div>
-        </header>
-
-        <main id="main-content" tabIndex={-1} className="ab-workspace-main ws-main mx-auto w-full min-w-0 flex-1">
-          {logoutError && <div role="alert" className="ws-notice mb-4" >Sign-out request failed. Your session may still be active. <button type="button" onClick={handleLogout} disabled={signingOut} className="underline">Retry sign out</button></div>}
-          {user ? <WorkspaceSnapshotProvider key={user.id} user={user} runtime={{
+        {user ? (
+          <WorkspaceSnapshotProvider
+            key={user.id}
+            user={user}
+            runtime={{
               status: workspaceStatus,
               health: health?.status === 'ok' || health?.status === 'degraded' ? health.status : 'unavailable',
+              services: health?.services,
               refresh: refreshWorkspaceStatus,
-            }}>
-            <ConfirmProvider><div className="ws-route-content">{children}</div></ConfirmProvider>
-          </WorkspaceSnapshotProvider> : <div className="ws-page space-y-4">
-            <div><h1>{pageTitle}</h1><p className="mt-1 text-sm text-[var(--ab-muted-text)]">{ROUTE_DESCRIPTIONS[pathname] ?? "Personal workspace"}</p></div>
-            {authError ? <div role="alert" className="ab-panel space-y-3 p-5"><h2 className="font-semibold">Connection unavailable</h2><p className="text-sm text-[var(--ab-muted-text)]">{authError}</p><button type="button" className="ab-primary-button" onClick={()=>{setAuthError(null);setSlowAuth(false);setLoadingAuth(true);setAuthRetry(n=>n+1);}}>Retry connection</button></div> : <span className="sr-only" role="status">{loadingAuth ? (slowAuth ? 'The server is starting. Your private data will appear when the connection is ready.' : 'Connecting to workspace') : 'Redirecting to sign in'}</span>}
-          </div>}
-        </main>
+            }}
+          >
+            {workspaceHeader}
+            <main id="main-content" tabIndex={-1} className="ab-workspace-main ws-main mx-auto w-full min-w-0 flex-1">
+              {logoutError && <div role="alert" className="ws-notice mb-4">Sign-out request failed. Your session may still be active. <button type="button" onClick={handleLogout} disabled={signingOut} className="underline">Retry sign out</button></div>}
+              <ConfirmProvider><div className="ws-route-content">{children}</div></ConfirmProvider>
+            </main>
+          </WorkspaceSnapshotProvider>
+        ) : (
+          <>
+            {workspaceHeader}
+            <main id="main-content" tabIndex={-1} className="ab-workspace-main ws-main mx-auto w-full min-w-0 flex-1">
+              {logoutError && <div role="alert" className="ws-notice mb-4">Sign-out request failed. Your session may still be active. <button type="button" onClick={handleLogout} disabled={signingOut} className="underline">Retry sign out</button></div>}
+              <div className="ws-page space-y-4">
+                <div><h1>{pageTitle}</h1><p className="mt-1 text-sm text-[var(--ab-muted-text)]">{ROUTE_DESCRIPTIONS[pathname] ?? 'Personal workspace'}</p></div>
+                {authError ? <div role="alert" className="ab-panel space-y-3 p-5"><h2 className="font-semibold">Connection unavailable</h2><p className="text-sm text-[var(--ab-muted-text)]">{authError}</p><button type="button" className="ab-primary-button" onClick={() => { setAuthError(null); setSlowAuth(false); setLoadingAuth(true); setAuthRetry((n) => n + 1); }}>Retry connection</button></div> : <span className="sr-only" role="status">{loadingAuth ? (slowAuth ? 'The server is starting. Your private data will appear when the connection is ready.' : 'Connecting to workspace') : 'Redirecting to sign in'}</span>}
+              </div>
+            </main>
+          </>
+        )}
       </div>
 
       <nav className="ws-tabbar" aria-label="Quick navigation">

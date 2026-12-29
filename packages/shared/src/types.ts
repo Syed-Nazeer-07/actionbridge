@@ -8,6 +8,7 @@ export const PROVIDER_IDS = [
   'todoist',
   'google-drive',
   'vercel','netlify','railway','linear','trello','jira','gmail','outlook','telegram',
+  'supabase','render','google-docs','spotify','microsoft-teams','gitlab','google-meet','dropbox','asana','figma','google-forms','zoom',
 ] as const;
 
 export type BuiltInProviderId = (typeof PROVIDER_IDS)[number];

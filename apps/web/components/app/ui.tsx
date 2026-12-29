@@ -15,6 +15,72 @@ export function Tag({ tone, children }: { tone?: Tone; children: React.ReactNode
   return <span className="ws-tag" data-tone={tone}>{children}</span>;
 }
 
+export function StatCard({
+  label,
+  value,
+  hint,
+  tone,
+}: {
+  label: string;
+  value: React.ReactNode;
+  hint?: string;
+  tone?: Tone;
+}) {
+  return (
+    <div className="ws-card ws-kpi">
+      <div className="ws-kpi-label">
+        <span>{label}</span>
+        {tone && <span className="ws-kpi-dot" data-tone={tone} aria-hidden="true" />}
+      </div>
+      <div className="ws-kpi-value">{value}</div>
+      {hint && <p className="ws-kpi-hint">{hint}</p>}
+    </div>
+  );
+}
+
+export function EmptyState({
+  icon,
+  title,
+  description,
+  action,
+}: {
+  icon?: React.ReactNode;
+  title: string;
+  description: string;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div className="ws-empty">
+      {icon && <div className="ws-empty-icon" aria-hidden="true">{icon}</div>}
+      <h3>{title}</h3>
+      <p>{description}</p>
+      {action && <div className="ws-row justify-center">{action}</div>}
+    </div>
+  );
+}
+
+export function ServiceStatusItem({
+  name,
+  statusLabel,
+  detail,
+  tone,
+}: {
+  name: string;
+  statusLabel: string;
+  detail: string;
+  tone?: Tone;
+}) {
+  return (
+    <div className="ws-service-item">
+      <div className="ws-service-head">
+        <strong>{name}</strong>
+        <Tag tone={tone}>{statusLabel}</Tag>
+      </div>
+      <p className="ws-small ws-muted ws-break">{detail}</p>
+    </div>
+  );
+}
+
 export function AppIcon({ provider, size = 34 }: { provider: string; size?: number }) {
   return (
     <span aria-hidden="true" className="grid shrink-0 place-items-center rounded-lg border border-[var(--ab-border)] bg-[var(--ab-surface-muted)]" style={{ width: size, height: size }}>

@@ -1,150 +1,298 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActionApprovalCard,
+  WorkflowApprovalCard,
+  executionBadgeMeta,
+  formatTimeRemaining,
+  type ApprovalItem,
+  type WorkflowApprovalItem,
+} from '@/components/app/ApprovalCardDetails';
 import { useConfirm } from '@/components/app/ConfirmProvider';
-import { AppIcon, PageHeader, Tag, actionLabel, type Tone } from '@/components/app/ui';
-import { useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
+import { AppIcon, PageHeader, Tag, actionLabel } from '@/components/app/ui';
+import { useWorkspaceRuntime, useWorkspaceSnapshot } from '@/components/WorkspaceSnapshots';
 import { PageSkeleton } from '@/components/Skeleton';
 import { useToast } from '@/components/ToastProvider';
 import { ApiClientError, apiFetch } from '@/lib/api';
 import { providerName } from '@/lib/provider-directory';
 
-interface ApprovalItem {
-  id: string;
-  provider: string;
-  toolName: string;
-  riskLevel: string;
-  summary: string;
-  argumentsPreview: Record<string, unknown>;
-  status: string;
-  requestedBySource: string;
-  expiresAt: string;
-  createdAt: string;
-}
-
-interface WorkflowApprovalItem {
-  decidedAt?:string;stepStatus?:string;id:string;runId:string;workflowId:string;workflowName:string;stepId:string;
-  summary:string|null;argumentsPreview:Record<string,unknown>;expiresAt:string;
-}
-
 const STATUS_OPTIONS = ['pending', 'approved', 'consumed', 'denied', 'expired', 'all', 'history'] as const;
 
 const FILTER_LABELS: Record<(typeof STATUS_OPTIONS)[number], string> = {
-  pending: 'Waiting', approved: 'Approved', consumed: 'Used', denied: 'Rejected', expired: 'Expired', all: 'All', history: 'Workflow history',
+  pending: 'Waiting',
+  approved: 'Approved (awaiting retry)',
+  consumed: 'Executed',
+  denied: 'Rejected',
+  expired: 'Expired',
+  all: 'All',
+  history: 'History',
 };
 
-const STATUS_TONE: Record<string, Tone | undefined> = { pending: 'wait', approved: 'ok', consumed: 'ok', denied: 'deny' };
-
-// The redacted preview as readable rows. Structured values stay as JSON.
-function Fields({ value }: { value: Record<string, unknown> }) {
-  const entries = Object.entries(value ?? {});
-  if (!entries.length) return <p className="ws-muted ws-small">This request has no arguments.</p>;
-  return (
-    <dl className="ws-kv">
-      {entries.map(([key, item]) => (
-        <div key={key} className="contents"><dt>{key}</dt><dd>{typeof item === 'string' ? item : JSON.stringify(item, null, 2)}</dd></div>
-      ))}
-    </dl>
-  );
-}
-
-function formatTimeRemaining(expiresAt: string, nowMs: number): { label: string; urgent: boolean } {
-  const diffSec = Math.floor((new Date(expiresAt).getTime() - nowMs) / 1000);
-  if (diffSec <= 0) return { label: 'Expired', urgent: true };
-  const mins = Math.floor(diffSec / 60);
-  const secs = diffSec % 60;
-  if (mins >= 60) {
-    const hrs = Math.floor(mins / 60);
-    return { label: `${hrs}h ${mins % 60}m left`, urgent: false };
-  }
-  if (mins > 0) {
-    return { label: `${mins}m ${secs}s left`, urgent: mins < 3 };
-  }
-  return { label: `${secs}s left`, urgent: true };
-}
-
 type PageCursor = { actionCursor: string; workflowCursor: string };
-export default function ApprovalsPage() {
+type DeepLinkedApproval =
+  | { kind: 'action'; approval: ApprovalItem }
+  | { kind: 'workflow'; workflowApproval: WorkflowApprovalItem };
+
+function ApprovalsContent() {
+  const searchParams = useSearchParams();
+  const requestedId = searchParams.get('request')?.trim() || null;
+
   const { toast } = useToast();
   const confirm = useConfirm();
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const { refresh: refreshWorkspaceStatus } = useWorkspaceRuntime();
+  const [selectedId, setSelectedId] = useState<string | null>(requestedId);
   const [statusFilter, setStatusFilter] = useState<string>('pending');
   const [snapshot, saveSnapshot] = useWorkspaceSnapshot<ApprovalItem[]>(`approvals:${statusFilter}`);
-  const [result, setResult] = useState<{ status: string; approvals: ApprovalItem[]; workflowApprovals:WorkflowApprovalItem[]; next?: PageCursor | null } | null>(null);
+  const [result, setResult] = useState<{
+    status: string;
+    approvals: ApprovalItem[];
+    workflowApprovals: WorkflowApprovalItem[];
+    next?: PageCursor | null;
+  } | null>(null);
+  const [deepLinked, setDeepLinked] = useState<DeepLinkedApproval | null>(null);
+  const [deepLinkError, setDeepLinkError] = useState<string | null>(null);
+
   const currentApprovals = result?.status === statusFilter ? result.approvals : snapshot;
   const approvals = currentApprovals ?? [];
-  const workflowApprovals = result?.status===statusFilter ? result.workflowApprovals : [];
-  const showWorkflowApprovals=statusFilter==='pending'||statusFilter==='all';
+  const workflowApprovals = result?.status === statusFilter ? result.workflowApprovals : [];
+  const showWorkflowApprovals = statusFilter === 'pending' || statusFilter === 'all';
+
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [decidingId, setDecidingId] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [reviewed, setReviewed] = useState<Record<string, boolean>>({});
   const decisionPending = useRef(false);
   const request = useRef<AbortController | null>(null);
+  const lastDigestRef = useRef<string | null>(null);
   const [query, setQuery] = useState('');
-  const visible = approvals.filter((item) => [item.toolName, item.provider, item.summary, item.id].some((value) => value.toLowerCase().includes(query.trim().toLowerCase())));
 
-  const visibleWorkflow = workflowApprovals.filter(item=>[item.workflowName,item.stepId,item.runId,item.summary??''].some(value=>value.toLowerCase().includes(query.trim().toLowerCase())));
+  useEffect(() => {
+    if (requestedId) setSelectedId(requestedId);
+  }, [requestedId]);
 
-  const loadApprovals = useCallback(async (isRefresh = false, cursor?: PageCursor) => {
-    request.current?.abort();
-    const controller = new AbortController();
-    request.current = controller;
-    setRefreshing(isRefresh);
-    setLoading(!isRefresh);
-    setError(null);
+  const visible = approvals.filter((item) =>
+    [
+      item.toolName,
+      item.provider,
+      item.summary,
+      item.id,
+      item.destination ?? '',
+      item.client?.name ?? '',
+    ].some((value) => value.toLowerCase().includes(query.trim().toLowerCase()))
+  );
+
+  const visibleWorkflow = workflowApprovals.filter((item) =>
+    [item.workflowName, item.stepId, item.runId, item.summary ?? '', item.id].some((value) =>
+      value.toLowerCase().includes(query.trim().toLowerCase())
+    )
+  );
+
+  const fetchDeepLinked = useCallback(async (id: string, signal?: AbortSignal) => {
     try {
-      const params = new URLSearchParams({ status: statusFilter, ...cursor });
-      if (query.trim()) params.set('q',query.trim());
-      const res = await apiFetch<{ approvals: ApprovalItem[]; workflowApprovals:WorkflowApprovalItem[]; next?: PageCursor | null }>(
-        `/api/approvals?${params}`, { signal: controller.signal }
-      );
-      if (!controller.signal.aborted) {
-        setResult(previous => ({
-          status: statusFilter, next: res.next,
-          approvals: [...(cursor ? previous?.approvals ?? [] : []), ...res.approvals],
-          workflowApprovals: [...(cursor ? previous?.workflowApprovals ?? [] : []), ...(res.workflowApprovals ?? [])],
-        }));
-        if (!cursor && !query.trim())
-        saveSnapshot(res.approvals);
-      }
+      setDeepLinkError(null);
+      const data = await apiFetch<DeepLinkedApproval>(`/api/approvals/${encodeURIComponent(id)}`, {
+        signal,
+      });
+      if (!signal?.aborted) setDeepLinked(data);
     } catch (err) {
-      if (!controller.signal.aborted) setError(err instanceof ApiClientError ? err.message : 'Unable to load approvals.');
-    } finally {
-      if (!controller.signal.aborted) {
-        setLoading(false);
-        setRefreshing(false);
+      if (!signal?.aborted) {
+        setDeepLinked(null);
+        setDeepLinkError(err instanceof ApiClientError ? err.message : 'Unable to load requested approval.');
       }
     }
-  }, [saveSnapshot, statusFilter, query]);
+  }, []);
+
+  useEffect(() => {
+    if (!requestedId) {
+      setDeepLinked(null);
+      setDeepLinkError(null);
+      return;
+    }
+    const controller = new AbortController();
+    void fetchDeepLinked(requestedId, controller.signal);
+    return () => controller.abort();
+  }, [fetchDeepLinked, requestedId]);
+
+  const loadApprovals = useCallback(
+    async (isRefresh = false, cursor?: PageCursor, silent = false) => {
+      request.current?.abort();
+      const controller = new AbortController();
+      request.current = controller;
+      if (!silent) {
+        setRefreshing(isRefresh);
+        setLoading(!isRefresh);
+        setError(null);
+      }
+      try {
+        const params = new URLSearchParams({ status: statusFilter, ...cursor });
+        if (query.trim()) params.set('q', query.trim());
+        if (!cursor && !query.trim() && !silent) {
+          void apiFetch<{ digest: string }>('/api/approvals/live', { signal: controller.signal })
+            .then((live) => {
+              if (!controller.signal.aborted && live?.digest) {
+                lastDigestRef.current = live.digest;
+              }
+            })
+            .catch(() => undefined);
+        }
+        const res = await apiFetch<{
+          approvals: ApprovalItem[];
+          workflowApprovals: WorkflowApprovalItem[];
+          next?: PageCursor | null;
+        }>(`/api/approvals?${params}`, { signal: controller.signal });
+        if (!controller.signal.aborted) {
+          setResult((previous) => ({
+            status: statusFilter,
+            next: res.next,
+            approvals: [...(cursor ? previous?.approvals ?? [] : []), ...res.approvals],
+            workflowApprovals: [...(cursor ? previous?.workflowApprovals ?? [] : []), ...(res.workflowApprovals ?? [])],
+          }));
+          if (!cursor && !query.trim()) saveSnapshot(res.approvals);
+        }
+      } catch (err) {
+        if (!controller.signal.aborted && !silent) {
+          setError(err instanceof ApiClientError ? err.message : 'Unable to load approvals.');
+        }
+      } finally {
+        if (!controller.signal.aborted && !silent) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [saveSnapshot, statusFilter, query]
+  );
 
   useEffect(() => {
     const timer = setTimeout(() => void loadApprovals(), query ? 250 : 0);
-    return () => { clearTimeout(timer); request.current?.abort(); };
-  }, [loadApprovals]);
-
-  const hasPending = useMemo(() => workflowApprovals.length>0 || approvals.some((a) => a.status === 'pending' || a.status === 'approved'), [approvals,workflowApprovals]);
+    return () => {
+      clearTimeout(timer);
+      request.current?.abort();
+    };
+  }, [loadApprovals, query]);
 
   useEffect(() => {
-    if (!hasPending) return;
+    if (query.trim() || result?.next) return;
+    let active = true;
+    let polling = false;
+    const poll = async () => {
+      if (!active || polling || decisionPending.current || document.visibilityState !== 'visible') return;
+      polling = true;
+      try {
+        const live = await apiFetch<{ digest: string }>('/api/approvals/live');
+        if (!active || !live?.digest) return;
+        if (lastDigestRef.current === null) {
+          lastDigestRef.current = live.digest;
+          return;
+        }
+        if (live.digest !== lastDigestRef.current) {
+          lastDigestRef.current = live.digest;
+          refreshWorkspaceStatus();
+          void loadApprovals(true, undefined, true);
+          if (requestedId) void fetchDeepLinked(requestedId);
+        }
+      } catch {
+        // Ignore transient background poll errors; next interval retries cleanly.
+      } finally {
+        polling = false;
+      }
+    };
+    const id = window.setInterval(() => {
+      void poll();
+    }, 1_500);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
+  }, [fetchDeepLinked, loadApprovals, query, refreshWorkspaceStatus, requestedId, result?.next]);
+
+  const deepAction = deepLinked?.kind === 'action' ? deepLinked.approval : null;
+  const deepWorkflow = deepLinked?.kind === 'workflow' ? deepLinked.workflowApproval : null;
+
+  const hasOpenApprovals = useMemo(() => {
+    if (workflowApprovals.length > 0) return true;
+    if (approvals.some((a) => a.status === 'pending' || a.status === 'approved')) return true;
+    if (deepAction && (deepAction.status === 'pending' || deepAction.status === 'approved')) return true;
+    return Boolean(deepWorkflow && !deepWorkflow.decidedAt);
+  }, [approvals, deepAction, deepWorkflow, workflowApprovals.length]);
+
+  const hasUrgent = useMemo(() => {
+    const soon = nowMs + 120_000;
+    return (
+      approvals.some((a) => (a.status === 'pending' || a.status === 'approved') && Date.parse(a.expiresAt) <= soon) ||
+      workflowApprovals.some((w) => Date.parse(w.expiresAt) <= soon)
+    );
+  }, [approvals, nowMs, workflowApprovals]);
+
+  useEffect(() => {
+    if (!hasOpenApprovals) return;
     setNowMs(Date.now());
-    const id = setInterval(() => setNowMs(Date.now()), 5000);
+    const id = setInterval(() => setNowMs(Date.now()), hasUrgent ? 1_000 : 5_000);
     return () => clearInterval(id);
-  }, [hasPending]);
+  }, [hasOpenApprovals, hasUrgent]);
+
+  const selectRequest = (id: string) => {
+    setSelectedId(id);
+    if (requestedId && requestedId !== id) {
+      setDeepLinked(null);
+      setDeepLinkError(null);
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(null, '', '/approvals');
+      }
+    }
+  };
+
+  const clearDirectLink = () => {
+    setDeepLinked(null);
+    setDeepLinkError(null);
+    setSelectedId(null);
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', '/approvals');
+    }
+  };
+
+  const copyValue = async (key: string, text: string, successMessage: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      toast.success(successMessage);
+      setTimeout(() => setCopiedKey(null), 1500);
+    } catch {
+      toast.error('Clipboard unavailable. Select and copy the value manually.');
+    }
+  };
 
   const decide = async (item: ApprovalItem, decision: 'approve' | 'deny') => {
-    if (decisionPending.current || loading || refreshing || error || result?.status !== statusFilter || Date.parse(item.expiresAt) <= Date.now()) return;
+    const allowDeepDecision = Boolean(deepAction && deepAction.id === item.id);
+    if (
+      decisionPending.current ||
+      loading ||
+      refreshing ||
+      error ||
+      (!allowDeepDecision && result?.status !== statusFilter) ||
+      Date.parse(item.expiresAt) <= Date.now()
+    ) {
+      return;
+    }
     if (decision === 'approve' && (item.status !== 'pending' || !reviewed[item.id])) return;
     if (decision === 'deny') {
       const unused = item.status === 'approved';
-      if (!(await confirm({
-        title: unused ? 'Revoke this approval?' : 'Reject this request?',
-        body: unused ? 'Revoke this unused approval?' : 'Reject this action request?',
-        action: unused ? 'Revoke' : 'Reject', cancel: 'Go back', danger: true,
-      }))) return;
+      if (
+        !(await confirm({
+          title: unused ? 'Revoke this approval?' : 'Reject this request?',
+          body: unused ? 'Revoke this unused approval? Pending client retries using this ID will fail.' : 'Reject this action request?',
+          action: unused ? 'Revoke' : 'Reject',
+          cancel: 'Go back',
+          danger: true,
+        }))
+      ) {
+        return;
+      }
       if (decisionPending.current || Date.parse(item.expiresAt) <= Date.now()) return;
     }
     const { id } = item;
@@ -152,15 +300,26 @@ export default function ApprovalsPage() {
     setError(null);
     setDecidingId(id);
     try {
-      await apiFetch(`/api/approvals/${id}/${decision}`, {
+      const res = await apiFetch<{ approval: ApprovalItem }>(`/api/approvals/${id}/${decision}`, {
         method: 'POST',
         body: JSON.stringify({}),
       });
-      toast.success(decision === 'approve' ? 'Action approved once. The client must still execute it.' : 'Approval denied or revoked.');
+      if (deepAction && deepAction.id === id) {
+        setDeepLinked({ kind: 'action', approval: res.approval });
+      }
+      toast.success(
+        decision === 'approve'
+          ? 'Approved once. It is NOT executed yet — waiting for the client retry.'
+          : item.status === 'approved'
+            ? 'Unused approval revoked.'
+            : 'Approval request rejected.'
+      );
+      refreshWorkspaceStatus(true);
       await loadApprovals(true);
     } catch (err) {
       const msg = err instanceof ApiClientError ? err.message : 'Unable to update approval.';
       await loadApprovals(true);
+      if (requestedId) void fetchDeepLinked(requestedId);
       setError(msg);
       toast.error(msg);
     } finally {
@@ -169,145 +328,282 @@ export default function ApprovalsPage() {
     }
   };
 
-  const decideWorkflow = async(item:WorkflowApprovalItem,decision:'approve'|'deny') => {
-    if(decisionPending.current||loading||refreshing||error||result?.status!==statusFilter||Date.parse(item.expiresAt)<=Date.now())return;
-    if(decision==='approve'&&!reviewed[item.id])return;
-    if(decision==='deny'){
-      if(!(await confirm({title:'Decline and stop the run?',body:'Decline this write and stop remaining workflow steps? Previously completed actions are not undone.',action:'Decline and stop',cancel:'Go back',danger:true})))return;
-      if(decisionPending.current||Date.parse(item.expiresAt)<=Date.now())return;
+  const decideWorkflow = async (item: WorkflowApprovalItem, decision: 'approve' | 'deny') => {
+    const allowDeepDecision = Boolean(deepWorkflow && deepWorkflow.id === item.id);
+    if (
+      decisionPending.current ||
+      loading ||
+      refreshing ||
+      error ||
+      (!allowDeepDecision && result?.status !== statusFilter) ||
+      Date.parse(item.expiresAt) <= Date.now()
+    ) {
+      return;
     }
-    decisionPending.current=true;setDecidingId(item.id);setError(null);
+    if (decision === 'approve' && !reviewed[item.id]) return;
+    if (decision === 'deny') {
+      if (
+        !(await confirm({
+          title: 'Decline and stop the run?',
+          body: 'Decline this write and stop remaining workflow steps? Previously completed actions are not undone.',
+          action: 'Decline and stop',
+          cancel: 'Go back',
+          danger: true,
+        }))
+      ) {
+        return;
+      }
+      if (decisionPending.current || Date.parse(item.expiresAt) <= Date.now()) return;
+    }
+    decisionPending.current = true;
+    setDecidingId(item.id);
+    setError(null);
     try {
-      const {run}=await apiFetch<{run:{status:string;errorMessage?:string|null}}>(`/api/workflows/${item.workflowId}/runs/${item.runId}/approval`,{method:'POST',body:JSON.stringify({stepId:item.stepId,decision})});
-      if(decision==='approve'&&run.status==='failed')toast.error(run.errorMessage??'Run stopped without completing the approved write.');
-      else if(decision==='approve')toast.success('Approval recorded. The workflow can resume.');
-      else toast.success('Workflow stopped.');
+      const { run } = await apiFetch<{ run: { status: string; errorMessage?: string | null } }>(
+        `/api/workflows/${item.workflowId}/runs/${item.runId}/approval`,
+        { method: 'POST', body: JSON.stringify({ stepId: item.stepId, decision }) }
+      );
+      if (decision === 'approve' && run.status === 'failed') {
+        toast.error(run.errorMessage ?? 'Run stopped without completing the approved write.');
+      } else if (decision === 'approve') {
+        toast.success('Approval recorded. The workflow can resume.');
+      } else {
+        toast.success('Workflow stopped.');
+      }
+      refreshWorkspaceStatus(true);
       await loadApprovals(true);
-    }catch(err){
-      const message=err instanceof ApiClientError?err.message:'Unable to update workflow approval.';
-      await loadApprovals(true);setError(message);toast.error(message);
-    }finally{decisionPending.current=false;setDecidingId(null);}
-  };
-
-  const copyArguments = async (item: ApprovalItem) => {
-    try {
-      await navigator.clipboard.writeText(JSON.stringify(item.argumentsPreview, null, 2));
-      setCopiedId(item.id);
-      toast.success('Arguments preview copied.');
-      setTimeout(() => setCopiedId(null), 1500);
-    } catch { toast.error('Clipboard unavailable. Select and copy the preview manually.'); }
+      if (requestedId) void fetchDeepLinked(requestedId);
+    } catch (err) {
+      const message = err instanceof ApiClientError ? err.message : 'Unable to update workflow approval.';
+      await loadApprovals(true);
+      if (requestedId) void fetchDeepLinked(requestedId);
+      setError(message);
+      toast.error(message);
+    } finally {
+      decisionPending.current = false;
+      setDecidingId(null);
+    }
   };
 
   const workflowRows = showWorkflowApprovals ? visibleWorkflow : [];
-  const actionRows = statusFilter === 'history' || (error && !currentApprovals) ? [] : visible;
+  const actionRows = error && !currentApprovals ? [] : visible;
   const allIds = [...workflowRows.map((item) => item.id), ...actionRows.map((item) => item.id)];
   const activeId = selectedId && allIds.includes(selectedId) ? selectedId : allIds[0];
-  const activeWorkflow = workflowRows.find((item) => item.id === activeId);
-  const active = actionRows.find((item) => item.id === activeId);
 
-  const workflowDetail = (item: WorkflowApprovalItem) => {
-    const countdown = formatTimeRemaining(item.expiresAt, nowMs);
-    const unavailable = decidingId !== null || loading || refreshing || error !== null || result?.status !== statusFilter || Date.parse(item.expiresAt) <= nowMs;
-    return (
-      <article key={item.id} className="ws-card ws-pad ws-stack">
-        <div className="ws-between"><h2>Approve a write in {item.workflowName}</h2><Tag tone="wait">{countdown.label}</Tag></div>
-        <p className="ws-muted ws-break">{item.summary ?? 'Review this resolved write before resuming.'}</p>
-        <Fields value={item.argumentsPreview} />
-        <p className="ws-small ws-muted">Step {item.stepId}, run {item.runId.slice(0, 8)}. Arguments are redacted.</p>
-        <label className="ws-check"><input type="checkbox" checked={reviewed[item.id] ?? false} onChange={(event) => setReviewed((prev) => ({ ...prev, [item.id]: event.target.checked }))} />I reviewed the action and authorize this exact write once. Approval resumes the workflow; declining stops remaining steps without undoing earlier actions.</label>
-        <div className="ws-row">
-          <button type="button" className="ws-btn ws-btn-pri" disabled={unavailable || !reviewed[item.id]} onClick={() => void decideWorkflow(item, 'approve')}>Approve and resume</button>
-          <button type="button" className="ws-btn ws-btn-bad" disabled={unavailable} onClick={() => void decideWorkflow(item, 'deny')}>Decline and stop</button>
-        </div>
-      </article>
-    );
-  };
+  const listWorkflow = workflowRows.find((item) => item.id === activeId);
+  const listAction = actionRows.find((item) => item.id === activeId);
 
-  const actionDetail = (item: ApprovalItem) => {
-    const open = item.status === 'pending' || item.status === 'approved';
-    const countdown = open ? formatTimeRemaining(item.expiresAt, nowMs) : null;
-    const busy = decidingId !== null || loading || refreshing || error !== null || result?.status !== statusFilter;
-    const expired = new Date(item.expiresAt).getTime() <= nowMs;
-    return (
-      <article key={item.id} className="ws-card ws-pad ws-stack" aria-label={item.toolName}>
-        <div className="ws-between">
-          <h2>{actionLabel(item.toolName)} in {providerName(item.provider)}</h2>
-          <div className="ws-row">
-            <Tag tone={STATUS_TONE[item.status]}>{item.status === 'denied' ? 'Rejected' : countdown?.label === 'Expired' ? 'Expired' : FILTER_LABELS[item.status as keyof typeof FILTER_LABELS] ?? item.status}</Tag>
-            {countdown && countdown.label !== 'Expired' && <Tag tone={countdown.urgent ? 'deny' : undefined}>{countdown.label}</Tag>}
-          </div>
-        </div>
-        <p className="ws-break">{item.summary}</p>
-        <Fields value={item.argumentsPreview} />
-        <details className="ws-small">
-          <summary className="font-semibold">Request details and raw preview</summary>
-          <dl className="ws-kv mt-3">
-            <dt>Action</dt><dd><code>{item.toolName}</code> ({item.riskLevel})</dd>
-            <dt>Came from</dt><dd>{item.requestedBySource}</dd>
-            <dt>Created</dt><dd><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time></dd>
-            <dt>Expires</dt><dd><time dateTime={item.expiresAt}>{new Date(item.expiresAt).toLocaleString()}</time></dd>
-            <dt>Request ID</dt><dd><code>{item.id}</code></dd>
-          </dl>
-          <pre className="ws-code mt-2" tabIndex={0} aria-label="Redacted arguments preview">{JSON.stringify(item.argumentsPreview, null, 2)}</pre>
-          <button type="button" className="ws-btn ws-btn-sm mt-2" onClick={() => copyArguments(item)}>{copiedId === item.id ? 'Copied' : 'Copy JSON'}</button>
-        </details>
-        {item.status === 'pending' && !expired && (
-          <>
-            <p className="ws-small ws-muted">Approving lets the client send this exact request once more. Nothing changes until it does.</p>
-            <label className="ws-check"><input type="checkbox" checked={reviewed[item.id] ?? false} onChange={(event) => setReviewed((prev) => ({ ...prev, [item.id]: event.target.checked }))} />I reviewed the request, including any redacted details in the original client, and authorize this exact action once.</label>
-          </>
-        )}
-        {open && (
-          <div className="ws-row">
-            {item.status === 'pending' && <button type="button" className="ws-btn ws-btn-pri" disabled={busy || expired || !reviewed[item.id]} onClick={() => decide(item, 'approve')}>Approve Once</button>}
-            <button type="button" className="ws-btn ws-btn-bad" disabled={busy || expired} onClick={() => decide(item, 'deny')}>{item.status === 'approved' ? 'Revoke unused approval' : 'Reject'}</button>
-          </div>
-        )}
-      </article>
-    );
-  };
+  // Prefer live list item when present, falling back to direct deep-linked lookup.
+  const displayedWorkflow =
+    (requestedId && workflowRows.find((w) => w.id === requestedId)) ??
+    (requestedId && deepWorkflow?.id === requestedId ? deepWorkflow : undefined) ??
+    (statusFilter !== 'history' ? listWorkflow : undefined);
+  const displayedAction =
+    (requestedId && actionRows.find((a) => a.id === requestedId)) ??
+    (requestedId && deepAction?.id === requestedId ? deepAction : undefined) ??
+    (!displayedWorkflow ? listAction : undefined);
+
+  const showingExternalDeepLink = Boolean(
+    requestedId &&
+      ((deepAction && !actionRows.some((a) => a.id === requestedId)) ||
+        (deepWorkflow && !workflowRows.some((w) => w.id === requestedId)))
+  );
+
+  const actionBusy = (item: ApprovalItem) =>
+    decidingId !== null ||
+    loading ||
+    refreshing ||
+    error !== null ||
+    (!showingExternalDeepLink && result?.status !== statusFilter) ||
+    new Date(item.expiresAt).getTime() <= nowMs;
+
+  const workflowUnavailable = (item: WorkflowApprovalItem) =>
+    decidingId !== null ||
+    loading ||
+    refreshing ||
+    error !== null ||
+    (!showingExternalDeepLink && result?.status !== statusFilter) ||
+    Date.parse(item.expiresAt) <= nowMs;
 
   return (
     <div className="ws-page">
-      <PageHeader title="Approvals" intro="Anything your AI wants to change waits here. An approved client request still has to be sent again; an approved workflow resumes.">
-        <button type="button" className="ws-btn" onClick={() => void loadApprovals(true)} disabled={loading || refreshing || decidingId !== null}>{refreshing ? 'Refreshing…' : 'Refresh'}</button>
+      <PageHeader
+        title="Approvals"
+        intro="Review exact operations before AI writes run. Approving a client request authorizes one retry by the client; approving a workflow write resumes execution."
+      >
+        <button
+          type="button"
+          className="ws-btn"
+          onClick={() => {
+            void loadApprovals(true);
+            if (requestedId) void fetchDeepLinked(requestedId);
+          }}
+          disabled={loading || refreshing || decidingId !== null}
+        >
+          {refreshing ? 'Refreshing…' : 'Refresh'}
+        </button>
       </PageHeader>
 
-      {error && <div role="alert" className="ws-notice" data-tone="deny">{error}</div>}
+      {error && (
+        <div role="alert" className="ws-notice" data-tone="deny">
+          {error}
+        </div>
+      )}
+      {deepLinkError && (
+        <div role="alert" className="ws-notice" data-tone="deny">
+          <span>{deepLinkError}</span>
+          <button type="button" className="ws-btn ws-btn-sm" onClick={clearDirectLink}>
+            Show queue
+          </button>
+        </div>
+      )}
+      {showingExternalDeepLink && (
+        <div className="ws-notice" data-tone="ok">
+          <span>
+            Viewing direct request <code>{requestedId?.slice(0, 8)}…</code>
+          </span>
+          <button type="button" className="ws-btn ws-btn-sm" onClick={clearDirectLink}>
+            Show queue
+          </button>
+        </div>
+      )}
 
       <div className="ws-row">
         <div className="ws-seg" role="group" aria-label="Show approvals">
-          {STATUS_OPTIONS.map((s) => <button key={s} type="button" aria-pressed={statusFilter === s} disabled={decidingId !== null} onClick={() => setStatusFilter(s)}>{FILTER_LABELS[s]}</button>)}
+          {STATUS_OPTIONS.map((s) => (
+            <button
+              key={s}
+              type="button"
+              aria-pressed={statusFilter === s}
+              disabled={decidingId !== null}
+              onClick={() => {
+                if (requestedId) clearDirectLink();
+                setStatusFilter(s);
+              }}
+            >
+              {FILTER_LABELS[s]}
+            </button>
+          ))}
         </div>
-        <input className="ws-input ws-grow !w-auto" type="search" aria-label="Search approvals" maxLength={160} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search by action, workflow or request ID" />
-        {result?.status === statusFilter && result.next && <button type="button" className="ws-btn" disabled={loading || refreshing} onClick={() => void loadApprovals(true, result.next ?? undefined)}>Load more</button>}
+        <input
+          className="ws-input ws-grow !w-auto"
+          type="search"
+          aria-label="Search approvals"
+          maxLength={160}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search by action, client, destination or request ID"
+        />
+        {result?.status === statusFilter && result.next && (
+          <button
+            type="button"
+            className="ws-btn"
+            disabled={loading || refreshing}
+            onClick={() => void loadApprovals(true, result.next ?? undefined)}
+          >
+            Load more
+          </button>
+        )}
       </div>
 
       {statusFilter === 'history' ? (
-        <section className="ws-card">
-          <div className="ws-card-head"><h2>Workflow decisions</h2></div>
-          {!loading && !error && !visibleWorkflow.length && <p className="ws-pad ws-muted border-t border-[var(--ab-border)]">No matching workflow decisions.</p>}
-          <div className="ws-list">
-            {visibleWorkflow.map((item) => (
-              <article key={item.id}>
-                <div className="ws-grow">
-                  <strong>{item.workflowName} · {item.stepId}</strong>
-                  <p className="ws-small ws-muted">{item.stepStatus === 'approval_denied' ? 'Denied' : item.stepStatus === 'approval_expired' ? 'Expired' : 'Approved'} · {item.decidedAt && new Date(item.decidedAt).toLocaleString()}</p>
-                  <p className="ws-small ws-break">{item.summary}</p>
+        <div className="ws-stack">
+          {displayedAction && showingExternalDeepLink && (
+            <ActionApprovalCard
+              item={displayedAction}
+              nowMs={nowMs}
+              reviewed={Boolean(reviewed[displayedAction.id])}
+              busy={actionBusy(displayedAction)}
+              copiedKey={copiedKey}
+              onToggleReviewed={(checked) => setReviewed((prev) => ({ ...prev, [displayedAction.id]: checked }))}
+              onDecide={(decision) => void decide(displayedAction, decision)}
+              onCopy={(key, text, msg) => void copyValue(key, text, msg)}
+            />
+          )}
+
+          <div className="ws-split">
+            <div className="ws-stack">
+              <section className="ws-card">
+                <div className="ws-card-head">
+                  <h2>Client approval history</h2>
                 </div>
-                <a className="ws-btn ws-btn-sm" href={`/workflows?workflow=${item.workflowId}&run=${item.runId}`}>View run</a>
-              </article>
-            ))}
+                {!loading && !error && !actionRows.length && (
+                  <p className="ws-pad ws-muted border-t border-[var(--ab-border)]">No client approval decisions yet.</p>
+                )}
+                {actionRows.length > 0 && (
+                  <div className="ws-list">
+                    {actionRows.map((item) => {
+                      const badge = executionBadgeMeta(item, Date.parse(item.expiresAt) <= nowMs);
+                      return (
+                        <button key={item.id} type="button" aria-current={item.id === activeId} onClick={() => selectRequest(item.id)}>
+                          <AppIcon provider={item.provider} size={30} />
+                          <span className="ws-grow">
+                            <strong>{actionLabel(item.toolName)}</strong>
+                            <span className="block ws-small ws-muted">
+                              {item.client?.name ?? providerName(item.provider)} · {new Date(item.createdAt).toLocaleString()}
+                            </span>
+                          </span>
+                          <Tag tone={badge.tone}>{badge.label}</Tag>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              <section className="ws-card">
+                <div className="ws-card-head">
+                  <h2>Workflow decisions</h2>
+                </div>
+                {!loading && !error && !visibleWorkflow.length && (
+                  <p className="ws-pad ws-muted border-t border-[var(--ab-border)]">No matching workflow decisions.</p>
+                )}
+                <div className="ws-list">
+                  {visibleWorkflow.map((item) => (
+                    <article key={item.id}>
+                      <div className="ws-grow">
+                        <strong>
+                          {item.workflowName} · {item.stepId}
+                        </strong>
+                        <p className="ws-small ws-muted">
+                          {item.stepStatus === 'approval_denied' ? 'Denied' : item.stepStatus === 'approval_expired' ? 'Expired' : 'Approved'} ·{' '}
+                          {item.decidedAt && new Date(item.decidedAt).toLocaleString()}
+                        </p>
+                        <p className="ws-small ws-break">{item.summary}</p>
+                      </div>
+                      <a className="ws-btn ws-btn-sm" href={`/workflows?workflow=${item.workflowId}&run=${item.runId}`}>
+                        View run
+                      </a>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            </div>
+
+            {displayedAction && !showingExternalDeepLink ? (
+              <ActionApprovalCard
+                item={displayedAction}
+                nowMs={nowMs}
+                reviewed={Boolean(reviewed[displayedAction.id])}
+                busy={actionBusy(displayedAction)}
+                copiedKey={copiedKey}
+                onToggleReviewed={(checked) => setReviewed((prev) => ({ ...prev, [displayedAction.id]: checked }))}
+                onDecide={(decision) => void decide(displayedAction, decision)}
+                onCopy={(key, text, msg) => void copyValue(key, text, msg)}
+              />
+            ) : null}
           </div>
-        </section>
-      ) : loading && !currentApprovals ? (
+        </div>
+      ) : loading && !currentApprovals && !displayedAction && !displayedWorkflow ? (
         <PageSkeleton rows={3} />
-      ) : allIds.length === 0 ? (
+      ) : allIds.length === 0 && !displayedAction && !displayedWorkflow ? (
         !(error && !currentApprovals) && (
           <div className="ws-card ws-empty">
             <h2>{query.trim() ? 'No matching approvals' : statusFilter === 'pending' ? 'Nothing to review' : 'No approvals here'}</h2>
-            <p>When an AI client or automation asks to write something, you see exactly what it wants to send.</p>
-            <a className="ws-btn" href="/mcp">Check your rules</a>
+            <p>When an AI client or automation asks to write something, you see the client, destination, permissions, and consequences here.</p>
+            <a className="ws-btn" href="/mcp">
+              Check your rules
+            </a>
           </div>
         )
       ) : (
@@ -315,11 +611,18 @@ export default function ApprovalsPage() {
           <div className="ws-stack">
             {workflowRows.length > 0 && (
               <section className="ws-card">
-                <div className="ws-card-head"><h2>Paused workflow writes</h2></div>
+                <div className="ws-card-head">
+                  <h2>Paused workflow writes</h2>
+                </div>
                 <div className="ws-list">
                   {workflowRows.map((item) => (
-                    <button key={item.id} type="button" aria-current={item.id === activeId} onClick={() => setSelectedId(item.id)}>
-                      <span className="ws-grow"><strong>{item.workflowName}</strong><span className="block ws-small ws-muted">{formatTimeRemaining(item.expiresAt, nowMs).label}</span></span>
+                    <button key={item.id} type="button" aria-current={item.id === activeId} onClick={() => selectRequest(item.id)}>
+                      <span className="ws-grow">
+                        <strong>{item.workflowName}</strong>
+                        <span className="block ws-small ws-muted">
+                          {formatTimeRemaining(item.expiresAt, nowMs).label}
+                        </span>
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -327,22 +630,63 @@ export default function ApprovalsPage() {
             )}
             {actionRows.length > 0 && (
               <section className="ws-card">
-                <div className="ws-card-head"><h2>Client requests</h2></div>
+                <div className="ws-card-head">
+                  <h2>Client requests</h2>
+                </div>
                 <div className="ws-list">
-                  {actionRows.map((item) => (
-                    <button key={item.id} type="button" aria-current={item.id === activeId} onClick={() => setSelectedId(item.id)}>
-                      <AppIcon provider={item.provider} size={30} />
-                      <span className="ws-grow"><strong>{actionLabel(item.toolName)}</strong><span className="block ws-small ws-muted">{providerName(item.provider)}, {new Date(item.createdAt).toLocaleTimeString()}</span></span>
-                      <Tag tone={STATUS_TONE[item.status]}>{FILTER_LABELS[item.status as keyof typeof FILTER_LABELS] ?? item.status}</Tag>
-                    </button>
-                  ))}
+                  {actionRows.map((item) => {
+                    const badge = executionBadgeMeta(item, Date.parse(item.expiresAt) <= nowMs);
+                    return (
+                      <button key={item.id} type="button" aria-current={item.id === activeId} onClick={() => selectRequest(item.id)}>
+                        <AppIcon provider={item.provider} size={30} />
+                        <span className="ws-grow">
+                          <strong>{actionLabel(item.toolName)}</strong>
+                          <span className="block ws-small ws-muted">
+                            {item.client?.name ?? providerName(item.provider)} · {item.destination ?? new Date(item.createdAt).toLocaleTimeString()}
+                          </span>
+                        </span>
+                        <Tag tone={badge.tone}>{badge.label}</Tag>
+                      </button>
+                    );
+                  })}
                 </div>
               </section>
             )}
           </div>
-          {activeWorkflow ? workflowDetail(activeWorkflow) : active ? actionDetail(active) : null}
+
+          {displayedWorkflow ? (
+            <WorkflowApprovalCard
+              item={displayedWorkflow}
+              nowMs={nowMs}
+              reviewed={Boolean(reviewed[displayedWorkflow.id])}
+              unavailable={workflowUnavailable(displayedWorkflow)}
+              copiedKey={copiedKey}
+              onToggleReviewed={(checked) => setReviewed((prev) => ({ ...prev, [displayedWorkflow.id]: checked }))}
+              onDecide={(decision) => void decideWorkflow(displayedWorkflow, decision)}
+              onCopy={(key, text, msg) => void copyValue(key, text, msg)}
+            />
+          ) : displayedAction ? (
+            <ActionApprovalCard
+              item={displayedAction}
+              nowMs={nowMs}
+              reviewed={Boolean(reviewed[displayedAction.id])}
+              busy={actionBusy(displayedAction)}
+              copiedKey={copiedKey}
+              onToggleReviewed={(checked) => setReviewed((prev) => ({ ...prev, [displayedAction.id]: checked }))}
+              onDecide={(decision) => void decide(displayedAction, decision)}
+              onCopy={(key, text, msg) => void copyValue(key, text, msg)}
+            />
+          ) : null}
         </div>
       )}
     </div>
+  );
+}
+
+export default function ApprovalsPage() {
+  return (
+    <Suspense fallback={<PageSkeleton rows={3} />}>
+      <ApprovalsContent />
+    </Suspense>
   );
 }

@@ -38,7 +38,7 @@ test('automated WCAG A/AA checks across the public site and authenticated worksp
   await page.locator('#reg-email').fill('audit-accessibility-'+Date.now()+'@example.test');
   await page.locator('#reg-password').fill('StrongPassword123!');
   await page.getByRole('button',{name:'Create account',exact:true}).click();
-  await expect(page.getByRole('region',{name:'Getting Started Checklist'}).getByText('0 of 17 apps connected')).toBeVisible();
+  await expect(page.getByRole('region',{name:'Getting Started Checklist'}).getByText('0 of 29 apps connected')).toBeVisible();
   await assertAccessible(page,'Home');
   const nav=page.getByRole('navigation',{name:'Primary Navigation'});
   const screens=[

@@ -36,8 +36,12 @@ async function durableMetrics(db: AppDatabase) {
   ].join('\n') + '\n';
 }
 
+const MAX_LATENCY_ROUTES = 100;
+const MAX_LATENCY_SAMPLES = 200;
+
 export class MetricsCollector {
   private httpRequests = new Map<string, number>();
+  private routeLatencies = new Map<string, number[]>();
   private snapshot?: Promise<string>;
   private refreshAfter = 0;
 
@@ -54,6 +58,21 @@ export class MetricsCollector {
     this.httpRequests.set(key, (this.httpRequests.get(key) ?? 0) + 1);
   }
 
+  recordLatency(method: string, route: string, durationMs: number): void {
+    if (!Number.isFinite(durationMs) || durationMs < 0) return;
+    const key = `${method}|${route}`;
+    let samples = this.routeLatencies.get(key);
+    if (!samples) {
+      if (this.routeLatencies.size >= MAX_LATENCY_ROUTES) return;
+      samples = [];
+      this.routeLatencies.set(key, samples);
+    }
+    if (samples.length >= MAX_LATENCY_SAMPLES) {
+      samples.shift();
+    }
+    samples.push(Math.round(durationMs * 100) / 100);
+  }
+
   renderPrometheus(): string {
     const lines: string[] = [
       '# HELP actionbridge_http_requests_total Total HTTP requests handled by ActionBridge API',
@@ -65,6 +84,22 @@ export class MetricsCollector {
       lines.push(
         `actionbridge_http_requests_total{method="${method}",route="${route}",status="${status}"} ${count}`
       );
+    }
+
+    if (this.routeLatencies.size > 0) {
+      lines.push(
+        '# HELP actionbridge_http_request_duration_ms_p95 95th percentile HTTP request duration in ms',
+        '# TYPE actionbridge_http_request_duration_ms_p95 gauge'
+      );
+      for (const [key, samples] of this.routeLatencies.entries()) {
+        if (samples.length === 0) continue;
+        const [method, route] = key.split('|');
+        const sorted = [...samples].sort((a, b) => a - b);
+        const p95 = sorted[Math.max(0, Math.ceil(sorted.length * 0.95) - 1)]!;
+        lines.push(
+          `actionbridge_http_request_duration_ms_p95{method="${method}",route="${route}"} ${p95}`
+        );
+      }
     }
 
     return `${lines.join('\n')}\n`;

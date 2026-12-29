@@ -309,13 +309,25 @@ export class GitHubAdapter implements ProviderAdapter {
       this.listRepositoriesTool(),
       this.getRepositoryTool(),
       this.searchIssuesTool(),
+      this.getIssueTool(),
+      this.listIssueCommentsTool(),
       this.listPullRequestsTool(),
+      this.getPullRequestTool(),
+      this.listPullRequestFilesTool(),
+      this.listPullRequestReviewsTool(),
       this.listCommitsTool(),
+      this.listBranchesTool(),
       this.readFileTool(),
+      this.listReleasesTool(),
       this.listWorkflowRunsTool(),
       this.createIssueTool(),
+      this.updateIssueTool(),
       this.addIssueCommentTool(),
+      this.createPullRequestTool(),
+      this.createPullRequestReviewTool(),
       this.createBranchTool(),
+      this.createReleaseTool(),
+      this.rerunWorkflowTool(),
     ];
   }
 
@@ -972,6 +984,687 @@ export class GitHubAdapter implements ProviderAdapter {
           ref: createRes.data.ref,
           sha: createRes.data.object.sha,
           fromBranch: input.fromBranch,
+        };
+      },
+    });
+  }
+
+  private getIssueTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'github_get_issue',
+      title: 'Get GitHub Issue',
+      description: 'Retrieve full metadata and state for a single GitHub issue.',
+      provider: 'github',
+      actionType: 'read',
+      requiredScopes: [GITHUB_SCOPE_PUBLIC_REPO],
+      acceptedScopeGroups: [
+        [GITHUB_SCOPE_PUBLIC_REPO],
+        [GITHUB_SCOPE_REPO],
+        [GITHUB_SCOPE_APP_INSTALLATION],
+        [GITHUB_SCOPE_FINE_GRAINED_PAT],
+      ],
+      requiresApprovalByDefault: false,
+      idempotent: true,
+      inputSchema: z.object({
+        owner: z.string().min(1),
+        repo: z.string().min(1),
+        issueNumber: z.number().int().min(1),
+      }),
+      summarizeAction: (input) => `Inspect issue ${input.owner}/${input.repo}#${input.issueNumber}`,
+      execute: async (input, ctx) => {
+        const res = await requestProviderJson<{
+          id: number;
+          number: number;
+          title: string;
+          body?: string | null;
+          state: string;
+          html_url: string;
+          user?: { login: string };
+          labels?: Array<{ name?: string }>;
+          assignees?: Array<{ login: string }>;
+          comments?: number;
+          created_at: string;
+          updated_at: string;
+        }>({
+          provider: 'github',
+          url: `${GITHUB_API_BASE}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/issues/${input.issueNumber}`,
+          headers: githubHeaders(ctx.credentials.accessToken),
+          fetchImpl: ctx.fetchImpl,
+          redirect: 'error',
+        });
+        return {
+          id: res.data.id,
+          number: res.data.number,
+          title: res.data.title,
+          body: (res.data.body ?? '').slice(0, 16_000),
+          state: res.data.state,
+          author: res.data.user?.login ?? null,
+          labels: (res.data.labels ?? []).map((l) => l.name).filter(Boolean),
+          assignees: (res.data.assignees ?? []).map((a) => a.login),
+          comments: res.data.comments ?? 0,
+          url: res.data.html_url,
+          createdAt: res.data.created_at,
+          updatedAt: res.data.updated_at,
+        };
+      },
+    });
+  }
+
+  private listIssueCommentsTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'github_list_issue_comments',
+      title: 'List GitHub Issue Comments',
+      description: 'List comments on an issue or pull request in an authorized repository.',
+      provider: 'github',
+      actionType: 'read',
+      requiredScopes: [GITHUB_SCOPE_PUBLIC_REPO],
+      acceptedScopeGroups: [
+        [GITHUB_SCOPE_PUBLIC_REPO],
+        [GITHUB_SCOPE_REPO],
+        [GITHUB_SCOPE_APP_INSTALLATION],
+        [GITHUB_SCOPE_FINE_GRAINED_PAT],
+      ],
+      requiresApprovalByDefault: false,
+      idempotent: true,
+      inputSchema: z.object({
+        owner: z.string().min(1),
+        repo: z.string().min(1),
+        issueNumber: z.number().int().min(1),
+        perPage: z.number().int().min(1).max(50).default(20),
+      }),
+      summarizeAction: (input) => `List comments on ${input.owner}/${input.repo}#${input.issueNumber}`,
+      execute: async (input, ctx) => {
+        const url = new URL(
+          `${GITHUB_API_BASE}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/issues/${input.issueNumber}/comments`
+        );
+        url.searchParams.set('per_page', String(input.perPage));
+        const res = await requestProviderJson<
+          Array<{
+            id: number;
+            body?: string | null;
+            html_url: string;
+            user?: { login: string };
+            created_at: string;
+          }>
+        >({
+          provider: 'github',
+          url: url.toString(),
+          headers: githubHeaders(ctx.credentials.accessToken),
+          fetchImpl: ctx.fetchImpl,
+          redirect: 'error',
+        });
+        return {
+          comments: res.data.map((c) => ({
+            id: c.id,
+            author: c.user?.login ?? null,
+            body: (c.body ?? '').slice(0, 4000),
+            url: c.html_url,
+            createdAt: c.created_at,
+          })),
+        };
+      },
+    });
+  }
+
+  private getPullRequestTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'github_get_pull_request',
+      title: 'Get GitHub Pull Request',
+      description: 'Inspect pull request status, diff stats, head/base branches, and mergeability.',
+      provider: 'github',
+      actionType: 'read',
+      requiredScopes: [GITHUB_SCOPE_PUBLIC_REPO],
+      acceptedScopeGroups: [
+        [GITHUB_SCOPE_PUBLIC_REPO],
+        [GITHUB_SCOPE_REPO],
+        [GITHUB_SCOPE_APP_INSTALLATION],
+        [GITHUB_SCOPE_FINE_GRAINED_PAT],
+      ],
+      requiresApprovalByDefault: false,
+      idempotent: true,
+      inputSchema: z.object({
+        owner: z.string().min(1),
+        repo: z.string().min(1),
+        pullNumber: z.number().int().min(1),
+      }),
+      summarizeAction: (input) => `Get PR ${input.owner}/${input.repo}#${input.pullNumber}`,
+      execute: async (input, ctx) => {
+        const res = await requestProviderJson<{
+          id: number;
+          number: number;
+          title: string;
+          body?: string | null;
+          state: string;
+          draft?: boolean;
+          merged?: boolean;
+          mergeable?: boolean | null;
+          html_url: string;
+          user?: { login: string };
+          head?: { ref?: string; sha?: string };
+          base?: { ref?: string };
+          additions?: number;
+          deletions?: number;
+          changed_files?: number;
+          created_at: string;
+          updated_at: string;
+        }>({
+          provider: 'github',
+          url: `${GITHUB_API_BASE}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/pulls/${input.pullNumber}`,
+          headers: githubHeaders(ctx.credentials.accessToken),
+          fetchImpl: ctx.fetchImpl,
+          redirect: 'error',
+        });
+        return {
+          id: res.data.id,
+          number: res.data.number,
+          title: res.data.title,
+          body: (res.data.body ?? '').slice(0, 16_000),
+          state: res.data.state,
+          draft: Boolean(res.data.draft),
+          merged: Boolean(res.data.merged),
+          mergeable: res.data.mergeable ?? null,
+          author: res.data.user?.login ?? null,
+          headRef: res.data.head?.ref ?? null,
+          headSha: res.data.head?.sha ?? null,
+          baseRef: res.data.base?.ref ?? null,
+          additions: res.data.additions ?? 0,
+          deletions: res.data.deletions ?? 0,
+          changedFiles: res.data.changed_files ?? 0,
+          url: res.data.html_url,
+          createdAt: res.data.created_at,
+          updatedAt: res.data.updated_at,
+        };
+      },
+    });
+  }
+
+  private listPullRequestFilesTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'github_list_pull_request_files',
+      title: 'List GitHub PR Changed Files',
+      description: 'List files modified in a pull request along with line counts.',
+      provider: 'github',
+      actionType: 'read',
+      requiredScopes: [GITHUB_SCOPE_PUBLIC_REPO],
+      acceptedScopeGroups: [
+        [GITHUB_SCOPE_PUBLIC_REPO],
+        [GITHUB_SCOPE_REPO],
+        [GITHUB_SCOPE_APP_INSTALLATION],
+        [GITHUB_SCOPE_FINE_GRAINED_PAT],
+      ],
+      requiresApprovalByDefault: false,
+      idempotent: true,
+      inputSchema: z.object({
+        owner: z.string().min(1),
+        repo: z.string().min(1),
+        pullNumber: z.number().int().min(1),
+        perPage: z.number().int().min(1).max(100).default(30),
+      }),
+      summarizeAction: (input) => `List changed files in ${input.owner}/${input.repo}#${input.pullNumber}`,
+      execute: async (input, ctx) => {
+        const url = new URL(
+          `${GITHUB_API_BASE}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/pulls/${input.pullNumber}/files`
+        );
+        url.searchParams.set('per_page', String(input.perPage));
+        const res = await requestProviderJson<
+          Array<{
+            filename: string;
+            status: string;
+            additions: number;
+            deletions: number;
+            changes: number;
+          }>
+        >({
+          provider: 'github',
+          url: url.toString(),
+          headers: githubHeaders(ctx.credentials.accessToken),
+          fetchImpl: ctx.fetchImpl,
+          redirect: 'error',
+        });
+        return {
+          files: res.data.map((f) => ({
+            filename: f.filename,
+            status: f.status,
+            additions: f.additions,
+            deletions: f.deletions,
+            changes: f.changes,
+          })),
+        };
+      },
+    });
+  }
+
+  private listPullRequestReviewsTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'github_list_pull_request_reviews',
+      title: 'List GitHub PR Reviews',
+      description: 'List submitted code reviews for a pull request.',
+      provider: 'github',
+      actionType: 'read',
+      requiredScopes: [GITHUB_SCOPE_PUBLIC_REPO],
+      acceptedScopeGroups: [
+        [GITHUB_SCOPE_PUBLIC_REPO],
+        [GITHUB_SCOPE_REPO],
+        [GITHUB_SCOPE_APP_INSTALLATION],
+        [GITHUB_SCOPE_FINE_GRAINED_PAT],
+      ],
+      requiresApprovalByDefault: false,
+      idempotent: true,
+      inputSchema: z.object({
+        owner: z.string().min(1),
+        repo: z.string().min(1),
+        pullNumber: z.number().int().min(1),
+      }),
+      summarizeAction: (input) => `List reviews for ${input.owner}/${input.repo}#${input.pullNumber}`,
+      execute: async (input, ctx) => {
+        const res = await requestProviderJson<
+          Array<{
+            id: number;
+            state: string;
+            body?: string | null;
+            html_url?: string;
+            user?: { login: string };
+            submitted_at?: string;
+          }>
+        >({
+          provider: 'github',
+          url: `${GITHUB_API_BASE}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/pulls/${input.pullNumber}/reviews`,
+          headers: githubHeaders(ctx.credentials.accessToken),
+          fetchImpl: ctx.fetchImpl,
+          redirect: 'error',
+        });
+        return {
+          reviews: res.data.map((r) => ({
+            id: r.id,
+            author: r.user?.login ?? null,
+            state: r.state,
+            body: (r.body ?? '').slice(0, 2000),
+            url: r.html_url ?? null,
+            submittedAt: r.submitted_at ?? null,
+          })),
+        };
+      },
+    });
+  }
+
+  private listBranchesTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'github_list_branches',
+      title: 'List GitHub Branches',
+      description: 'List branches and head commit SHAs in an authorized repository.',
+      provider: 'github',
+      actionType: 'read',
+      requiredScopes: [GITHUB_SCOPE_PUBLIC_REPO],
+      acceptedScopeGroups: [
+        [GITHUB_SCOPE_PUBLIC_REPO],
+        [GITHUB_SCOPE_REPO],
+        [GITHUB_SCOPE_APP_INSTALLATION],
+        [GITHUB_SCOPE_FINE_GRAINED_PAT],
+      ],
+      requiresApprovalByDefault: false,
+      idempotent: true,
+      inputSchema: z.object({
+        owner: z.string().min(1),
+        repo: z.string().min(1),
+        perPage: z.number().int().min(1).max(100).default(30),
+      }),
+      summarizeAction: (input) => `List branches in ${input.owner}/${input.repo}`,
+      execute: async (input, ctx) => {
+        const url = new URL(
+          `${GITHUB_API_BASE}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/branches`
+        );
+        url.searchParams.set('per_page', String(input.perPage));
+        const res = await requestProviderJson<
+          Array<{ name: string; protected?: boolean; commit?: { sha: string } }>
+        >({
+          provider: 'github',
+          url: url.toString(),
+          headers: githubHeaders(ctx.credentials.accessToken),
+          fetchImpl: ctx.fetchImpl,
+          redirect: 'error',
+        });
+        return {
+          branches: res.data.map((b) => ({
+            name: b.name,
+            protected: Boolean(b.protected),
+            sha: b.commit?.sha ?? null,
+          })),
+        };
+      },
+    });
+  }
+
+  private listReleasesTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'github_list_releases',
+      title: 'List GitHub Releases',
+      description: 'List published releases and tags in an authorized repository.',
+      provider: 'github',
+      actionType: 'read',
+      requiredScopes: [GITHUB_SCOPE_PUBLIC_REPO],
+      acceptedScopeGroups: [
+        [GITHUB_SCOPE_PUBLIC_REPO],
+        [GITHUB_SCOPE_REPO],
+        [GITHUB_SCOPE_APP_INSTALLATION],
+        [GITHUB_SCOPE_FINE_GRAINED_PAT],
+      ],
+      requiresApprovalByDefault: false,
+      idempotent: true,
+      inputSchema: z.object({
+        owner: z.string().min(1),
+        repo: z.string().min(1),
+        perPage: z.number().int().min(1).max(50).default(20),
+      }),
+      summarizeAction: (input) => `List releases in ${input.owner}/${input.repo}`,
+      execute: async (input, ctx) => {
+        const url = new URL(
+          `${GITHUB_API_BASE}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/releases`
+        );
+        url.searchParams.set('per_page', String(input.perPage));
+        const res = await requestProviderJson<
+          Array<{
+            id: number;
+            tag_name: string;
+            name?: string | null;
+            draft?: boolean;
+            prerelease?: boolean;
+            html_url: string;
+            published_at?: string | null;
+          }>
+        >({
+          provider: 'github',
+          url: url.toString(),
+          headers: githubHeaders(ctx.credentials.accessToken),
+          fetchImpl: ctx.fetchImpl,
+          redirect: 'error',
+        });
+        return {
+          releases: res.data.map((rel) => ({
+            id: rel.id,
+            tagName: rel.tag_name,
+            name: rel.name ?? rel.tag_name,
+            draft: Boolean(rel.draft),
+            prerelease: Boolean(rel.prerelease),
+            url: rel.html_url,
+            publishedAt: rel.published_at ?? null,
+          })),
+        };
+      },
+    });
+  }
+
+  private updateIssueTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'github_update_issue',
+      title: 'Update GitHub Issue',
+      description: 'Update issue title, body, state (open/closed), labels or assignees (requires approval).',
+      provider: 'github',
+      actionType: 'write',
+      requiredScopes: [GITHUB_SCOPE_REPO],
+      acceptedScopeGroups: [
+        [GITHUB_SCOPE_REPO],
+        [GITHUB_SCOPE_APP_INSTALLATION],
+        [GITHUB_SCOPE_FINE_GRAINED_PAT],
+      ],
+      requiresApprovalByDefault: true,
+      idempotent: true,
+      inputSchema: z.object({
+        owner: z.string().min(1),
+        repo: z.string().min(1),
+        issueNumber: z.number().int().min(1),
+        title: z.string().min(1).max(256).optional(),
+        body: z.string().max(32_000).optional(),
+        state: z.enum(['open', 'closed']).optional(),
+        labels: z.array(z.string()).max(20).optional(),
+        assignees: z.array(z.string()).max(10).optional(),
+      }),
+      summarizeAction: (input) => `Update issue ${input.owner}/${input.repo}#${input.issueNumber}`,
+      execute: async (input, ctx) => {
+        const body: Record<string, unknown> = {};
+        if (input.title !== undefined) body.title = input.title;
+        if (input.body !== undefined) body.body = input.body;
+        if (input.state !== undefined) body.state = input.state;
+        if (input.labels !== undefined) body.labels = input.labels;
+        if (input.assignees !== undefined) body.assignees = input.assignees;
+        const res = await requestProviderJson<{
+          id: number;
+          number: number;
+          title: string;
+          state: string;
+          html_url: string;
+        }>({
+          provider: 'github',
+          url: `${GITHUB_API_BASE}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/issues/${input.issueNumber}`,
+          method: 'PATCH',
+          headers: githubHeaders(ctx.credentials.accessToken),
+          body,
+          fetchImpl: ctx.fetchImpl,
+          redirect: 'error',
+          maxRetries: 0,
+        });
+        return {
+          id: res.data.id,
+          number: res.data.number,
+          title: res.data.title,
+          state: res.data.state,
+          url: res.data.html_url,
+        };
+      },
+    });
+  }
+
+  private createPullRequestTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'github_create_pull_request',
+      title: 'Create GitHub Pull Request',
+      description: 'Open a new pull request from a head branch to a base branch (requires approval).',
+      provider: 'github',
+      actionType: 'write',
+      requiredScopes: [GITHUB_SCOPE_REPO],
+      acceptedScopeGroups: [
+        [GITHUB_SCOPE_REPO],
+        [GITHUB_SCOPE_APP_INSTALLATION],
+        [GITHUB_SCOPE_FINE_GRAINED_PAT],
+      ],
+      requiresApprovalByDefault: true,
+      idempotent: false,
+      inputSchema: z.object({
+        owner: z.string().min(1),
+        repo: z.string().min(1),
+        title: z.string().min(1).max(256),
+        head: z.string().min(1).max(160),
+        base: z.string().min(1).max(160).default('main'),
+        body: z.string().max(32_000).optional(),
+        draft: z.boolean().default(false),
+      }),
+      summarizeAction: (input) => `Create PR "${input.title}" (${input.head} -> ${input.base}) in ${input.owner}/${input.repo}`,
+      execute: async (input, ctx) => {
+        const res = await requestProviderJson<{
+          id: number;
+          number: number;
+          title: string;
+          state: string;
+          draft?: boolean;
+          html_url: string;
+        }>({
+          provider: 'github',
+          url: `${GITHUB_API_BASE}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/pulls`,
+          method: 'POST',
+          headers: githubHeaders(ctx.credentials.accessToken),
+          body: {
+            title: input.title,
+            head: input.head,
+            base: input.base,
+            body: input.body,
+            draft: input.draft,
+          },
+          fetchImpl: ctx.fetchImpl,
+          redirect: 'error',
+          maxRetries: 0,
+        });
+        return {
+          id: res.data.id,
+          number: res.data.number,
+          title: res.data.title,
+          state: res.data.state,
+          draft: Boolean(res.data.draft),
+          url: res.data.html_url,
+        };
+      },
+    });
+  }
+
+  private createPullRequestReviewTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'github_create_pull_request_review',
+      title: 'Submit GitHub PR Review',
+      description: 'Submit a pull request review (COMMENT, APPROVE, or REQUEST_CHANGES; requires approval).',
+      provider: 'github',
+      actionType: 'write',
+      requiredScopes: [GITHUB_SCOPE_REPO],
+      acceptedScopeGroups: [
+        [GITHUB_SCOPE_REPO],
+        [GITHUB_SCOPE_APP_INSTALLATION],
+        [GITHUB_SCOPE_FINE_GRAINED_PAT],
+      ],
+      requiresApprovalByDefault: true,
+      idempotent: false,
+      inputSchema: z.object({
+        owner: z.string().min(1),
+        repo: z.string().min(1),
+        pullNumber: z.number().int().min(1),
+        event: z.enum(['COMMENT', 'APPROVE', 'REQUEST_CHANGES']),
+        body: z.string().max(16_000).optional(),
+      }),
+      summarizeAction: (input) => `Submit ${input.event} review on ${input.owner}/${input.repo}#${input.pullNumber}`,
+      execute: async (input, ctx) => {
+        const res = await requestProviderJson<{
+          id: number;
+          state: string;
+          html_url: string;
+        }>({
+          provider: 'github',
+          url: `${GITHUB_API_BASE}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/pulls/${input.pullNumber}/reviews`,
+          method: 'POST',
+          headers: githubHeaders(ctx.credentials.accessToken),
+          body: {
+            event: input.event,
+            ...(input.body !== undefined ? { body: input.body } : {}),
+          },
+          fetchImpl: ctx.fetchImpl,
+          redirect: 'error',
+          maxRetries: 0,
+        });
+        return {
+          reviewId: res.data.id,
+          state: res.data.state,
+          url: res.data.html_url,
+        };
+      },
+    });
+  }
+
+  private createReleaseTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'github_create_release',
+      title: 'Create GitHub Release',
+      description: 'Create a GitHub release (or draft release) for a tag in an authorized repository.',
+      provider: 'github',
+      actionType: 'write',
+      requiredScopes: [GITHUB_SCOPE_REPO],
+      acceptedScopeGroups: [
+        [GITHUB_SCOPE_REPO],
+        [GITHUB_SCOPE_APP_INSTALLATION],
+        [GITHUB_SCOPE_FINE_GRAINED_PAT],
+      ],
+      requiresApprovalByDefault: true,
+      idempotent: false,
+      inputSchema: z.object({
+        owner: z.string().min(1),
+        repo: z.string().min(1),
+        tagName: z.string().min(1).max(120),
+        name: z.string().max(256).optional(),
+        body: z.string().max(32_000).optional(),
+        targetCommitish: z.string().max(120).optional(),
+        draft: z.boolean().default(true),
+        prerelease: z.boolean().default(false),
+      }),
+      summarizeAction: (input) => `Create GitHub release ${input.tagName} in ${input.owner}/${input.repo}`,
+      execute: async (input, ctx) => {
+        const res = await requestProviderJson<{
+          id: number;
+          tag_name: string;
+          name?: string | null;
+          draft: boolean;
+          prerelease: boolean;
+          html_url: string;
+        }>({
+          provider: 'github',
+          url: `${GITHUB_API_BASE}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/releases`,
+          method: 'POST',
+          headers: githubHeaders(ctx.credentials.accessToken),
+          body: {
+            tag_name: input.tagName,
+            ...(input.name !== undefined ? { name: input.name } : {}),
+            ...(input.body !== undefined ? { body: input.body } : {}),
+            ...(input.targetCommitish !== undefined ? { target_commitish: input.targetCommitish } : {}),
+            draft: input.draft,
+            prerelease: input.prerelease,
+          },
+          fetchImpl: ctx.fetchImpl,
+          redirect: 'error',
+          maxRetries: 0,
+        });
+        return {
+          id: res.data.id,
+          tagName: res.data.tag_name,
+          name: res.data.name ?? res.data.tag_name,
+          draft: res.data.draft,
+          prerelease: res.data.prerelease,
+          url: res.data.html_url,
+        };
+      },
+    });
+  }
+
+  private rerunWorkflowTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'github_rerun_workflow',
+      title: 'Re-run GitHub Actions Workflow',
+      description: 'Re-run a GitHub Actions workflow run or only its failed jobs (requires approval).',
+      provider: 'github',
+      actionType: 'write',
+      requiredScopes: [GITHUB_SCOPE_REPO],
+      acceptedScopeGroups: [
+        [GITHUB_SCOPE_REPO],
+        [GITHUB_SCOPE_APP_INSTALLATION],
+        [GITHUB_SCOPE_FINE_GRAINED_PAT],
+      ],
+      requiresApprovalByDefault: true,
+      idempotent: false,
+      inputSchema: z.object({
+        owner: z.string().min(1),
+        repo: z.string().min(1),
+        runId: z.number().int().min(1),
+        failedOnly: z.boolean().default(false),
+      }),
+      summarizeAction: (input) =>
+        `Re-run ${input.failedOnly ? 'failed jobs in ' : ''}workflow run #${input.runId} in ${input.owner}/${input.repo}`,
+      execute: async (input, ctx) => {
+        const suffix = input.failedOnly ? 'rerun-failed-jobs' : 'rerun';
+        await requestProviderJson<unknown>({
+          provider: 'github',
+          url: `${GITHUB_API_BASE}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/actions/runs/${input.runId}/${suffix}`,
+          method: 'POST',
+          headers: githubHeaders(ctx.credentials.accessToken),
+          fetchImpl: ctx.fetchImpl,
+          redirect: 'error',
+          maxRetries: 0,
+        });
+        return {
+          queued: true,
+          runId: input.runId,
+          failedOnly: input.failedOnly,
         };
       },
     });

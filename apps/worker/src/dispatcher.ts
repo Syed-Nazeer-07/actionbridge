@@ -9,6 +9,18 @@ interface DispatchQueue {
   enqueueRun(payload: WorkflowJobPayload, options?: { maxAttempts?: number; backoffMs?: number; backoffType?: 'fixed' | 'exponential' }): Promise<void>;
 }
 
+interface DispatcherNotices {
+  notifyAlert: (
+    userId: string,
+    alert: { kind: 'interrupted' | 'delayed' | 'missed' | 'failed'; title: string; detail: string; page: 'workflows' | 'overview' }
+  ) => void;
+}
+
+export interface DurableWorkflowDispatcherOptions {
+  staleRunTimeoutMs?: number;
+  notices?: DispatcherNotices;
+}
+
 // The committed run row is the durable dispatch record. Stable BullMQ job IDs
 // make repeated submission safe even across multiple worker processes.
 export class DurableWorkflowDispatcher {
@@ -18,8 +30,18 @@ export class DurableWorkflowDispatcher {
   private cursor: string | undefined;
   private reviewCursor: string | undefined;
   private stopped = false;
+  private readonly staleRunTimeoutMs: number;
+  private readonly notices?: DispatcherNotices;
 
-  constructor(private readonly db: AppDatabase, private readonly queue: DispatchQueue, private readonly logger: Logger) {}
+  constructor(
+    private readonly db: AppDatabase,
+    private readonly queue: DispatchQueue,
+    private readonly logger: Logger,
+    options?: DurableWorkflowDispatcherOptions
+  ) {
+    this.staleRunTimeoutMs = options?.staleRunTimeoutMs ?? 3 * 60_000;
+    this.notices = options?.notices;
+  }
 
   start(intervalMs = 5_000): void {
     if (this.timer) return;
@@ -45,8 +67,24 @@ export class DurableWorkflowDispatcher {
     return this.sweep;
   }
 
+  private async notifyInterrupted(userId: string, workflowId: string, detail: string): Promise<void> {
+    if (!this.notices) return;
+    const [wf] = await this.db
+      .select({ name: workflows.name })
+      .from(workflows)
+      .where(and(eq(workflows.id, workflowId), eq(workflows.userId, userId)))
+      .limit(1)
+      .catch(() => []);
+    this.notices.notifyAlert(userId, {
+      kind: 'interrupted',
+      title: wf?.name ?? 'Automation run',
+      detail,
+      page: 'workflows',
+    });
+  }
+
   private async quarantineInterrupted(): Promise<void> {
-    const cutoff = new Date(Date.now() - 15 * 60_000);
+    const cutoff = new Date(Date.now() - this.staleRunTimeoutMs);
     const stale = or(lt(workflowRuns.heartbeatAt, cutoff), and(isNull(workflowRuns.heartbeatAt), lt(workflowRuns.startedAt, cutoff)));
     const rows = await this.db.select().from(workflowRuns).where(and(
       eq(workflowRuns.status, 'running'), stale,
@@ -59,10 +97,15 @@ export class DurableWorkflowDispatcher {
         if (state && state !== 'unknown' && state !== 'completed' && state !== 'failed') continue;
         // An old heartbeat plus a missing/terminal queue job is evidence of
         // uncertainty, not proof that an external action did not occur.
-        await this.db.update(workflowRuns).set({
+        const msg = 'Execution was interrupted. Inspect provider-side effects before recording a reconciliation.';
+        const [quarantined] = await this.db.update(workflowRuns).set({
           status: 'needs_review', finishedAt: new Date(),
-          errorMessage: 'Execution was interrupted. Inspect provider-side effects before recording a reconciliation.',
-        }).where(and(eq(workflowRuns.id, run.id), eq(workflowRuns.status, 'running'), eq(workflowRuns.attempt, run.attempt), stale));
+          errorMessage: msg,
+        }).where(and(eq(workflowRuns.id, run.id), eq(workflowRuns.status, 'running'), eq(workflowRuns.attempt, run.attempt), stale))
+          .returning({ id: workflowRuns.id, userId: workflowRuns.userId, workflowId: workflowRuns.workflowId });
+        if (quarantined) {
+          await this.notifyInterrupted(quarantined.userId, quarantined.workflowId, msg);
+        }
       } catch {
         this.logger.warn({ runId: run.id }, 'Interrupted workflow inspection deferred');
       }
@@ -85,10 +128,15 @@ export class DurableWorkflowDispatcher {
         const state = await this.queue.getJobState(run.id,run.dispatchGeneration);
         if (state === 'completed' || state === 'failed') {
           // Do not replay a terminal queue job: its external outcome may be ambiguous.
-          await this.db.update(workflowRuns).set({
+          const msg = 'Queue job ended without a terminal database record; reconcile external effects before starting a new run.';
+          const [quarantined] = await this.db.update(workflowRuns).set({
             status: 'needs_review', finishedAt: new Date(),
-            errorMessage: 'Queue job ended without a terminal database record; reconcile external effects before starting a new run.',
-          }).where(and(eq(workflowRuns.id, run.id), eq(workflowRuns.status, run.status), eq(workflowRuns.attempt, run.attempt)));
+            errorMessage: msg,
+          }).where(and(eq(workflowRuns.id, run.id), eq(workflowRuns.status, run.status), eq(workflowRuns.attempt, run.attempt)))
+            .returning({ id: workflowRuns.id, userId: workflowRuns.userId, workflowId: workflowRuns.workflowId });
+          if (quarantined) {
+            await this.notifyInterrupted(quarantined.userId, quarantined.workflowId, msg);
+          }
           continue;
         }
         if (state && state !== 'unknown') continue;

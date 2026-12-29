@@ -1,7 +1,17 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { peekWorkspaceRead, recentExecutionsPath, workspaceMutationEvent, type VerifiedWorkspaceUser } from '@/lib/api';
+import {
+  clearCachedSnapshots,
+  currentSessionBinding,
+  peekWorkspaceRead,
+  readCachedSnapshot,
+  recentExecutionsPath,
+  workspaceMutationEvent,
+  writeCachedSnapshot,
+  type GatewayHealthSummary,
+  type VerifiedWorkspaceUser,
+} from '@/lib/api';
 
 export type { VerifiedWorkspaceUser } from '@/lib/api';
 
@@ -14,12 +24,20 @@ export function useVerifiedWorkspaceUser() {
 export interface WorkspaceStatus {
   endpoint: { enabled: boolean; url: string } | null;
   pendingApprovals: number;
+  attention?: {
+    interruptedRuns: number;
+    failedRuns7d: number;
+    overdueSchedules: number;
+    expiringTokens?: number;
+    totalAlerts: number;
+  };
 }
 
 interface WorkspaceRuntime {
   status: WorkspaceStatus | null;
   health: 'ok' | 'degraded' | 'unavailable';
-  refresh: () => void;
+  services?: GatewayHealthSummary['services'];
+  refresh: (force?: boolean) => void;
 }
 
 const RuntimeContext = createContext<WorkspaceRuntime>({
@@ -35,7 +53,10 @@ export function WorkspaceSnapshotProvider({ children, user, runtime }: { childre
   // Keep successful page reads in memory for this mounted, authenticated workspace.
   const [snapshots] = useState(() => new Map<string, unknown>());
   useEffect(() => {
-    const clear = () => snapshots.clear();
+    const clear = () => {
+      snapshots.clear();
+      clearCachedSnapshots();
+    };
     window.addEventListener(workspaceMutationEvent, clear);
     return () => window.removeEventListener(workspaceMutationEvent, clear);
   }, [snapshots]);
@@ -66,6 +87,7 @@ function prefetchedSnapshot(key: string): unknown {
   }
   if (key === 'mcp-tokens') return read('/api/mcp/tokens')?.tokens;
   if (key === 'mcp-tools') return read('/api/mcp/tools')?.tools;
+  if (key === 'mcp-onboarding') return read('/api/mcp/onboarding');
   return undefined;
 }
 
@@ -73,8 +95,12 @@ export function useWorkspaceSnapshot<T>(key: string) {
   const snapshots = useContext(WorkspaceSnapshots);
   const saveSnapshot = useCallback((value: T) => {
     snapshots?.set(key, value);
+    writeCachedSnapshot(currentSessionBinding(), key, value);
   }, [snapshots, key]);
   const user = useContext(WorkspaceUser);
-  const initial = useMemo(() => user ? prefetchedSnapshot(key) : undefined, [key, user?.id]);
+  const initial = useMemo(() => {
+    if (!user) return undefined;
+    return prefetchedSnapshot(key) ?? readCachedSnapshot<T>(currentSessionBinding(), key);
+  }, [key, user?.id]);
   return [(snapshots?.get(key) ?? initial) as T | undefined, saveSnapshot] as const;
 }

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, ne } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
@@ -19,7 +19,9 @@ import {
   clearAuthCookies,
   createUserSession,
   getAllowedOrigins,
+  maybeExtendSession,
   requireSession,
+  SESSION_COOKIE_NAME,
   setAuthCookies,
   verifyCsrfRequest,
   verifyBrowserOrigin,
@@ -181,6 +183,7 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext) 
 
   app.get('/api/auth/me', async (request, reply) => {
     const auth = await requireSession(request, ctx.db);
+    await maybeExtendSession(ctx.db, reply, auth, request.cookies?.[SESSION_COOKIE_NAME], ctx.env);
     const identity = { user: {...auth.user, signInMethod: auth.signInMethod}, csrfToken: auth.session.csrfToken };
     // The shell and homepage only need identity. Preserve the original full
     // response for existing clients, without an unnecessary endpoint query.
@@ -191,6 +194,7 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext) 
 
   app.get('/api/auth/sessions', async (request, reply) => {
     const auth = await requireSession(request, ctx.db);
+    const now = new Date();
     const rows = await ctx.db
       .select({
         id: sessions.id,
@@ -202,14 +206,44 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext) 
         createdAt: sessions.createdAt,
       })
       .from(sessions)
-      .where(and(eq(sessions.userId, auth.user.id), isNull(sessions.revokedAt)))
+      .where(
+        and(
+          eq(sessions.userId, auth.user.id),
+          isNull(sessions.revokedAt),
+          gt(sessions.expiresAt, now)
+        )
+      )
       .orderBy(desc(sessions.lastSeenAt));
 
-    return reply.send({
+    return reply.header('Cache-Control', 'private, no-store').send({
       sessions: rows.map((r) => ({
         ...r,
         isCurrent: r.id === auth.session.id,
       })),
+    });
+  });
+
+  app.delete('/api/auth/sessions', async (request, reply) => {
+    const auth = await requireSession(request, ctx.db);
+    verifyCsrfRequest(request, auth.session, allowedOrigins);
+    const now = new Date();
+
+    const updated = await ctx.db
+      .update(sessions)
+      .set({ revokedAt: now })
+      .where(
+        and(
+          eq(sessions.userId, auth.user.id),
+          ne(sessions.id, auth.session.id),
+          isNull(sessions.revokedAt),
+          gt(sessions.expiresAt, now)
+        )
+      )
+      .returning({ id: sessions.id });
+
+    return reply.header('Cache-Control', 'no-store').send({
+      ok: true,
+      revokedCount: updated.length,
     });
   });
 

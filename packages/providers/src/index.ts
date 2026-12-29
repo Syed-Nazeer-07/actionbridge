@@ -1,5 +1,7 @@
 import { mailAdapter } from './catalog/mail.js';
 import { catalogAdapter } from './catalog/index.js';
+import { OAUTH_CATALOG_PROVIDER_IDS, oauthProviderAdapter } from './catalog/oauth-providers.js';
+import { TOKEN_PROVIDER_IDS, tokenProviderAdapter } from './catalog/token-providers.js';
 import { ProviderRegistry } from './core/registry.js';
 import { GitHubAdapter } from './github/index.js';
 import { GoogleCalendarAdapter } from './google-calendar/index.js';
@@ -40,5 +42,7 @@ export function createDefaultProviderRegistry(): ProviderRegistry {
   registry.registerAdapter(mailAdapter('gmail'));
   registry.registerAdapter(mailAdapter('outlook'));
   registry.registerAdapter(new TelegramAdapter());
+  for (const id of TOKEN_PROVIDER_IDS) registry.registerAdapter(tokenProviderAdapter(id));
+  for (const id of OAUTH_CATALOG_PROVIDER_IDS) registry.registerAdapter(oauthProviderAdapter(id));
   return registry;
 }

@@ -10,7 +10,7 @@ import { createDefaultProviderRegistry, TokenManager } from '@actionbridge/provi
 import { AppError, parseKeyringFromEnv, toSafeErrorPayload } from '@actionbridge/shared';
 import { expirePendingApprovals, WorkflowEngine } from '@actionbridge/workflows';
 import { getAllowedOrigins } from './auth.js';
-import type { ApiContext, QueueCheckResult } from './context.js';
+import type { ApiContext, QueueCheckResult, WorkerHealthDetail } from './context.js';
 import { MetricsCollector } from './metrics.js';
 import { registerActivityRoutes } from './routes/activity.js';
 import { registerApprovalRoutes } from './routes/approvals.js';
@@ -48,12 +48,12 @@ export interface ApiServerInstance {
 export async function createApiServer(
   options: CreateApiServerOptions = {}
 ): Promise<ApiServerInstance> {
+  const startedAtMs = Date.now();
   const env = options.env ?? process.env;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const queueDriver =
     options.queueDriver ?? (env.QUEUE_DRIVER === 'memory' ? 'memory' : 'redis');
 
-  const dbHandle = options.dbHandle ?? (await createDatabase(env.DATABASE_URL));
   const redisConn = queueDriver === 'redis' ? new Redis(env.REDIS_URL ?? 'redis://127.0.0.1:6379', {
     maxRetriesPerRequest: 1,
     enableOfflineQueue: false,
@@ -64,18 +64,45 @@ export async function createApiServer(
   // needs the database, which persists workflow runs for durable dispatch.
   redisConn?.on('error', () => undefined);
   void redisConn?.connect().catch(() => undefined);
-  try {
-    if (!options.dbHandle) {
-      await runMigrations(dbHandle, { requireLedger: env.ACTIONBRIDGE_PRIVATE_SCHEMA === '1' });
+
+  // Overlap CPU-side keyring/registry setup with asynchronous DB initialization.
+  const dbInitPromise = (async () => {
+    const dbHandle = options.dbHandle ?? (await createDatabase(env.DATABASE_URL));
+    try {
+      if (!options.dbHandle) {
+        await runMigrations(dbHandle, { requireLedger: env.ACTIONBRIDGE_PRIVATE_SCHEMA === '1' });
+      }
+      return dbHandle;
+    } catch (error) {
+      if (!options.dbHandle) {
+        await dbHandle.close().catch(() => undefined);
+      }
+      throw error;
     }
+  })();
+
+  let keyring: ReturnType<typeof parseKeyringFromEnv>;
+  let registry: ReturnType<typeof createDefaultProviderRegistry>;
+  try {
+    keyring = parseKeyringFromEnv(env);
+    registry = createDefaultProviderRegistry();
   } catch (error) {
     redisConn?.disconnect();
-    await dbHandle.close().catch(() => undefined);
+    const handle = await dbInitPromise.catch(() => null);
+    if (handle && !options.dbHandle) {
+      await handle.close().catch(() => undefined);
+    }
     throw error;
   }
 
-  const keyring = parseKeyringFromEnv(env);
-  const registry = createDefaultProviderRegistry();
+  let dbHandle: DatabaseHandle;
+  try {
+    dbHandle = await dbInitPromise;
+  } catch (error) {
+    redisConn?.disconnect();
+    throw error;
+  }
+
   const tokenManager = new TokenManager({ keyring, fetchImpl, env });
   const toolEngine = new ToolExecutionEngine({
     db: dbHandle.db,
@@ -94,6 +121,71 @@ export async function createApiServer(
 
   let dynamicPortBaseUrl: string | null = null;
 
+  const checkWorkerHealth = async (): Promise<WorkerHealthDetail> => {
+    if (!redisConn) {
+      return {
+        status: 'local',
+        ok: true,
+        lastHeartbeatAt: null,
+        lastDispatchAt: null,
+        lastScheduleAt: null,
+        heartbeatAgeMs: null,
+        restarts: 0,
+      };
+    }
+    try {
+      const raw = await redisConn.get('actionbridge:automation:v1');
+      if (!raw) {
+        return {
+          status: 'offline',
+          ok: false,
+          lastHeartbeatAt: null,
+          lastDispatchAt: null,
+          lastScheduleAt: null,
+          heartbeatAgeMs: null,
+          restarts: 0,
+        };
+      }
+      const pulse = JSON.parse(raw) as Record<string, unknown>;
+      const now = Date.now();
+      const validTime = (t: unknown): t is number => typeof t === 'number' && Number.isFinite(t) && t > 0;
+      const fresh = (t: unknown, ms: number) => validTime(t) && t <= now + 5000 && now - t < ms;
+      const toIso = (t: unknown) => (validTime(t) ? new Date(t).toISOString() : null);
+      const restarts =
+        typeof pulse.restarts === 'number' && Number.isInteger(pulse.restarts) && pulse.restarts >= 0
+          ? pulse.restarts
+          : 0;
+      const heartbeatAgeMs = validTime(pulse.now) ? Math.max(0, now - pulse.now) : null;
+      const lastHeartbeatAt = toIso(pulse.now);
+      const lastDispatchAt = toIso(pulse.dispatch);
+      const lastScheduleAt = toIso(pulse.schedule);
+
+      if (!fresh(pulse.now, 25_000)) {
+        return { status: 'offline', ok: false, lastHeartbeatAt, lastDispatchAt, lastScheduleAt, heartbeatAgeMs, restarts };
+      }
+      const loopsHealthy = fresh(pulse.dispatch, 25_000) && fresh(pulse.schedule, 75_000);
+      return {
+        status: loopsHealthy ? 'healthy' : 'delayed',
+        ok: loopsHealthy,
+        lastHeartbeatAt,
+        lastDispatchAt,
+        lastScheduleAt,
+        heartbeatAgeMs,
+        restarts,
+      };
+    } catch {
+      return {
+        status: 'offline',
+        ok: false,
+        lastHeartbeatAt: null,
+        lastDispatchAt: null,
+        lastScheduleAt: null,
+        heartbeatAgeMs: null,
+        restarts: 0,
+      };
+    }
+  };
+
   const ctx: ApiContext = {
     dbHandle,
     db: dbHandle.db,
@@ -106,6 +198,7 @@ export async function createApiServer(
     fetchImpl,
     remoteFetch: options.remoteFetch,
     env,
+    startedAtMs,
     getApiBaseUrl: () =>
       (dynamicPortBaseUrl ?? env.API_BASE_URL ?? 'http://127.0.0.1:4000').replace(/\/$/, ''),
     getAppBaseUrl: () => (env.APP_BASE_URL ?? 'http://127.0.0.1:3000').replace(/\/$/, ''),
@@ -123,18 +216,8 @@ export async function createApiServer(
         await new Promise((resolve) => setTimeout(resolve, baseDelay * 2 ** (i - 1)));
       }
     },
-    automationHealth: async () => {
-      if (!redisConn) return 'local';
-      try {
-        const raw = await redisConn.get('actionbridge:automation:v1');
-        if (!raw) return 'offline';
-        const pulse = JSON.parse(raw);
-        const now = Date.now();
-        const fresh = (t: number, ms: number) => Number.isFinite(t) && t <= now + 5000 && now - t < ms;
-        if (!fresh(pulse.now, 20000)) return 'offline';
-        return fresh(pulse.dispatch, 20000) && fresh(pulse.schedule, 75000) ? 'healthy' : 'delayed';
-      } catch { return 'offline'; }
-    },
+    automationHealth: async () => (await checkWorkerHealth()).status,
+    checkWorkerHealth,
     checkQueueHealth: async (): Promise<QueueCheckResult> => {
       if (queueDriver === 'memory') {
         return { driver: 'memory', ok: true, latencyMs: 0 };
@@ -263,6 +346,7 @@ export async function createApiServer(
     // Never label counters with arbitrary request paths or path parameters.
     const route = request.is404 ? 'unmatched' : request.routeOptions.url ?? 'unmatched';
     ctx.metrics.incHttp(request.method, route, reply.statusCode);
+    ctx.metrics.recordLatency(request.method, route, reply.elapsedTime);
   });
 
   app.setErrorHandler((err, request, reply) => {

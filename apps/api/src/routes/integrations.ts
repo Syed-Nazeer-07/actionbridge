@@ -1,9 +1,10 @@
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
   buildConnectionAad,
   buildOAuthStateAad,
+  executionLogs,
   mcpEndpoints,
   oauthStates,
   providerConnections,
@@ -69,18 +70,53 @@ export async function registerIntegrationRoutes(app: FastifyInstance, ctx: ApiCo
 
   app.get('/api/integrations', async (request, reply) => {
     const auth = await requireSession(request, ctx.db);
-    const rows = await ctx.db
-      .select({ id: providerConnections.id, provider: providerConnections.provider, status: providerConnections.status, authMethod: providerConnections.authMethod, externalAccountId: providerConnections.externalAccountId, externalAccountName: providerConnections.externalAccountName, externalAccountEmail: providerConnections.externalAccountEmail, scopes: providerConnections.scopes, tokenExpiresAt: providerConnections.tokenExpiresAt, lastHealthCheckAt: providerConnections.lastHealthCheckAt, lastErrorCode: providerConnections.lastErrorCode, lastErrorMessage: providerConnections.lastErrorMessage, updatedAt: providerConnections.updatedAt })
-      .from(providerConnections)
-      .where(eq(providerConnections.userId, auth.user.id));
+    const [rows, successLogs] = await Promise.all([
+      ctx.db
+        .select({ id: providerConnections.id, provider: providerConnections.provider, status: providerConnections.status, authMethod: providerConnections.authMethod, externalAccountId: providerConnections.externalAccountId, externalAccountName: providerConnections.externalAccountName, externalAccountEmail: providerConnections.externalAccountEmail, scopes: providerConnections.scopes, tokenExpiresAt: providerConnections.tokenExpiresAt, lastHealthCheckAt: providerConnections.lastHealthCheckAt, lastErrorCode: providerConnections.lastErrorCode, lastErrorMessage: providerConnections.lastErrorMessage, updatedAt: providerConnections.updatedAt })
+        .from(providerConnections)
+        .where(eq(providerConnections.userId, auth.user.id)),
+      ctx.db
+        .select({
+          id: executionLogs.id,
+          provider: executionLogs.provider,
+          toolName: executionLogs.toolName,
+          actionType: executionLogs.actionType,
+          durationMs: executionLogs.durationMs,
+          createdAt: executionLogs.createdAt,
+        })
+        .from(executionLogs)
+        .where(and(eq(executionLogs.userId, auth.user.id), eq(executionLogs.status, 'success')))
+        .orderBy(desc(executionLogs.createdAt))
+        .limit(500),
+    ]);
 
     const byProvider = new Map(rows.map((r) => [r.provider, r]));
+    const lastSuccessByProvider = new Map<
+      string,
+      { id: string; toolName: string; actionType: string; durationMs: number; createdAt: string }
+    >();
+    const successCountByProvider = new Map<string, number>();
+    for (const log of successLogs) {
+      successCountByProvider.set(log.provider, (successCountByProvider.get(log.provider) ?? 0) + 1);
+      if (!lastSuccessByProvider.has(log.provider)) {
+        lastSuccessByProvider.set(log.provider, {
+          id: log.id,
+          toolName: log.toolName,
+          actionType: log.actionType,
+          durationMs: log.durationMs,
+          createdAt: log.createdAt.toISOString(),
+        });
+      }
+    }
 
     const integrations = ctx.registry.listProviders().map((adapter) => {
       const conn = byProvider.get(adapter.id);
       const oauthStatus = adapter.getOAuthConfigStatus(ctx.env);
       const tools = ctx.registry.listTools(adapter.id);
       const grantedScopes = conn?.scopes ?? [];
+      const hasTokenMethod = oauthStatus.supportedAuthMethods.some(
+        (m) => m.method === 'pat' || m.method === 'bot_token' || m.method === 'api_key'
+      );
 
       const toolAvailability = tools.map((t) => {
         const scopeCheck =
@@ -90,11 +126,49 @@ export async function registerIntegrationRoutes(app: FastifyInstance, ctx: ApiCo
         return {
           name: t.name,
           title: t.title,
+          description: t.description,
           actionType: t.actionType,
           available: conn?.status === 'connected' && scopeCheck.ok,
           missingScopes: scopeCheck.missingScopes,
         };
       });
+
+      const availableCount = toolAvailability.filter((t) => t.available).length;
+      const requiredPermissions = Array.from(new Set(tools.flatMap((t) => t.requiredScopes)));
+      const connStatus = conn?.status ?? 'disconnected';
+      const availability =
+        connStatus === 'connected'
+          ? {
+              status: 'connected' as const,
+              usable: true,
+              summary: `Connected (${availableCount} of ${tools.length} actions ready).`,
+              missingEnvVars: [] as string[],
+            }
+          : connStatus !== 'disconnected'
+            ? {
+                status: 'needs_attention' as const,
+                usable: false,
+                summary: `Connection status is "${connStatus.replaceAll('_', ' ')}". Reconnect or test credentials.`,
+                missingEnvVars: oauthStatus.missingEnvVars,
+              }
+            : oauthStatus.oauthConfigured || hasTokenMethod
+              ? {
+                  status: 'ready' as const,
+                  usable: true,
+                  summary:
+                    oauthStatus.oauthConfigured && hasTokenMethod
+                      ? 'Ready to connect via OAuth 2.0 or token.'
+                      : oauthStatus.oauthConfigured
+                        ? 'Ready to connect via OAuth 2.0.'
+                        : 'Ready to connect with an official token or API key.',
+                  missingEnvVars: oauthStatus.missingEnvVars,
+                }
+              : {
+                  status: 'setup_required' as const,
+                  usable: false,
+                  summary: `OAuth environment variables missing: ${oauthStatus.missingEnvVars.join(', ')}.`,
+                  missingEnvVars: oauthStatus.missingEnvVars,
+                };
 
       return {
         provider: adapter.id,
@@ -103,6 +177,10 @@ export async function registerIntegrationRoutes(app: FastifyInstance, ctx: ApiCo
         docsUrl: adapter.docsUrl,
         supportsWebhooks: adapter.supportsWebhooks,
         oauthConfig: oauthStatus,
+        availability,
+        requiredPermissions,
+        lastSuccessfulExecution: lastSuccessByProvider.get(adapter.id) ?? null,
+        successfulExecutionsCount: successCountByProvider.get(adapter.id) ?? 0,
         connection: conn
           ? {
               id: conn.id,
@@ -132,7 +210,7 @@ export async function registerIntegrationRoutes(app: FastifyInstance, ctx: ApiCo
               lastErrorMessage: null,
               updatedAt: null,
             },
-        toolsAvailableCount: toolAvailability.filter((t) => t.available).length,
+        toolsAvailableCount: availableCount,
         toolsTotalCount: tools.length,
         tools: toolAvailability,
       };

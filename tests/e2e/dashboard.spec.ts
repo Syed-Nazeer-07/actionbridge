@@ -22,7 +22,7 @@ test.describe('ActionBridge Dashboard E2E', () => {
     await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible();
     const gettingStarted = page.getByRole('region', { name: 'Getting Started Checklist' });
     await expect(gettingStarted).toBeVisible();
-    await expect(gettingStarted.getByText('0 of 17 apps connected')).toBeVisible();
+    await expect(gettingStarted.getByText('0 of 29 apps connected')).toBeVisible();
 
     // Phase 1: operational metrics are actual API values and can be refreshed.
     await page.getByText('Usage and automation details').click();
@@ -523,10 +523,10 @@ test('landing explores apps, automations and questions without external requests
   await page.setViewportSize({width:1440,height:900});
   await page.emulateMedia({reducedMotion:'reduce'});
   await page.goto('/');
-  await expect(page.getByRole('region',{name:'Supported apps'}).getByRole('listitem')).toHaveCount(17);
-  await expect(page.getByText('17 apps, 70 actions, one MCP endpoint')).toBeVisible();
+  await expect(page.getByRole('region',{name:'Supported apps'}).getByRole('listitem')).toHaveCount(29);
+  await expect(page.getByText('29 apps, 211 actions, one MCP endpoint')).toBeVisible();
   const catalog=page.getByRole('list',{name:'Integrations'});
-  await expect(catalog.locator('> li')).toHaveCount(17);
+  await expect(catalog.locator('> li')).toHaveCount(29);
   const calendar=catalog.getByRole('listitem',{name:'Google Calendar'});
   await calendar.scrollIntoViewIfNeeded();
   await expect(calendar.getByText('Check availability',{exact:true})).not.toBeInViewport();
@@ -536,7 +536,7 @@ test('landing explores apps, automations and questions without external requests
   await outlook.focus();
   await expect(outlook.getByText('This app can only list names today.')).toBeInViewport();
   await page.getByRole('group',{name:'App category'}).getByRole('button',{name:'Media'}).click();
-  await expect(catalog.locator('> li[data-off]')).toHaveCount(16);
+  await expect(catalog.locator('> li[data-off]')).toHaveCount(27);
   const flows=page.locator('#use-cases');
   for (const [name, last] of [['New issue to Slack','Post message'],['Morning report','Create page'],['Note to task','Create task']] as const) {
     await flows.getByRole('button',{name}).click();
@@ -617,7 +617,7 @@ test('workspace overview has actionable setup, real metrics and a single desktop
   const setup=page.getByRole('region',{name:'Getting Started Checklist'});
   await expect(setup.getByRole('progressbar')).toHaveAttribute('aria-valuenow','0');
   await expect(setup.getByRole('link',{name:/Connect an app/})).toHaveAttribute('href','/integrations');
-  await expect(setup.getByText('0 of 17 apps connected')).toBeVisible();
+  await expect(setup.getByText('0 of 29 apps connected')).toBeVisible();
   await expect(page.getByRole('region',{name:'Recent executions'}).getByText('No activity yet')).toBeVisible();
   await expect(page.getByRole('button',{name:/Search workspace/})).toHaveCount(1);
   await expect(setup.getByRole('link',{name:'Connect GitHub'})).toHaveAttribute('href','/integrations?app=github');
@@ -743,7 +743,7 @@ test('sign-in handoff and overview use compact reads while a secondary request f
   try {
     await page.getByRole('button', { name: 'Create account', exact: true }).click();
     const setup = page.getByRole('region', { name: 'Getting Started Checklist' });
-    await expect(setup.getByText('0 of 17 apps connected')).toBeVisible();
+    await expect(setup.getByText('0 of 29 apps connected')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Recent activity' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'No activity yet' })).toHaveCount(0);
     expect(requests.filter(path => path === '/api/workspace/overview')).toHaveLength(1);
@@ -838,12 +838,12 @@ test('authenticated homepage handoff verifies identity only once', async ({page}
   await page.locator('#reg-email').fill('handoff-'+Date.now()+'@actionbridge.dev');
   await page.locator('#reg-password').fill('HandoffReview123!');
   await page.getByRole('button',{name:'Create account',exact:true}).click();
-  await expect(page.getByRole('region',{name:'Getting Started Checklist'}).getByText('0 of 17 apps connected')).toBeVisible();
+  await expect(page.getByRole('region',{name:'Getting Started Checklist'}).getByText('0 of 29 apps connected')).toBeVisible();
   let checks = 0;
   page.on('request',request=>{ if(new URL(request.url()).pathname==='/api/auth/me') checks++; });
   await page.goto('/');
   await expect(page).toHaveURL(/\/overview$/);
-  await expect(page.getByRole('region',{name:'Getting Started Checklist'}).getByText('0 of 17 apps connected')).toBeVisible();
+  await expect(page.getByRole('region',{name:'Getting Started Checklist'}).getByText('0 of 29 apps connected')).toBeVisible();
   expect(checks).toBe(1);
 });
 
@@ -854,7 +854,7 @@ test('measure hard loads and warm navigation across every workspace route', asyn
   await page.locator('#reg-email').fill('benchmark-'+Date.now()+'@actionbridge.dev');
   await page.locator('#reg-password').fill('BenchmarkReview123!');
   await page.getByRole('button',{name:'Create account',exact:true}).click();
-  await expect(page.getByRole('region',{name:'Getting Started Checklist'}).getByText('0 of 17 apps connected')).toBeVisible();
+  await expect(page.getByRole('region',{name:'Getting Started Checklist'}).getByText('0 of 29 apps connected')).toBeVisible();
   const routes = [
     {path:'/overview',label:'Home',heading:'Home',api:'/api/workspace/overview'},
     {path:'/integrations',label:'Apps',heading:'Apps',api:'/api/integrations'},

@@ -222,6 +222,7 @@ export class ToolExecutionEngine {
     };
 
     let dispatchedWrite = false;
+    let consumedApprovalId: string | undefined;
     try {
       // 1. Resolve endpoint & policy
       let endpoint: typeof mcpEndpoints.$inferSelect | undefined;
@@ -411,8 +412,6 @@ export class ToolExecutionEngine {
           ? policy.requireApproval || (Boolean(endpoint?.requireApprovalForWrites) && tool.actionType !== 'read')
           : tool.requiresApprovalByDefault || (Boolean(endpoint?.requireApprovalForWrites) && tool.actionType !== 'read'));
 
-      let consumedApprovalId: string | undefined;
-
       if (requireApproval) {
         if (approvalIdRaw) {
           const [existingApproval] = await this.db
@@ -529,16 +528,19 @@ export class ToolExecutionEngine {
           });
 
           // Someone using Try a tool is already looking at the screen.
-          if (params.source !== 'explorer') this.notices.notify(params.userId, { summary, page: 'approvals' });
+          if (params.source !== 'explorer') {
+            this.notices.notify(params.userId, { summary, page: 'approvals', requestId: createdApproval!.id });
+          }
 
           const appBaseUrl = (this.env.APP_BASE_URL ?? 'http://127.0.0.1:3000').replace(/\/$/, '');
+          const approvalUrl = `${appBaseUrl}/approvals?request=${createdApproval!.id}`;
           throw new AppError({
             code: 'APPROVAL_REQUIRED',
             statusCode: 403,
-            safeMessage: `Action "${summary}" requires explicit user approval. Approve request ${createdApproval!.id} at ${appBaseUrl}/approvals, then retry with _approvalId="${createdApproval!.id}".`,
+            safeMessage: `Action "${summary}" requires explicit user approval. Approve request ${createdApproval!.id} at ${approvalUrl}, then retry with _approvalId="${createdApproval!.id}".`,
             metadata: {
               approvalId: createdApproval!.id,
-              approvalUrl: `${appBaseUrl}/approvals`,
+              approvalUrl,
               expiresAt: createdApproval!.expiresAt.toISOString(),
               summary,
             },
@@ -682,6 +684,7 @@ export class ToolExecutionEngine {
 
       await writeLog({
         status,
+        approvalId: consumedApprovalId,
         errorCode: appErr.code,
         safeErrorMessage: toSafeErrorPayload(appErr).body.error.message,
         internalErrorDetails: appErr.internalDetails ?? appErr.message,

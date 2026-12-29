@@ -83,7 +83,7 @@ export class ApprovalNotices {
   }
 
   /** Never throws and never delays the request: a lost notice only means checking the dashboard. */
-  notify(userId: string, waiting: { summary: string; page: 'approvals' | 'workflows'; automation?: string }): void {
+  notify(userId: string, waiting: { summary: string; page: 'approvals' | 'workflows'; automation?: string; requestId?: string }): void {
     void (async () => {
       const { channel, target } = await this.settings(userId);
       if (!channel) return;
@@ -92,11 +92,50 @@ export class ApprovalNotices {
       if (times.length >= PER_WINDOW) return;
       this.recent.set(userId, [...times, now]);
       const base = (this.options.env.APP_BASE_URL ?? 'http://127.0.0.1:3000').replace(/\/$/, '');
+      const reviewPath =
+        waiting.page === 'approvals' && waiting.requestId
+          ? `approvals?request=${encodeURIComponent(waiting.requestId)}`
+          : waiting.page;
       await this.send(userId, channel, target, [
         waiting.automation ? `ActionBridge: the automation "${waiting.automation}" is waiting for you` : 'ActionBridge: a request is waiting for you',
         redactString(waiting.summary).slice(0, 300),
-        `Review it within 10 minutes: ${base}/${waiting.page}`,
+        `Review it within 10 minutes: ${base}/${reviewPath}`,
       ].join('\n'));
     })().catch(() => { console.warn('Approval notice could not be sent.'); });
+  }
+
+  /** Operational automation alert (interrupted, delayed, missed, or failed). Fire-and-forget. */
+  notifyAlert(
+    userId: string,
+    alert: {
+      kind: 'interrupted' | 'delayed' | 'missed' | 'failed';
+      title: string;
+      detail: string;
+      page: 'workflows' | 'overview';
+    }
+  ): void {
+    void (async () => {
+      const { channel, target } = await this.settings(userId);
+      if (!channel) return;
+      const now = Date.now();
+      const times = (this.recent.get(userId) ?? []).filter((time) => now - time < WINDOW_MS);
+      if (times.length >= PER_WINDOW) return;
+      this.recent.set(userId, [...times, now]);
+      const base = (this.options.env.APP_BASE_URL ?? 'http://127.0.0.1:3000').replace(/\/$/, '');
+      const safeTitle = redactString(alert.title).slice(0, 120);
+      const heading =
+        alert.kind === 'interrupted'
+          ? `ActionBridge: interrupted automation "${safeTitle}" needs review`
+          : alert.kind === 'delayed'
+            ? `ActionBridge: automation "${safeTitle}" was delayed`
+            : alert.kind === 'missed'
+              ? `ActionBridge: automation "${safeTitle}" missed a scheduled run`
+              : `ActionBridge: automation "${safeTitle}" failed`;
+      await this.send(userId, channel, target, [
+        heading,
+        redactString(alert.detail).slice(0, 300),
+        `Inspect in dashboard: ${base}/${alert.page}`,
+      ].join('\n'));
+    })().catch(() => { console.warn('Operational automation alert could not be sent.'); });
   }
 }

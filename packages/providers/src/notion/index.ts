@@ -279,9 +279,15 @@ export class NotionAdapter implements ProviderAdapter {
       this.searchTool(),
       this.getPageTool(),
       this.queryDataSourceTool(),
+      this.getDatabaseTool(),
+      this.listBlockChildrenTool(),
+      this.listCommentsTool(),
+      this.listUsersTool(),
       this.createPageTool(),
       this.appendBlocksTool(),
       this.updatePagePropertiesTool(),
+      this.createCommentTool(),
+      this.archivePageTool(),
     ];
   }
 
@@ -639,6 +645,259 @@ export class NotionAdapter implements ProviderAdapter {
           pageId: res.data.id,
           url: res.data.url ?? null,
           lastEditedTime: res.data.last_edited_time ?? null,
+        };
+      },
+    });
+  }
+
+  private getDatabaseTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'notion_get_database',
+      title: 'Inspect Notion Database',
+      description: 'Retrieve schema properties, title and linked data sources of a shared Notion database.',
+      provider: 'notion',
+      actionType: 'read',
+      requiredScopes: [NOTION_SCOPE_READ],
+      requiresApprovalByDefault: false,
+      idempotent: true,
+      inputSchema: z.object({ databaseId: z.string().min(8).max(80) }),
+      summarizeAction: (input) => `Inspect Notion database ${input.databaseId}`,
+      execute: async (input, ctx) => {
+        const res = await requestProviderJson<{
+          id: string;
+          url?: string;
+          title?: unknown;
+          is_inline?: boolean;
+          properties?: Record<string, { id?: string; type?: string; name?: string }>;
+          data_sources?: Array<{ id: string; name?: string }>;
+        }>({
+          provider: 'notion',
+          url: `${NOTION_API_BASE}/databases/${encodeURIComponent(input.databaseId)}`,
+          headers: notionHeaders(ctx.credentials.accessToken),
+          fetchImpl: ctx.fetchImpl,
+          redirect: 'error',
+        });
+        return {
+          databaseId: res.data.id,
+          title: extractNotionTitle(res.data as unknown as Record<string, unknown>),
+          url: res.data.url ?? null,
+          isInline: Boolean(res.data.is_inline),
+          dataSources: res.data.data_sources ?? [],
+          properties: Object.entries(res.data.properties ?? {}).map(([name, meta]) => ({
+            name,
+            type: meta.type ?? 'unknown',
+          })),
+        };
+      },
+    });
+  }
+
+  private listBlockChildrenTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'notion_list_block_children',
+      title: 'List Notion Page Blocks',
+      description: 'Read child blocks and plain text lines from an accessible Notion page or container block.',
+      provider: 'notion',
+      actionType: 'read',
+      requiredScopes: [NOTION_SCOPE_READ],
+      requiresApprovalByDefault: false,
+      idempotent: true,
+      inputSchema: z.object({
+        blockId: z.string().min(8).max(80),
+        pageSize: z.number().int().min(1).max(100).default(50),
+        startCursor: z.string().optional(),
+      }),
+      summarizeAction: (input) => `List blocks in Notion ${input.blockId}`,
+      execute: async (input, ctx) => {
+        const url = new URL(`${NOTION_API_BASE}/blocks/${encodeURIComponent(input.blockId)}/children`);
+        url.searchParams.set('page_size', String(input.pageSize));
+        if (input.startCursor) url.searchParams.set('start_cursor', input.startCursor);
+        const res = await requestProviderJson<{
+          has_more?: boolean;
+          next_cursor?: string | null;
+          results?: Array<Record<string, unknown> & { id: string; type?: string; has_children?: boolean }>;
+        }>({
+          provider: 'notion',
+          url: url.toString(),
+          headers: notionHeaders(ctx.credentials.accessToken),
+          fetchImpl: ctx.fetchImpl,
+          redirect: 'error',
+        });
+        return {
+          blockId: input.blockId,
+          hasMore: Boolean(res.data.has_more),
+          nextCursor: res.data.next_cursor ?? null,
+          blocks: (res.data.results ?? []).map((b) => {
+            const typeKey = b.type ?? 'unsupported';
+            const inner = b[typeKey] as { rich_text?: unknown } | undefined;
+            return {
+              id: b.id,
+              type: typeKey,
+              hasChildren: Boolean(b.has_children),
+              text: inner ? extractPlainTextFromRichText(inner.rich_text) : '',
+            };
+          }),
+        };
+      },
+    });
+  }
+
+  private listCommentsTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'notion_list_comments',
+      title: 'List Notion Comments',
+      description: 'List unresolved discussion comments attached to a shared Notion page or block.',
+      provider: 'notion',
+      actionType: 'read',
+      requiredScopes: [NOTION_SCOPE_READ],
+      requiresApprovalByDefault: false,
+      idempotent: true,
+      inputSchema: z.object({
+        blockId: z.string().min(8).max(80),
+        pageSize: z.number().int().min(1).max(100).default(25),
+      }),
+      summarizeAction: (input) => `List Notion comments on ${input.blockId}`,
+      execute: async (input, ctx) => {
+        const url = new URL(`${NOTION_API_BASE}/comments`);
+        url.searchParams.set('block_id', input.blockId);
+        url.searchParams.set('page_size', String(input.pageSize));
+        const res = await requestProviderJson<{
+          results?: Array<{
+            id: string;
+            discussion_id?: string;
+            created_time?: string;
+            rich_text?: unknown;
+          }>;
+        }>({
+          provider: 'notion',
+          url: url.toString(),
+          headers: notionHeaders(ctx.credentials.accessToken),
+          fetchImpl: ctx.fetchImpl,
+          redirect: 'error',
+        });
+        return {
+          comments: (res.data.results ?? []).map((c) => ({
+            id: c.id,
+            discussionId: c.discussion_id ?? null,
+            text: extractPlainTextFromRichText(c.rich_text),
+            createdTime: c.created_time ?? null,
+          })),
+        };
+      },
+    });
+  }
+
+  private listUsersTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'notion_list_users',
+      title: 'List Notion Workspace Users',
+      description: 'List people and bot members visible to the Notion integration.',
+      provider: 'notion',
+      actionType: 'read',
+      requiredScopes: [NOTION_SCOPE_READ],
+      requiresApprovalByDefault: false,
+      idempotent: true,
+      inputSchema: z.object({
+        pageSize: z.number().int().min(1).max(100).default(50),
+      }),
+      summarizeAction: () => 'List Notion workspace users',
+      execute: async (input, ctx) => {
+        const url = new URL(`${NOTION_API_BASE}/users`);
+        url.searchParams.set('page_size', String(input.pageSize));
+        const res = await requestProviderJson<{
+          results?: Array<{ id: string; type?: string; name?: string | null }>;
+        }>({
+          provider: 'notion',
+          url: url.toString(),
+          headers: notionHeaders(ctx.credentials.accessToken),
+          fetchImpl: ctx.fetchImpl,
+          redirect: 'error',
+        });
+        return {
+          users: (res.data.results ?? []).map((u) => ({
+            id: u.id,
+            type: u.type ?? 'person',
+            name: u.name ?? null,
+          })),
+        };
+      },
+    });
+  }
+
+  private createCommentTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'notion_create_comment',
+      title: 'Add Comment in Notion',
+      description: 'Post a comment on an accessible Notion page or reply to an existing discussion thread (requires approval).',
+      provider: 'notion',
+      actionType: 'write',
+      requiredScopes: [NOTION_SCOPE_WRITE],
+      requiresApprovalByDefault: true,
+      idempotent: false,
+      inputSchema: z.object({
+        pageId: z.string().min(8).max(80).optional(),
+        discussionId: z.string().min(8).max(80).optional(),
+        text: z.string().trim().min(1).max(2000),
+      }),
+      summarizeAction: (input) =>
+        `Comment in Notion${input.pageId ? ` page ${input.pageId}` : input.discussionId ? ` thread ${input.discussionId}` : ''}`,
+      execute: async (input, ctx) => {
+        if (!input.pageId && !input.discussionId) {
+          throw new ProviderError({
+            provider: 'notion',
+            code: 'VALIDATION_ERROR',
+            statusCode: 400,
+            safeMessage: 'Either pageId or discussionId is required.',
+          });
+        }
+        const res = await requestProviderJson<{ id: string; discussion_id?: string }>({
+          provider: 'notion',
+          url: `${NOTION_API_BASE}/comments`,
+          method: 'POST',
+          headers: notionHeaders(ctx.credentials.accessToken),
+          body: {
+            ...(input.discussionId ? { discussion_id: input.discussionId } : { parent: { page_id: input.pageId } }),
+            rich_text: [{ type: 'text', text: { content: input.text } }],
+          },
+          fetchImpl: ctx.fetchImpl,
+          redirect: 'error',
+          maxRetries: 0,
+        });
+        return { commentId: res.data.id, discussionId: res.data.discussion_id ?? null };
+      },
+    });
+  }
+
+  private archivePageTool(): ToolDefinition<any, any> {
+    return defineTool({
+      name: 'notion_archive_page',
+      title: 'Archive or Restore Notion Page',
+      description: 'Move a Notion page to trash or restore it from trash (requires approval).',
+      provider: 'notion',
+      actionType: 'write',
+      requiredScopes: [NOTION_SCOPE_WRITE],
+      requiresApprovalByDefault: true,
+      idempotent: true,
+      inputSchema: z.object({
+        pageId: z.string().min(8).max(80),
+        archived: z.boolean().default(true),
+      }),
+      summarizeAction: (input) => `${input.archived ? 'Archive' : 'Restore'} Notion page ${input.pageId}`,
+      execute: async (input, ctx) => {
+        const res = await requestProviderJson<{ id: string; archived?: boolean; in_trash?: boolean; url?: string }>({
+          provider: 'notion',
+          url: `${NOTION_API_BASE}/pages/${encodeURIComponent(input.pageId)}`,
+          method: 'PATCH',
+          headers: notionHeaders(ctx.credentials.accessToken),
+          body: { archived: input.archived, in_trash: input.archived },
+          fetchImpl: ctx.fetchImpl,
+          redirect: 'error',
+          maxRetries: 0,
+        });
+        return {
+          pageId: res.data.id,
+          archived: Boolean(res.data.archived ?? res.data.in_trash ?? input.archived),
+          url: res.data.url ?? null,
         };
       },
     });

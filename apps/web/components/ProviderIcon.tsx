@@ -119,6 +119,98 @@ export function ProviderIcon({
       return <ListChecks className={className + ' text-red-500'} strokeWidth={2.2} aria-hidden="true"/>;
     case 'google-drive':
       return <FolderOpen className={className + ' text-emerald-600 dark:text-emerald-400'} strokeWidth={2.2} aria-hidden="true"/>;
+    case 'supabase':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <path d="M13.6 3L5.2 13.4H11.5L10.4 21L18.8 10.6H12.5L13.6 3Z" fill="#3ECF8E" />
+        </svg>
+      );
+    case 'render':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="3" y="3" width="18" height="18" rx="4.5" fill="currentColor" />
+          <path d="M15.5 8.5A3.5 3.5 0 0 1 12 12H10.5V16H8.5V8.5H15.5Z" fill={CUT} />
+        </svg>
+      );
+    case 'google-docs':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="4" y="2.5" width="16" height="19" rx="2.5" fill="#0F766E" />
+          <path d="M8 8.5H16M8 12H16M8 15.5H13" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case 'spotify':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <circle cx="12" cy="12" r="9.5" fill="#1DB954" />
+          <path d="M7.5 9.8C10.8 8.8 14.3 9 16.8 10.5M8.2 12.8C10.9 12 13.8 12.2 16 13.4M8.8 15.6C11 15 13.2 15.2 15 16.2" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
+    case 'microsoft-teams':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="6" y="6" width="14" height="12" rx="3" fill="#6D28D9" />
+          <rect x="3" y="8" width="9" height="9" rx="2" fill="#4C1D95" />
+          <path d="M6.2 10.5H8.8M7.5 10.5V14.5" stroke="#fff" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      );
+    case 'gitlab':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <path d="M12 20L3.5 13.5L5.8 5.2L8.7 11.2H15.3L18.2 5.2L20.5 13.5L12 20Z" fill="#FC6D26" />
+          <path d="M12 20L8.7 11.2H15.3L12 20Z" fill="#E24329" />
+        </svg>
+      );
+    case 'google-meet':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="3" y="6.5" width="12.5" height="11" rx="2.5" fill="#0F9D58" />
+          <path d="M15.5 10.5L20.5 7.5V16.5L15.5 13.5V10.5Z" fill="#F4B400" />
+        </svg>
+      );
+    case 'dropbox':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <path d="M7.5 4.5L12 7.5L7.5 10.5L3 7.5L7.5 4.5ZM16.5 4.5L21 7.5L16.5 10.5L12 7.5L16.5 4.5ZM3 13.5L7.5 10.5L12 13.5L7.5 16.5L3 13.5ZM12 13.5L16.5 10.5L21 13.5L16.5 16.5L12 13.5ZM7.5 17.5L12 14.5L16.5 17.5L12 20.5L7.5 17.5Z" fill="#0D9488" />
+        </svg>
+      );
+    case 'asana':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <circle cx="12" cy="7.5" r="3.4" fill="#F06A6A" />
+          <circle cx="7.2" cy="15.8" r="3.4" fill="#F06A6A" />
+          <circle cx="16.8" cy="15.8" r="3.4" fill="#F06A6A" />
+        </svg>
+      );
+    case 'figma':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <path d="M8.5 4H12V9H8.5A2.5 2.5 0 0 1 8.5 4Z" fill="#F24E1E" />
+          <path d="M12 4H15.5A2.5 2.5 0 0 1 15.5 9H12V4Z" fill="#FF7262" />
+          <path d="M8.5 9H12V14H8.5A2.5 2.5 0 0 1 8.5 9Z" fill="#A259FF" />
+          <circle cx="14.5" cy="11.5" r="2.5" fill="#1ABCFE" />
+          <path d="M8.5 14H12V16.5A2.5 2.5 0 1 1 8.5 14Z" fill="#0ACF83" />
+        </svg>
+      );
+    case 'google-forms':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="4" y="2.5" width="16" height="19" rx="2.5" fill="#7C3AED" />
+          <circle cx="8.5" cy="8.5" r="1.2" fill="#fff" />
+          <path d="M11.5 8.5H16" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" />
+          <circle cx="8.5" cy="12" r="1.2" fill="#fff" />
+          <path d="M11.5 12H16" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" />
+          <circle cx="8.5" cy="15.5" r="1.2" fill="#fff" />
+          <path d="M11.5 15.5H16" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
+    case 'zoom':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="2.5" y="6" width="13.5" height="12" rx="3" fill="#0D9488" />
+          <path d="M16 10.5L21.5 7.5V16.5L16 13.5V10.5Z" fill="#14B8A6" />
+        </svg>
+      );
     default:
       return (
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
@@ -136,6 +228,18 @@ const BADGE_BG: Record<string, string> = {
   todoist: 'bg-red-500/10 ring-red-500/20',
   telegram: 'bg-teal-500/10 ring-teal-500/20',
   'google-drive': 'bg-emerald-500/10 ring-emerald-500/20',
+  supabase: 'bg-emerald-500/10 ring-emerald-500/20',
+  render: 'bg-zinc-500/10 ring-zinc-500/20',
+  'google-docs': 'bg-teal-500/10 ring-teal-500/20',
+  spotify: 'bg-emerald-500/10 ring-emerald-500/20',
+  'microsoft-teams': 'bg-purple-500/10 ring-purple-500/20',
+  gitlab: 'bg-amber-500/10 ring-amber-500/20',
+  'google-meet': 'bg-emerald-500/10 ring-emerald-500/20',
+  dropbox: 'bg-teal-500/10 ring-teal-500/20',
+  asana: 'bg-rose-500/10 ring-rose-500/20',
+  figma: 'bg-purple-500/10 ring-purple-500/20',
+  'google-forms': 'bg-purple-500/10 ring-purple-500/20',
+  zoom: 'bg-teal-500/10 ring-teal-500/20',
 };
 
 export function ProviderBadge({

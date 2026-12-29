@@ -135,11 +135,11 @@ export async function requireSession(
     });
   }
 
-  // Last-active tracking is informational; avoid a database write for every
-  // concurrent authenticated GET. The session validity query above always runs.
+  // Last-active tracking is informational; avoid delaying concurrent
+  // authenticated GETs on a write. The session validity query above always runs.
   const cutoff = new Date(now.getTime() - 60_000);
   if (match.lastSeenAt < cutoff) {
-    await db.update(sessions).set({ lastSeenAt: now })
+    void db.update(sessions).set({ lastSeenAt: now })
       .where(and(eq(sessions.id, match.sessionId), lt(sessions.lastSeenAt, cutoff)))
       .catch(() => undefined);
   }
@@ -158,6 +158,39 @@ export async function requireSession(
       expiresAt: match.expiresAt,
     },
   };
+}
+
+/**
+ * Slides an active session's expiration forward when less than half of its
+ * configured TTL remains, without touching short-lived test sessions (<= 5 min).
+ */
+export async function maybeExtendSession(
+  db: AppDatabase,
+  reply: FastifyReply,
+  auth: AuthenticatedSession,
+  rawToken: string | undefined,
+  env: NodeJS.ProcessEnv = process.env
+): Promise<boolean> {
+  if (!rawToken) return false;
+  const parsedTtl = Number(env.SESSION_TTL_HOURS ?? '168');
+  const ttlHours = Number.isFinite(parsedTtl) && parsedTtl > 0 ? parsedTtl : 168;
+  const ttlMs = ttlHours * 3600_000;
+  const nowMs = Date.now();
+  const remainingMs = auth.session.expiresAt.getTime() - nowMs;
+  if (remainingMs <= 5 * 60_000 || remainingMs >= ttlMs / 2) return false;
+
+  const newExpiresAt = new Date(nowMs + ttlMs);
+  const updated = await db
+    .update(sessions)
+    .set({ expiresAt: newExpiresAt })
+    .where(and(eq(sessions.id, auth.session.id), isNull(sessions.revokedAt)))
+    .returning({ expiresAt: sessions.expiresAt })
+    .catch(() => []);
+  if (!updated[0]) return false;
+
+  auth.session.expiresAt = updated[0].expiresAt;
+  setAuthCookies(reply, rawToken, auth.session.csrfToken, updated[0].expiresAt, env);
+  return true;
 }
 
 // CORS does not stop a cross-origin HTML form submitting a login request.

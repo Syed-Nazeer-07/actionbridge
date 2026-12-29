@@ -21,10 +21,43 @@ async function publicQueueHealth(ctx: ApiContext) {
   }
 }
 
+async function publicWorkerHealth(ctx: ApiContext) {
+  try {
+    const result = await ctx.checkWorkerHealth();
+    return {
+      status: result.status,
+      ok: result.ok,
+      lastHeartbeatAt: result.lastHeartbeatAt,
+      lastDispatchAt: result.lastDispatchAt,
+      lastScheduleAt: result.lastScheduleAt,
+      heartbeatAgeMs: result.heartbeatAgeMs,
+      restarts: result.restarts,
+    };
+  } catch {
+    return {
+      status: 'offline' as const,
+      ok: false,
+      lastHeartbeatAt: null,
+      lastDispatchAt: null,
+      lastScheduleAt: null,
+      heartbeatAgeMs: null,
+      restarts: 0,
+    };
+  }
+}
+
 export async function registerHealthRoutes(app: FastifyInstance, ctx: ApiContext) {
   app.get('/health', async (_request, reply) => {
-    const [db, queue] = await Promise.all([publicDatabaseHealth(ctx), publicQueueHealth(ctx)]);
-    const ok = db.ok && queue.ok;
+    const [db, queue, worker] = await Promise.all([
+      publicDatabaseHealth(ctx),
+      publicQueueHealth(ctx),
+      publicWorkerHealth(ctx),
+    ]);
+    const api = {
+      ok: true,
+      uptimeSeconds: Math.max(0, Math.floor((Date.now() - ctx.startedAtMs) / 1000)),
+    };
+    const ok = db.ok && queue.ok && worker.ok;
 
     return reply.header('Cache-Control', 'no-store').code(ok ? 200 : 503).send({
       status: ok ? 'ok' : 'degraded',
@@ -35,20 +68,40 @@ export async function registerHealthRoutes(app: FastifyInstance, ctx: ApiContext
       mcpSdkVersion: '@modelcontextprotocol/server@2.4.0',
       providersCount: ctx.registry.listProviders().length,
       toolsCount: ctx.registry.listTools().length,
+      api,
       database: db,
       queue,
+      worker,
+      services: {
+        api,
+        database: db,
+        queue,
+        worker,
+      },
     });
   });
 
   app.get('/ready/automation', async (_request, reply) => {
-    const automation = await ctx.automationHealth();
-    const ready = automation === 'healthy';
-    return reply.header('Cache-Control', 'no-store').code(ready ? 200 : 503).send({ ready, automation });
+    const worker = await publicWorkerHealth(ctx);
+    const ready = worker.status === 'healthy';
+    return reply.header('Cache-Control', 'no-store').code(ready ? 200 : 503).send({
+      ready,
+      automation: worker.status,
+      worker,
+    });
   });
 
   app.get('/ready', async (_request, reply) => {
     const db = await publicDatabaseHealth(ctx);
-    return reply.header('Cache-Control', 'no-store').code(db.ok ? 200 : 503).send({ ready: db.ok, database: db });
+    const api = {
+      ok: true,
+      uptimeSeconds: Math.max(0, Math.floor((Date.now() - ctx.startedAtMs) / 1000)),
+    };
+    return reply.header('Cache-Control', 'no-store').code(db.ok ? 200 : 503).send({
+      ready: db.ok,
+      api,
+      database: db,
+    });
   });
 
   app.get('/metrics', async (_request, reply) => {
