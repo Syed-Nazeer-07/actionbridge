@@ -162,6 +162,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDefinition[] = [
       },
       {
         id: 'notify_telegram',
+        deduplicateBy: 'steps.check_deploys.data.items[0].id',
         name: 'Send Telegram Alert',
         type: 'action',
         provider: 'telegram',
@@ -198,6 +199,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDefinition[] = [
       fetch_deadlines: {
         events: [
           {
+            id: 'demo-deadline',
             summary: 'Distributed Systems Lab 4',
             start: { dateTime: '2026-12-30T17:00:00Z' },
             htmlLink: 'https://calendar.google.com/event?eid=demo',
@@ -242,6 +244,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDefinition[] = [
       },
       {
         id: 'create_reminder',
+        deduplicateBy: 'steps.fetch_deadlines.data.events[0].id',
         name: 'Create Todoist Reminder',
         type: 'action',
         provider: 'todoist',
@@ -275,6 +278,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDefinition[] = [
       fetch_events: {
         events: [
           {
+            id: 'demo-meeting',
             summary: 'Weekly Architecture Sync',
             start: { dateTime: '2026-12-29T10:00:00Z' },
             htmlLink: 'https://calendar.google.com/event?eid=arch-sync',
@@ -319,6 +323,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDefinition[] = [
       },
       {
         id: 'create_meeting_page',
+        deduplicateBy: 'steps.fetch_events.data.events[0].id',
         name: 'Create Notion Meeting Page',
         type: 'action',
         provider: 'notion',
@@ -601,6 +606,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDefinition[] = [
       },
       {
         id: 'create_task',
+        deduplicateBy: 'steps.list_inbox.data.messages[0].id',
         name: 'Create Todoist Task',
         type: 'action',
         provider: 'todoist',

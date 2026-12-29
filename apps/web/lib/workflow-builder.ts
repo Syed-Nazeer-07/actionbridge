@@ -458,7 +458,7 @@ export function validateWorkflowDraft(
 
       if (
         Object.values(mapping).some(
-          (v) => typeof v === 'string' && /^(?:C_GENERAL_REPLACE_ME|REPLACE_[A-Z_]+)$/.test(v)
+          (v) => typeof v === 'string' && /^(?:C_GENERAL_REPLACE_ME|REPLACE_[A-Z_]+|srv-REPLACE_ME|@replace_chat_id)$/i.test(v.trim())
         )
       ) {
         errors.push({

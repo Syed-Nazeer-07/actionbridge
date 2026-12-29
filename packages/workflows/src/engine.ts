@@ -1,4 +1,4 @@
-import { and, eq, gt } from 'drizzle-orm';
+import { and, eq, gt, inArray, ne, or } from 'drizzle-orm';
 import {
   workflows,
   workflowRuns,
@@ -16,7 +16,7 @@ import {
   type WorkflowHttpStep,
 } from '@actionbridge/shared';
 import { evaluateConditions } from './conditions.js';
-import { resolveTemplateValue, resolveUrlTemplate } from './template.js';
+import { getByPath, resolveTemplateValue, resolveUrlTemplate } from './template.js';
 import { planScheduledOccurrences, type MissedSchedulePolicy } from './cron.js';
 
 export type WorkflowRow = typeof workflows.$inferSelect;
@@ -400,7 +400,7 @@ export class WorkflowEngine {
         }
 
         const stepStarted = Date.now();
-        const idempotencyKey = `${run.id}:${step.id}`;
+        let idempotencyKey = `${run.id}:${step.id}`;
         const context = {
           trigger: run.triggerPayload,
           steps: stepOutputs,
@@ -474,6 +474,51 @@ export class WorkflowEngine {
             throw new AppError({ code: 'FORBIDDEN', statusCode: 403, safeMessage: 'Workflow authorization changed; remaining actions are blocked.' });
           }
           await refreshClaim();
+          if (step.type === 'action' && step.deduplicateBy && run.triggerSource === 'schedule') {
+            const source = getByPath(context, step.deduplicateBy);
+            if ((typeof source !== 'string' || !source.trim()) && !Number.isSafeInteger(source)) {
+              throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400,
+                safeMessage: 'Missing source item ID. No scheduled write was sent.' });
+            }
+            idempotencyKey = 'source:' + hashArguments({
+              workflowId: workflow.id, stepId: step.id, provider, toolName, source,
+            });
+            // Serialize only the reservation. Never hold a DB lock across provider I/O.
+            const duplicate = await this.db.transaction(async tx => {
+              await tx.select({ id: workflows.id }).from(workflows)
+                .where(eq(workflows.id, workflow.id)).for('update');
+              const [other] = await tx.select({ id: workflowStepRuns.id }).from(workflowStepRuns)
+                .innerJoin(workflowRuns, eq(workflowRuns.id, workflowStepRuns.workflowRunId))
+                .where(and(
+                  eq(workflowRuns.workflowId, workflow.id), eq(workflowRuns.userId, run.userId),
+                  ne(workflowRuns.id, run.id), eq(workflowStepRuns.idempotencyKey, idempotencyKey),
+                  ne(workflowStepRuns.status, 'skipped'),
+                  or(eq(workflowStepRuns.status, 'succeeded'),
+                    inArray(workflowRuns.status, ['running','queued','retrying','awaiting_approval','needs_review','reconciled']))
+                )).limit(1);
+              if (other) return true;
+              await tx.insert(workflowStepRuns).values({
+                workflowRunId: run.id, stepId: step.id, stepIndex: index, stepType: step.type,
+                status: 'reserved', attempt: nextAttempt, idempotencyKey,
+                inputSnapshot: redactSecrets(resolvedInput),
+              }).onConflictDoUpdate({
+                target: [workflowStepRuns.workflowRunId, workflowStepRuns.stepId],
+                set: { idempotencyKey },
+              });
+              return false;
+            });
+            if (duplicate) {
+              const skipped = { skipped: true, reason: 'Source item already handled or pending review' };
+              await this.upsertStepRun({
+                workflowRunId: run.id, stepId: step.id, stepIndex: index, stepType: step.type,
+                status: 'skipped', attempt: nextAttempt, idempotencyKey,
+                inputSnapshot: {}, outputSnapshot: skipped, durationMs: Date.now() - stepStarted,
+              });
+              stepOutputs[step.id] = skipped;
+              // Downstream steps may rely on the missing write receipt.
+              break;
+            }
+          }
           if (step.requireRunApproval === true) {
             if (step.allowAutomatedWrite === true) throw new AppError({code:'FORBIDDEN',statusCode:403,safeMessage:'Conflicting workflow write approval modes.'});
             const approval = this.toolEngine.prepareWorkflowApproval({toolName,expectedProvider:provider,rawArguments:resolvedInput});

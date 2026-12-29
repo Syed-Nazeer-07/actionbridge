@@ -71,6 +71,8 @@ export interface WorkflowActionStep {
   type: 'action';
   provider: ProviderId;
   toolName: string;
+  /** Path to a stable source item ID for a scheduled write. */
+  deduplicateBy?: string;
   allowAutomatedWrite?: boolean;
   requireRunApproval?: boolean;
   inputMapping: Record<string, unknown>;
