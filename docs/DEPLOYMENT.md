@@ -74,7 +74,9 @@ Approval notices are set per account under **Settings** and use that account's c
 | `GET /health` | API, database, queue and worker status, revision and catalogue counts. Returns `503` while degraded |
 | `GET /ready` | `503` when PostgreSQL is unreachable |
 | `GET /ready/automation` | A live worker with recent scheduler and dispatcher activity |
-| `GET /metrics` | HTTP counters and gauges for tool and workflow outcomes |
+| `GET /metrics` | HTTP counters and gauges for tool and workflow outcomes, across all accounts. Needs `METRICS_TOKEN` (below) |
+
+`/metrics` returns `404` on a hosted server until you set `METRICS_TOKEN` on the API to a long random value, and then only to requests with `Authorization: Bearer <token>`. Without a token it is open only when `NODE_ENV` is `development` or `test`.
 
 The API may listen before the worker sends its first heartbeat. Check worker readiness separately. Confirm the web deployment and backend commit match, then run the release checks against both origins.
 
