@@ -30,12 +30,14 @@ In a connected workspace, each client uses its own revocable token. You set a ru
 
 | | |
 | --- | --- |
-| **One endpoint** | 17 built-in apps and 70 actions behind a single MCP URL |
+| **One endpoint** | 29 built-in apps and 211 actions behind a single MCP URL |
 | **Allow, Ask or Block** | A rule for every action, and new writes are blocked by default |
 | **Single-use approvals** | Bound to the exact arguments, expiring, and refused if replayed |
 | **Any MCP server** | Add a remote server by URL and its tools follow the same rules |
 | **Automations** | Manual, schedule, web address, GitHub or Slack triggers, with HTTP request steps |
-| **Activity log** | Every call, with secrets redacted |
+| **Workflow studio** | Build from 18 templates, preview steps, inspect runs and restore saved versions |
+| **Permission simulator** | Preview decisions for a token or one of six profiles without executing a tool |
+| **Activity log** | Inspect outcomes, latency and redacted records. Export filtered results |
 | **Notifications** | A Telegram or Slack message when something is waiting |
 
 ## Screenshots
@@ -124,22 +126,41 @@ Keep files that contain a token out of version control. OAuth 2.1 sign-in is sup
 
 ## Integrations
 
-| App | Actions | Examples |
-| --- | ---: | --- |
-| YouTube | 13 | Search videos, read analytics, manage playlists |
-| GitHub | 10 | Read files and commits, create issues and branches |
-| Google Drive | 9 | Create documents and spreadsheets, add rows |
-| Google Calendar | 7 | List calendars, create and update events |
-| Notion | 6 | Search pages, create pages, update properties |
-| Slack | 5 | Read conversations, send messages |
-| Todoist | 5 | List, create and complete tasks |
-| Discord | 4 | List channels, send messages |
-| Gmail, Outlook | 3 | List labels and folders, send with Gmail |
-| Vercel, Netlify, Railway | 3 | List projects and sites |
-| Linear, Jira, Trello | 3 | List teams, projects and boards |
-| Telegram | 2 | List chats, send messages |
+The built-in registry contains 134 read actions and 77 write or destructive actions. Available tools depend on the server configuration, connected account, client permissions and individual action rules.
 
-Some apps need the server owner to [configure an OAuth client](docs/PROVIDERS_OAUTH_SETUP.md). Full list: [tool reference](docs/TOOLS_REFERENCE.md).
+| App | Read | Write or destructive | Connection |
+| --- | ---: | ---: | --- |
+| YouTube | 12 | 5 | Google sign-in or API key |
+| GitHub | 14 | 8 | OAuth, GitHub App or token |
+| Notion | 7 | 5 | OAuth or token |
+| Slack | 7 | 4 | OAuth or bot token |
+| Google Calendar | 8 | 4 | Google sign-in |
+| Discord | 5 | 4 | Bot token |
+| Todoist | 5 | 5 | API token |
+| Google Drive | 7 | 8 | Google sign-in |
+| Vercel | 5 | 1 | API token |
+| Netlify | 4 | 1 | API token |
+| Railway | 3 | 1 | API token |
+| Linear | 3 | 2 | API key |
+| Trello | 3 | 2 | Key and token |
+| Jira | 3 | 2 | Scoped API token |
+| Gmail | 6 | 2 | Google sign-in |
+| Outlook | 5 | 0 | Microsoft sign-in |
+| Telegram | 3 | 3 | Bot token |
+| Supabase | 4 | 2 | Personal access token |
+| Render | 4 | 2 | API key |
+| Google Docs | 2 | 3 | Google sign-in |
+| Spotify | 3 | 2 | Spotify sign-in |
+| Microsoft Teams | 3 | 1 | Microsoft sign-in |
+| GitLab | 4 | 2 | Personal access token |
+| Google Meet | 2 | 1 | Google sign-in |
+| Dropbox | 2 | 2 | Dropbox sign-in or token |
+| Asana | 3 | 2 | Personal access token |
+| Figma | 3 | 1 | Personal access token |
+| Google Forms | 2 | 1 | Google sign-in |
+| Zoom | 2 | 1 | Zoom sign-in |
+
+See the [full tool reference](docs/TOOLS_REFERENCE.md) and [provider setup guide](docs/PROVIDERS_OAUTH_SETUP.md). Tests use simulated provider responses. Verify a real connection in **Apps** before relying on an integration.
 
 ## Architecture
 

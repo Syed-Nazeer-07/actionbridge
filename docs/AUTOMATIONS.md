@@ -21,6 +21,16 @@ A write step needs one of two settings: standing permission to write, or approva
 - The approval is bound to the tool, the exact values and the current definition, and is used once.
 - Resuming does not repeat steps that already succeeded. Completed writes are not rolled back.
 
+## Building and testing
+
+Choose a template or start with a blank automation. Preview with sample trigger data and fixtures before enabling a schedule. On a false condition the engine can stop or skip the next step. A true condition continues to the following step. A preview cannot verify an external account or an actual delivery.
+
+## Duplicate handling for scheduled items
+
+New copies of Email organizer, Assignment tracker, Meeting assistant and Deployment monitor use `deduplicateBy` on the final write. The path points to a stable ID from an earlier result, for example `steps.list_inbox.data.messages[0].id`. A repeated scheduled item is skipped while the original write is pending, requires review or has succeeded. A missing ID stops the write. A skipped duplicate ends that run without executing dependent steps.
+
+Protection is scoped to the workflow, step, provider, tool and source ID and relies on retained run history. A different workflow or a manual run can send the same item again. Existing schedules are unchanged. For a saved workflow, inspect its steps and add the matching source path before relying on duplicate protection. Recurring reports intentionally continue to run on their schedule.
+
 ## Recovery
 
 Writes carry a stable run and step key. Once a write has reached the provider, a failure is treated as uncertain: the run is marked for review and is never replayed automatically.

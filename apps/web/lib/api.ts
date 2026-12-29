@@ -299,6 +299,10 @@ function readWithSignal(promise: Promise<unknown>, signal?: AbortSignal | null) 
 export async function apiFetch<T = unknown>(path: string, options: RequestInit = {}): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase();
   if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+    // A simulation is a read-only POST. It must not cancel concurrent workspace reads.
+    if (method === 'POST' && path === '/api/mcp/simulate') {
+      return requestApi<T>(path, options);
+    }
     clearWorkspaceStartupReads();
     try {
       const result = await requestApi<T>(path, options);

@@ -47,6 +47,7 @@ const workflowStepSchema = z.discriminatedUnion('type', [
     toolName: z.string().min(1),
     allowAutomatedWrite: z.boolean().optional(),
     requireRunApproval: z.boolean().optional(),
+    deduplicateBy: z.string().max(200).regex(/^steps\.[A-Za-z0-9_-]+\.data(?:\.[A-Za-z0-9_-]+|\[\d+\])+$/).optional(),
     inputMapping: z.record(z.string(), z.unknown()).default({}),
   }),
   z.object({
@@ -270,7 +271,14 @@ function validateSteps(steps: z.infer<typeof workflowStepSchema>[], ctx: ApiCont
     if (!tool || tool.provider !== step.provider) {
       throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400, safeMessage: `Unknown or mismatched provider tool in step "${step.id}".` });
     }
-    if (!preview && Object.values(step.inputMapping).some(v => typeof v === 'string' && /^(?:C_GENERAL_REPLACE_ME|REPLACE_[A-Z_]+)$/.test(v))) {
+    if (step.deduplicateBy !== undefined) {
+      const source = step.deduplicateBy.split('.')[1]!;
+      if (tool.actionType !== 'write' || source === step.id || !seen.has(source)) {
+        throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 400,
+          safeMessage: 'Duplicate protection requires a write and a source ID from an earlier step.' });
+      }
+    }
+    if (!preview && Object.values(step.inputMapping).some(v => typeof v === 'string' && /^(?:C_GENERAL_REPLACE_ME|REPLACE_[A-Z_]+|srv-REPLACE_ME|@replace_chat_id)$/i.test(v.trim()))) {
       throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Replace the template destination ID before saving.'});
     }
     if (tool.actionType === 'destructive' || (step.requireRunApproval === true && (tool.actionType !== 'write' || step.allowAutomatedWrite === true)) ||
@@ -506,7 +514,7 @@ export async function registerWorkflowRoutes(app: FastifyInstance, ctx: ApiConte
             });
           }
 
-          if (Object.values(step.inputMapping).some((v) => typeof v === 'string' && /^(?:C_GENERAL_REPLACE_ME|REPLACE_[A-Z_]+)$/.test(v))) {
+          if (Object.values(step.inputMapping).some((v) => typeof v === 'string' && /^(?:C_GENERAL_REPLACE_ME|REPLACE_[A-Z_]+|srv-REPLACE_ME|@replace_chat_id)$/i.test(v.trim()))) {
             errors.push({
               severity: 'error',
               code: 'PLACEHOLDER_DESTINATION',

@@ -331,6 +331,13 @@ export async function createApiServer(
   await app.register(cookie);
   await app.register(rateLimit, {
     global: true,
+    // The browser suite proxies every independent context through one loopback IP.
+    // Give each signed-in test session its own budget, keeping the same limits.
+    ...(env.NODE_ENV === 'test' && env.DATABASE_URL === 'pglite://memory' &&
+      env.ACTIONBRIDGE_E2E === '1' && env.HOST === '127.0.0.1' ? {
+        keyGenerator: (req: import('fastify').FastifyRequest) =>
+          req.ip + ':' + (req.cookies?.ab_csrf ?? 'anonymous'),
+      } : {}),
     max: 300,
     timeWindow: '1 minute',
     errorResponseBuilder: (_request, limit) => new AppError({
