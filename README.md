@@ -1,63 +1,41 @@
 <div align="center">
 
-<img src="apps/web/app/icon.svg" width="72" alt="" />
+<img src="apps/web/app/icon.svg" width="80" alt="ActionBridge logo" />
 
 # ActionBridge
 
-**One MCP endpoint for your apps, with approval rules for each action.**
+### Your AI does the work. You approve what matters.
 
-Let Claude Code, Cursor or VS Code search GitHub issues and ask before opening a new one.
+One MCP endpoint for your apps. Reads run straight away, and changes follow the rule you set for each action.
 
 [![CI](https://github.com/Syed-Nazeer-07/actionbridge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Syed-Nazeer-07/actionbridge/actions/workflows/ci.yml)
-![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
-![Next.js](https://img.shields.io/badge/Next.js-000000?logo=nextdotjs&logoColor=white)
-![Node.js](https://img.shields.io/badge/Node.js-24-5FA04E?logo=nodedotjs&logoColor=white)
-![MCP](https://img.shields.io/badge/MCP-Streamable_HTTP-19E68C)
+![Apps](https://img.shields.io/badge/apps-29-19E68C?labelColor=0B0C0E)
+![Actions](https://img.shields.io/badge/actions-211-C8FF3D?labelColor=0B0C0E)
+![MCP](https://img.shields.io/badge/MCP-Streamable_HTTP-19E68C?labelColor=0B0C0E)
+![Status](https://img.shields.io/badge/status-early_beta-C8FF3D?labelColor=0B0C0E)
 
-[**Try the interactive demo**](https://actionbridge-app.vercel.app) · [Quick start](#quick-start) · [Documentation](#documentation)
+**[Live app](https://actionbridge-app.vercel.app)** · [Get started](#get-started) · [Integrations](#integrations) · [Self-host](#self-host) · [Docs](#documentation)
 
-</div>
-
-## Try an approval without connecting an account
-
-On the [homepage](https://actionbridge-app.vercel.app), wait for the demo request, inspect its arguments and select **Approve once** or **Deny**. The demo uses sample data and runs in the page. It sends nothing to your accounts.
-
-In a connected workspace, each client uses its own revocable token. You set a rule for each action. When a rule requires approval, the client must retry the same request after you approve it. Changing the arguments requires a fresh approval.
-
-> **Hosted beta** · The API can take about a minute to wake after inactivity. The homepage demo works while it starts. Use a test account for your first integration.
-
-## Features
-
-| | |
-| --- | --- |
-| **One endpoint** | 29 built-in apps and 211 actions behind a single MCP URL |
-| **Allow, Ask or Block** | A rule for every action, and new writes are blocked by default |
-| **Single-use approvals** | Bound to the exact arguments, expiring, and refused if replayed |
-| **Any MCP server** | Add a remote server by URL and its tools follow the same rules |
-| **Automations** | Manual, schedule, web address, GitHub or Slack triggers, with HTTP request steps |
-| **Workflow studio** | Build from 18 templates, preview steps, inspect runs and restore saved versions |
-| **Permission simulator** | Preview decisions for a token or one of six profiles without executing a tool |
-| **Activity log** | Inspect outcomes, latency and redacted records. Export filtered results |
-| **Notifications** | A Telegram or Slack message when something is waiting |
-
-## Screenshots
-
-<div align="center">
+<a href="https://actionbridge-app.vercel.app">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.png">
-  <img src="docs/images/home-light.png" alt="Home: AI clients, the request waiting for approval, and connected apps" width="900">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/landing-dark.png">
+  <img src="docs/images/landing-light.png" alt="ActionBridge homepage with a live demo asking to approve a GitHub issue" width="900">
 </picture>
+</a>
+
 </div>
 
-| Approvals | Apps |
-| :---: | :---: |
-| <img src="docs/images/approvals-dark.png" alt="Reviewing a GitHub issue before it is created" width="440"> | <img src="docs/images/apps-dark.png" alt="Connected and available apps" width="440"> |
+## Why ActionBridge
 
-| Automations |
-| :---: |
-| <img src="docs/images/automations-dark.png" alt="Saved automations and ready-made templates" width="900"> |
+An AI assistant is more useful when it can act in your apps, and riskier too. ActionBridge sits between the two, so you get the help without handing over a free hand.
 
-<sub>Screenshots use demo data.</sub>
+- **One connection.** Claude Code, Cursor, VS Code and other MCP clients reach every connected app through one URL.
+- **You decide.** Each action is set to **Allow**, **Ask** or **Block**. New write actions start blocked.
+- **Approve exactly what runs.** An approval covers those arguments only, works once and expires.
+- **Tokens stay private.** AI clients never see your app credentials.
+- **Everything is recorded.** The activity log keeps outcomes and timings, with secrets redacted.
+
+The [homepage demo](https://actionbridge-app.vercel.app) lets you approve or deny a sample request without an account.
 
 ## How it works
 
@@ -66,7 +44,7 @@ sequenceDiagram
     participant AI as AI client
     participant AB as ActionBridge
     participant You
-    participant App as App (e.g. GitHub)
+    participant App as Your app
 
     AI->>AB: List repositories
     AB->>App: Allowed, run it
@@ -75,18 +53,44 @@ sequenceDiagram
     AI->>AB: Create an issue
     AB-->>AI: Approval required
     You->>AB: Review and approve
-    AI->>AB: Same request with the approval
+    AI->>AB: Same request, with the approval
     AB->>App: Run once
     App-->>AI: Issue created
 ```
 
-## Connect your AI client
+## Features
 
-Create an account, connect an app, then create a token on the **AI clients** page. Start with a test repository. Set the rule for creating an issue to **Ask** and review the repository, title and body before approving. The **AI clients** page provides the endpoint and token for the examples below.
+| | |
+| --- | --- |
+| **Approvals** | Review the client, account, destination and arguments before a write runs |
+| **Permission profiles** | Apply a ready-made set of rules, and preview decisions before any tool runs |
+| **Custom MCP servers** | Add a remote server by URL and its tools follow the same rules |
+| **Automations** | Start on demand, on a schedule, from a web address, GitHub or Slack |
+| **Workflow studio** | 18 templates, step previews, run inspection and version history |
+| **Activity log** | Filter and export redacted records |
+| **Notifications** | A Telegram or Slack message when something is waiting |
+
+## Screenshots
+
+| Home | Approvals |
+| :---: | :---: |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.png"><img src="docs/images/home-light.png" alt="Home with a request waiting for approval" width="440"></picture> | <img src="docs/images/approvals-dark.png" alt="Reviewing a GitHub issue before it is created" width="440"> |
+| **Apps** | **Automations** |
+| <img src="docs/images/apps-dark.png" alt="Connected and available apps" width="440"> | <img src="docs/images/automations-dark.png" alt="Saved automations and the template library" width="440"> |
+
+<sub>Screenshots use demo data.</sub>
+
+## Get started
+
+1. [Create an account](https://actionbridge-app.vercel.app/register) and connect an app. Start with a test account or repository.
+2. On the **AI clients** page, create a token and copy your endpoint.
+3. Write actions start blocked, so set the ones you want to **Ask**.
+4. Add ActionBridge to your AI client.
+
+**Claude Code**
 
 ```bash
-claude mcp add --transport http actionbridge <YOUR_ENDPOINT>/mcp \
-  --header "Authorization: Bearer <YOUR_TOKEN>"
+claude mcp add --transport http actionbridge <YOUR_ENDPOINT>/mcp --header "Authorization: Bearer <YOUR_TOKEN>"
 ```
 
 <details>
@@ -122,11 +126,22 @@ claude mcp add --transport http actionbridge <YOUR_ENDPOINT>/mcp \
 
 </details>
 
-Keep files that contain a token out of version control. OAuth 2.1 sign-in is supported for clients that use it; see the [MCP guide](docs/MCP_GUIDE.md).
+Keep files that contain a token out of version control. Clients that support OAuth 2.1 can sign in instead; see the [MCP guide](docs/MCP_GUIDE.md).
 
 ## Integrations
 
-The built-in registry contains 134 read actions and 77 write or destructive actions. Available tools depend on the server configuration, connected account, client permissions and individual action rules.
+29 built-in apps with 134 read actions and 77 write or destructive actions.
+
+| Area | Apps |
+| --- | --- |
+| Code and hosting | GitHub, GitLab, Vercel, Netlify, Railway, Render, Supabase |
+| Messaging and meetings | Slack, Discord, Telegram, Microsoft Teams, Gmail, Outlook, Google Meet, Zoom |
+| Planning and projects | Linear, Jira, Trello, Asana, Todoist, Google Calendar |
+| Documents and files | Notion, Google Drive, Google Docs, Google Forms, Dropbox, Figma |
+| Media | YouTube, Spotify |
+
+<details>
+<summary><b>Actions and sign-in method for each app</b></summary>
 
 | App | Read | Write or destructive | Connection |
 | --- | ---: | ---: | --- |
@@ -160,7 +175,18 @@ The built-in registry contains 134 read actions and 77 write or destructive acti
 | Google Forms | 2 | 1 | Google sign-in |
 | Zoom | 2 | 1 | Zoom sign-in |
 
-See the [full tool reference](docs/TOOLS_REFERENCE.md) and [provider setup guide](docs/PROVIDERS_OAUTH_SETUP.md). Tests use simulated provider responses. Verify a real connection in **Apps** before relying on an integration.
+</details>
+
+Which apps you can connect depends on how the server is configured. See the [tool reference](docs/TOOLS_REFERENCE.md) and [provider setup guide](docs/PROVIDERS_OAUTH_SETUP.md).
+
+## Security
+
+- App credentials are encrypted with AES-256-GCM.
+- ActionBridge client tokens are stored only as hashes and can be revoked one at a time.
+- Approvals are bound to a hash of the exact arguments and consumed on first use.
+- Custom servers and HTTP steps require HTTPS and cannot reach private network addresses.
+
+Read the [security model and its limitations](docs/SECURITY.md). To report a problem, follow the [security policy](SECURITY.md).
 
 ## Architecture
 
@@ -177,9 +203,9 @@ flowchart LR
     Queue --> Worker
 ```
 
-**Stack:** TypeScript, Next.js, React, Tailwind CSS, Fastify, PostgreSQL, Drizzle ORM, Redis, BullMQ, the official MCP SDK, Vitest and Playwright.
+**Built with** TypeScript, Next.js, React, Tailwind CSS, Fastify, PostgreSQL, Drizzle ORM, Redis, BullMQ, the official MCP SDK, Vitest and Playwright.
 
-## Quick start
+## Self-host
 
 You need Node.js 24 and Docker.
 
@@ -190,7 +216,7 @@ cp .env.example .env
 node -e "console.log('1:' + require('node:crypto').randomBytes(32).toString('hex'))"
 ```
 
-Put the printed key in `ENCRYPTION_MASTER_KEYS` in `.env`, then:
+Put the printed key in `ENCRYPTION_MASTER_KEYS` in `.env`, then start it:
 
 ```bash
 docker compose up --build
@@ -198,18 +224,16 @@ docker compose up --build
 
 Open http://127.0.0.1:3000. To run without Docker, see [local development](docs/DEPLOYMENT.md#local-development-without-docker).
 
-## Testing
+## Development
 
 ```bash
 npm ci
-npm run build
+npm run build          # build first: packages provide each other's types
 npm run typecheck
 npm test
 npx playwright install chromium
 npm run test:e2e
 ```
-
-## Project structure
 
 ```text
 apps/
@@ -222,9 +246,18 @@ packages/
   workflows/    Automation engine
   db/           Schema and migrations
   shared/       Types, encryption and safety checks
+evals/mcp/      Tool-choice and safety evals
 tests/          Integration and browser tests
 docs/           Guides
 ```
+
+## Project status
+
+ActionBridge is in early beta.
+
+- Automated tests use simulated app responses. Test a connection in **Apps** before relying on it.
+- The project has not had an independent security assessment.
+- The hosted API runs on a free plan, so the first request after a quiet spell can take about a minute.
 
 ## Documentation
 
@@ -240,6 +273,10 @@ docs/           Guides
 | [Security](docs/SECURITY.md) | Controls and limitations |
 | [Testing](docs/TESTING.md) | What is covered |
 
-## Author
+---
 
-Built by [Syed Nazeer](https://github.com/Syed-Nazeer-07).
+<div align="center">
+
+Built by [Syed Nazeer](https://github.com/Syed-Nazeer-07)
+
+</div>
