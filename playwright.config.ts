@@ -17,6 +17,7 @@ export default defineConfig({
       timeout: 30_000,
       env: {
         NODE_ENV: 'test',
+        ACTIONBRIDGE_E2E: '1',
         HOST: '127.0.0.1',
         PORT: '4000',
         DATABASE_URL: 'pglite://memory',

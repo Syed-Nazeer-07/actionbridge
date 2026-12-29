@@ -126,6 +126,7 @@ test.describe('Phase 8 Permission Profiles & Simulator', () => {
     // 6. Re-enable live connection checks on Coding assistant -> PROVIDER_NOT_CONNECTED
     await simulator.getByLabel('Simulate permissions as').selectOption('profile:coding_assistant');
     await simulator.getByLabel('Include live app connection checks').check();
+    await expect(simulator.getByText('Subject: Coding assistant')).toBeVisible();
     await simSearch.fill('github_list_repositories');
     const notConnRow = simTable.locator('tbody tr').filter({ hasText: 'github_list_repositories' });
     await expect(notConnRow).toContainText('Blocked');

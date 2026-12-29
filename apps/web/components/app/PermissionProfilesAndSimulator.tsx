@@ -201,8 +201,12 @@ export function PermissionSimulatorPanel({
 
   const runSimulation = useCallback(
     async (nextSubject: string, nextIncludeConnections: boolean) => {
-      if (!nextSubject) return;
       abortRef.current?.abort();
+      setSimulation(null);
+      if (!nextSubject) {
+        setRunning(false);
+        return;
+      }
       const controller = new AbortController();
       abortRef.current = controller;
       setRunning(true);
@@ -334,8 +338,8 @@ export function PermissionSimulatorPanel({
               className="ws-btn ws-btn-pri"
               disabled={running || !subjectValue}
               onClick={() => {
-                setAutoRun(true);
-                void runSimulation(subjectValue, includeConnectionChecks);
+                if (autoRun) void runSimulation(subjectValue, includeConnectionChecks);
+                else setAutoRun(true);
               }}
             >
               <Play size={13} aria-hidden="true" />
