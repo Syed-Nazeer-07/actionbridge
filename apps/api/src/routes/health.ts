@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { constantTimeEqualStrings } from '@actionbridge/shared';
 import type { ApiContext } from '../context.js';
 
 // Public operational endpoints expose only explicitly selected status fields,
@@ -44,6 +45,13 @@ async function publicWorkerHealth(ctx: ApiContext) {
       restarts: 0,
     };
   }
+}
+
+// Metrics count activity across every account. A configured METRICS_TOKEN is
+// always required; without one the route is open only in development and tests.
+function mayReadMetrics(env: NodeJS.ProcessEnv, authorization: string | undefined) {
+  if (env.METRICS_TOKEN) return constantTimeEqualStrings(authorization ?? '', `Bearer ${env.METRICS_TOKEN}`);
+  return env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
 }
 
 export async function registerHealthRoutes(app: FastifyInstance, ctx: ApiContext) {
@@ -104,7 +112,8 @@ export async function registerHealthRoutes(app: FastifyInstance, ctx: ApiContext
     });
   });
 
-  app.get('/metrics', async (_request, reply) => {
+  app.get('/metrics', async (request, reply) => {
+    if (!mayReadMetrics(ctx.env, request.headers.authorization)) return reply.callNotFound();
     return reply
       .header('Cache-Control', 'no-store')
       .header('Content-Type', 'text/plain; version=0.0.4; charset=utf-8')
