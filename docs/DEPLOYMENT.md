@@ -71,12 +71,12 @@ Approval notices are set per account under **Settings** and use that account's c
 
 | Endpoint | Reports |
 | --- | --- |
-| `GET /health` | Database and queue connectivity, revision, app and tool counts |
+| `GET /health` | API, database, queue and worker status, revision and catalogue counts. Returns `503` while degraded |
 | `GET /ready` | `503` when PostgreSQL is unreachable |
 | `GET /ready/automation` | A live worker with recent scheduler and dispatcher activity |
 | `GET /metrics` | HTTP counters and gauges for tool and workflow outcomes |
 
-After a release, check both public origins against the expected commit:
+The API may listen before the worker sends its first heartbeat. Check worker readiness separately. Confirm the web deployment and backend commit match, then run the release checks against both origins.
 
 ```bash
 npm run build:backend

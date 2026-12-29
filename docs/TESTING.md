@@ -32,3 +32,9 @@ CI runs the durable-service tests against PostgreSQL 16 and Redis 7. To run them
 ## Limitations
 
 Simulated providers do not replace live consent and write checks. Automated accessibility checks do not replace manual review.
+
+## Browser test isolation
+
+Playwright starts a loopback API with a disposable in-memory database. Each signed-in browser session gets an independent request budget because all contexts otherwise share the same proxy IP. Anonymous requests still share the IP budget. Production uses the standard limiter. The suite runs without retries.
+
+The scheduled-source suite checks competing runs, missing item IDs, distinct items and approval resumption. It uses a simulated tool boundary and a real local workflow database.

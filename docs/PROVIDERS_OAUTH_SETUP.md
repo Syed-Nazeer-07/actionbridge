@@ -97,7 +97,7 @@ Create an OAuth client for delegated `User.Read` and `Mail.ReadBasic`. Set `OUTL
 
 ## 12. Token and key apps
 
-No server setup. Each user pastes their own credential on the Apps page. Grant read access only.
+Each user adds a credential on the Apps page. Start with read access. Enable write scopes only when a specific workflow requires them.
 
 | App | What to paste |
 | --- | --- |
@@ -107,3 +107,24 @@ No server setup. Each user pastes their own credential on the Apps page. Grant r
 | Linear | A personal API key |
 | Trello | `key:token`, with a read-only token |
 | Jira Cloud | `cloudId:email:scopedApiToken`, with profile and project read permissions |
+| Supabase | Personal access token for the management API |
+| Render | Account API key |
+| GitLab | Personal access token |
+| Asana | Personal access token |
+| Figma | Personal access token |
+
+## 13. Additional OAuth connections
+
+Configure each client on the API server. Register the exact callback `<API_BASE_URL>/api/oauth/<provider>/callback` using the provider ID below. Keep client secrets out of web builds. Google Docs, Meet and Forms can use the shared Google OAuth client when their dedicated credentials are absent.
+
+| App | Provider ID | Client ID variable | Secret variable |
+| --- | --- | --- | --- |
+| Google Docs | `google-docs` | `GOOGLE_DOCS_CLIENT_ID` | `GOOGLE_DOCS_CLIENT_SECRET` |
+| Spotify | `spotify` | `SPOTIFY_CLIENT_ID` | `SPOTIFY_CLIENT_SECRET` |
+| Microsoft Teams | `microsoft-teams` | `MICROSOFT_TEAMS_CLIENT_ID` | `MICROSOFT_TEAMS_CLIENT_SECRET` |
+| Google Meet | `google-meet` | `GOOGLE_MEET_CLIENT_ID` | `GOOGLE_MEET_CLIENT_SECRET` |
+| Dropbox | `dropbox` | `DROPBOX_CLIENT_ID` | `DROPBOX_CLIENT_SECRET` |
+| Google Forms | `google-forms` | `GOOGLE_FORMS_CLIENT_ID` | `GOOGLE_FORMS_CLIENT_SECRET` |
+| Zoom | `zoom` | `ZOOM_CLIENT_ID` | `ZOOM_CLIENT_SECRET` |
+
+Dropbox also supports a token connection. After configuration, use **Apps** to inspect readiness and required scopes. Complete consent, test a read on a sample account, then review the exact target and payload before authorizing any write.
