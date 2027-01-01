@@ -243,3 +243,7 @@ docs/           Guides
 ## Author
 
 Built by [Syed Nazeer](https://github.com/Syed-Nazeer-07).
+
+## Licence
+
+[MIT](LICENSE)

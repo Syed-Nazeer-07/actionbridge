@@ -185,7 +185,7 @@ export default function HomePage() {
               <p>One MCP endpoint for your apps, with your approval built in.</p>
             </div>
             <div><h2>Product</h2><a href="#platform">How it works</a><a href="#features">Features</a><a href="#integrations">Apps</a><a href="#use-cases">Automations</a></div>
-            <div><h2>Resources</h2><a href="#connect">Setup</a><a href="#questions">Questions</a><a href={`${REPOSITORY}/blob/main/docs/SECURITY.md`}>Security notes</a><a href={REPOSITORY}>GitHub</a></div>
+            <div><h2>Resources</h2><a href="#connect">Setup</a><a href="#questions">Questions</a><a href={`${REPOSITORY}/blob/main/docs/SECURITY.md`}>Security notes</a><a href={REPOSITORY}>GitHub</a><Link href="/privacy">Privacy</Link><Link href="/terms">Terms</Link></div>
             <div><h2>Account</h2><Link href="/auth?mode=signin">Sign in</Link><Link href="/auth?mode=signup">Create account</Link></div>
           </nav>
           <p className="lp-word" data-word="ActionBridge" aria-hidden="true" />
