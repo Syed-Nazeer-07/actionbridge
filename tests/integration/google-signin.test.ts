@@ -80,6 +80,15 @@ describe('Google account authentication', () => {
       expect(again.headers.get('location')).toBe(origin+'/overview');
       expect(await bundle.dbHandle.db.select().from(users).where(eq(users.googleSubject,subject))).toHaveLength(1);
       expect(await bundle.dbHandle.db.select().from(mcpEndpoints).where(eq(mcpEndpoints.userId,created!.id))).toHaveLength(1);
+      // A used-up hourly quota stops new accounts, not sign-ins to existing ones.
+      for(let taken=0;taken<100;taken++) { try { bundle.server.ctx.signups.take('all'); } catch { break; } }
+      expect((await callback(await begin())).headers.get('location')).toBe(origin+'/workflows');
+      const known={email,subject};
+      email='newcomer@example.com';subject='newcomer-subject';
+      expect((await callback(await begin())).headers.get('location')).toContain('google_error=busy');
+      expect(await bundle.dbHandle.db.select().from(users).where(eq(users.googleSubject,subject))).toHaveLength(0);
+      bundle.server.ctx.signups.clear('all');
+      ({email,subject}=known);
       // The verified Google subject, not an email match, identifies an account.
       await registerTestUser(bundle.baseUrl,{email:'password@example.com',name:'Existing',password:'Password123!'});
       email='password@example.com';subject='different-subject';

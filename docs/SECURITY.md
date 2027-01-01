@@ -6,7 +6,7 @@
 
 **Permissions.** Every call is checked against the endpoint, the token, the per-action rule, the connection's scopes and rate limits. New write actions are blocked until you allow them.
 
-**Approvals.** A gated write is bound to a hash of its exact arguments and the connected account, expires, and is consumed atomically on first use. A different argument or account, a second use or another client's token is refused. Each account can hold 50 waiting requests, of up to 256 KB of arguments each and 20 MB a day.
+**Approvals.** A gated write is bound to a hash of its exact arguments and the connected account (or saved key), expires, and is consumed atomically on first use. A different argument or account, a second use or another client's token is refused. Each account can hold 50 waiting requests, of up to 256 KB of arguments each and 20 MB a day.
 
 **Sign-in.** Passwords are hashed with scrypt. Sessions use `HttpOnly`, `SameSite=Lax` cookies, with CSRF tokens and origin checks on changes. Failed sign-ins are limited per account, and new accounts per hour, without relying on the caller's address. Google sign-in verifies the identity token, uses state and PKCE, and never links to an existing password account by email.
 

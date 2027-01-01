@@ -22,6 +22,7 @@ import { registerAccountRecoveryRoutes } from './routes/account-recovery.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerGoogleSigninRoutes } from './routes/google-signin.js';
 import { registerHealthRoutes } from './routes/health.js';
+import { AttemptLimit } from './attempt-limit.js';
 import { registerIntegrationRoutes } from './routes/integrations.js';
 import { registerMcpRoutes } from './routes/mcp.js';
 import { registerToolRoutes } from './routes/tools.js';
@@ -187,6 +188,8 @@ export async function createApiServer(
   };
 
   const ctx: ApiContext = {
+    signups: new AttemptLimit(Number(env.SIGNUP_HOURLY_LIMIT) || 100, 60 * 60_000,
+      'Too many new accounts right now. Try again later.'),
     dbHandle,
     db: dbHandle.db,
     registry,

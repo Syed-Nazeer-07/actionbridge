@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq, gt, lte, sql } from 'drizzle-orm';
+import { and, eq, gt, lte, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   actionApprovals,
@@ -32,7 +32,7 @@ import {
   type ProviderId,
 } from '@actionbridge/shared';
 import { registryFor, type RemoteFetch } from './custom-servers.js';
-import { createHttpAdapter } from './http-tool.js';
+import { createHttpAdapter, savedKeyFingerprint } from './http-tool.js';
 import { ApprovalNotices } from './approval-notices.js';
 import { InMemoryToolRateLimiter } from './rate-limiter.js';
 
@@ -48,6 +48,8 @@ export interface ExecuteToolParams {
   correlationId?: string;
   skipApprovalGate?: boolean;
   workflowWriteAuthorized?: boolean;
+  /** Internal only. What the person approved; the call is refused unless it still matches at dispatch. */
+  approvedHash?: string;
   /** Internal only. The caller must stop automatic retries past this boundary. */
   onWriteBoundary?: () => void;
 }
@@ -91,12 +93,12 @@ const MAX_APPROVAL_BYTES_PER_DAY = 20 * 1024 * 1024;
 // the approval covers every byte of the arguments, so all of them must be reviewable.
 // Arguments too large for that are refused.
 function previewForApproval(args: Record<string, unknown>): Record<string, unknown> {
-  const preview = redactSecrets(args);
-  if (Buffer.byteLength(JSON.stringify(preview)) > MAX_APPROVAL_BYTES) {
+  // Measured before redaction, which could otherwise shrink a large hidden field under the limit.
+  if (Buffer.byteLength(JSON.stringify(args)) > MAX_APPROVAL_BYTES) {
     throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 413,
       safeMessage: 'These arguments are too large to review (limit 256 KB). Send a smaller request.' });
   }
-  return preview;
+  return redactSecrets(args);
 }
 
 export class ToolExecutionEngine {
@@ -147,17 +149,39 @@ export class ToolExecutionEngine {
     const parsed = tool.inputSchema.safeParse(params.rawArguments);
     if (!parsed.success) throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Workflow approval input is invalid.'});
     const args = parsed.data as Record<string,unknown>;
-    // An approval given for one connected account must not run against another.
     const [connection] = await this.db
-      .select({ id: providerConnections.id, account: providerConnections.externalAccountId })
+      .select({ id: providerConnections.id, externalAccountId: providerConnections.externalAccountId })
       .from(providerConnections)
       .where(and(eq(providerConnections.userId, params.userId), eq(providerConnections.provider, tool.provider)))
       .limit(1);
+    const { hash } = await this.workflowApproval(params.userId, tool, args, connection);
     return {
-      argumentsHash:hashArguments({toolName:tool.name,provider:tool.provider,arguments:args,connectionId:connection?.id ?? null,account:connection?.account ?? null}),
+      argumentsHash:hash,
       preview:previewForApproval(args),
       summary:redactString(tool.summarizeAction(args)).slice(0,500),
     };
+  }
+
+  /**
+   * What an automation approval covers: the call, and the account or saved key that would send it.
+   * An approval given for one must not run with another.
+   */
+  private async workflowApproval(
+    userId: string,
+    tool: { name: string; provider: ProviderId },
+    args: Record<string, unknown>,
+    connection: { id: string; externalAccountId: string | null } | undefined,
+  ): Promise<{ hash: string; savedKey: string | null }> {
+    // The HTTP step has no account, only a key saved for the address it calls.
+    const http = tool.provider === 'http';
+    const savedKey = http && args.useKey === true ? await savedKeyFingerprint(this.db, userId, String(args.url)) : null;
+    const hash = hashArguments({
+      toolName: tool.name, provider: tool.provider, arguments: args,
+      connectionId: http ? null : connection?.id ?? null,
+      account: http ? null : connection?.externalAccountId ?? null,
+      savedKey,
+    });
+    return { hash, savedKey };
   }
 
   async executeTool(params: ExecuteToolParams): Promise<ExecuteToolResult> {
@@ -415,6 +439,17 @@ export class ToolExecutionEngine {
         });
       }
 
+      // Checked against the same connection row that supplies the credentials below.
+      let approvedKey: string | null | undefined;
+      if (params.approvedHash !== undefined) {
+        const current = await this.workflowApproval(params.userId, tool, validatedArgs, connection);
+        if (current.hash !== params.approvedHash) {
+          throw new AppError({ code: 'APPROVAL_INVALID', statusCode: 403,
+            safeMessage: 'The connected account or saved key changed after approval. No action was executed.' });
+        }
+        approvedKey = current.savedKey;
+      }
+
       // Approvals and replay records are bound to the arguments and to the connected account.
       const fingerprint = hashArguments({ argsHash, connectionId: connection.id, account: connection.externalAccountId });
 
@@ -529,13 +564,14 @@ export class ToolExecutionEngine {
             // Lock the account so parallel requests are counted one at a time.
             await tx.select({ id: users.id }).from(users).where(eq(users.id, params.userId)).for('no key update');
             const now = new Date();
+            const dayAgo = new Date(now.getTime() - 24 * 60 * 60_000);
+            const waiting = and(eq(actionApprovals.status, 'pending'), gt(actionApprovals.expiresAt, now));
+            const today = gt(actionApprovals.createdAt, dayAgo);
+            // A request can wait longer than a day, so only the byte total is limited to the last one.
             const [held] = await tx.select({
-              pending: sql<number>`count(*) filter (where ${actionApprovals.status} = 'pending' and ${actionApprovals.expiresAt} > ${now.toISOString()}::timestamptz)`.mapWith(Number),
-              bytes: sql<number>`coalesce(sum(octet_length(${actionApprovals.argumentsPreview}::text)), 0)`.mapWith(Number),
-            }).from(actionApprovals).where(and(
-              eq(actionApprovals.userId, params.userId),
-              gt(actionApprovals.createdAt, new Date(now.getTime() - 24 * 60 * 60_000)),
-            ));
+              pending: sql<number>`count(*) filter (where ${waiting})`.mapWith(Number),
+              bytes: sql<number>`coalesce(sum(octet_length(${actionApprovals.argumentsPreview}::text)) filter (where ${today}), 0)`.mapWith(Number),
+            }).from(actionApprovals).where(and(eq(actionApprovals.userId, params.userId), or(today, waiting)));
             if ((held?.pending ?? 0) >= MAX_PENDING_APPROVALS) {
               throw new AppError({ code: 'RATE_LIMITED', statusCode: 429,
                 safeMessage: `${MAX_PENDING_APPROVALS} requests are already waiting for approval. Decide some of them, or wait for them to expire.` });
@@ -665,6 +701,7 @@ export class ToolExecutionEngine {
         fetchImpl: this.fetchImpl,
         correlationId,
         env: this.env,
+        ...(approvedKey === undefined ? {} : { approvedKey }),
       });
 
       if (keyHash) {

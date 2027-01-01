@@ -519,6 +519,7 @@ export class WorkflowEngine {
               break;
             }
           }
+          let approvedHash: string | undefined;
           if (step.requireRunApproval === true) {
             if (step.allowAutomatedWrite === true) throw new AppError({code:'FORBIDDEN',statusCode:403,safeMessage:'Conflicting workflow write approval modes.'});
             const approval = await this.toolEngine.prepareWorkflowApproval({userId:workflow.userId,toolName,expectedProvider:provider,rawArguments:resolvedInput});
@@ -537,6 +538,7 @@ export class WorkflowEngine {
               }).where(and(eq(workflowStepRuns.id,priorStep.id),eq(workflowStepRuns.status,'approval_granted'),gt(workflowStepRuns.approvalExpiresAt,new Date()))).returning({id:workflowStepRuns.id});
               if (!consumed) throw new AppError({code:'APPROVAL_INVALID',statusCode:403,safeMessage:'Workflow approval was already consumed or expired.'});
               approvedWriteStarted = true;
+              approvedHash = approval.argumentsHash;
             } else {
               // This transaction freezes the exact preview and marks the durable
               // run waiting. No provider request is made before it commits.
@@ -571,6 +573,7 @@ export class WorkflowEngine {
             workflowRunId: run.id,
             onWriteBoundary: () => { writeMayHaveExecuted = true; },
             workflowWriteAuthorized: step.allowAutomatedWrite === true || approvedWriteStarted,
+            approvedHash,
           });
 
           await refreshClaim();
@@ -592,7 +595,9 @@ export class WorkflowEngine {
         } catch (err) {
           const message = err instanceof AppError ? err.safeMessage : err instanceof Error ? err.message : String(err);
           const retryable = err instanceof AppError ? err.retryable : true;
-          const review = approvedWriteStarted || writeMayHaveExecuted;
+          // A refused approval means nothing was sent, so there is no outcome to verify.
+          const refused = err instanceof AppError && err.code === 'APPROVAL_INVALID';
+          const review = !refused && (approvedWriteStarted || writeMayHaveExecuted);
           const canRetry = !review && retryable && nextAttempt < maxAttempts;
 
           await this.upsertStepRun({

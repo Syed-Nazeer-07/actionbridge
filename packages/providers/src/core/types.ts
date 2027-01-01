@@ -70,6 +70,8 @@ export interface ToolExecutionContext {
   fetchImpl: typeof fetch;
   correlationId: string;
   env: NodeJS.ProcessEnv;
+  /** Set for an approved HTTP step: the saved key that was approved. */
+  approvedKey?: string | null;
 }
 
 export interface ToolDefinition<TInput extends z.ZodType = z.ZodType, TOutput = unknown> {

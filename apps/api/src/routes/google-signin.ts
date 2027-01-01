@@ -104,6 +104,11 @@ export async function registerGoogleSigninRoutes(app:FastifyInstance,ctx:ApiCont
       // password accounts are not linked or taken over automatically.
       let [user]=await ctx.db.select({id:users.id}).from(users).where(eq(users.googleSubject,profile.sub)).limit(1);
       if(!user) {
+        // Signing in to an existing account does not count; only a new one does.
+        const [taken]=await ctx.db.select({id:users.id}).from(users).where(eq(users.email,email)).limit(1);
+        if(!taken) {
+          try { ctx.signups.take('all'); } catch { return failure('busy'); }
+        }
         const result=await ctx.db.transaction(async tx=>{
           const [existing]=await tx.select({id:users.id}).from(users).where(eq(users.email,email)).limit(1);
           if(existing) return null;

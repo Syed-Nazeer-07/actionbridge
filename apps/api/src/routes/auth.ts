@@ -56,8 +56,6 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext) 
   // The per-address limits below cannot be relied on alone, so these do not use the address.
   const logins = new AttemptLimit(10, 15 * 60_000, 'Too many sign-in attempts for this account. Try again in a few minutes.');
   const deletions = new AttemptLimit(10, 15 * 60_000, 'Too many attempts. Try again in a few minutes.');
-  const signups = new AttemptLimit(Number(ctx.env.SIGNUP_HOURLY_LIMIT) || 100, 60 * 60_000,
-    'Too many new accounts right now. Try again later.');
 
   app.post(
     '/api/auth/register',
@@ -78,7 +76,7 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext) 
       }
 
       const email = parsed.data.email.trim().toLowerCase();
-      signups.take('all');
+      ctx.signups.take('all');
       const passwordHash = await hashPassword(parsed.data.password);
       // Account, default gateway, policy rows and session are one transaction.
       // Unique email conflicts are handled by the database, including races.

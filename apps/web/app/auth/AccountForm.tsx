@@ -48,7 +48,7 @@ export function AccountForm({ initialQuery }: { initialQuery: AuthQuery }) {
   const [canReset,setCanReset] = useState(false);
   useEffect(()=>{let active=true;apiFetch<{enabled:boolean}>('/api/auth/email').then(value=>{if(active)setCanReset(value.enabled)}).catch(()=>{});return()=>{active=false}},[]);
   const googleError = query.googleError;
-  const googleMessages: Record<string,string> = {expired:'Google sign-in expired. Please try again.',cancelled:'Google sign-in was cancelled.',account_exists:'An account with this email already exists. Sign in using your password.',failed:'Google sign-in could not be completed. Please try again.'};
+  const googleMessages: Record<string,string> = {expired:'Google sign-in expired. Please try again.',cancelled:'Google sign-in was cancelled.',account_exists:'An account with this email already exists. Sign in using your password.',failed:'Google sign-in could not be completed. Please try again.',busy:'Too many new accounts right now. Try again later.'};
   const pending = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const priorMode = useRef(signup);
