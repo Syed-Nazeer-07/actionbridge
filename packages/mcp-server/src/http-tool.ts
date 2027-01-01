@@ -43,6 +43,14 @@ export async function listHttpKeys(db: AppDatabase, userId: string): Promise<Htt
   });
 }
 
+/** Changes whenever the key for this address is saved again; null when there is none. */
+export async function savedKeyFingerprint(db: AppDatabase, userId: string, url: string): Promise<string | null> {
+  const [row] = await db.select({ token: providerConnections.encryptedAccessToken }).from(providerConnections)
+    .where(and(eq(providerConnections.userId, userId), eq(providerConnections.provider, keyProvider(new URL(url).host) as `mcp-${string}`)))
+    .limit(1);
+  return row?.token ? hashToken(row.token) : null;
+}
+
 export async function saveHttpKey(
   db: AppDatabase,
   keyring: KeyringConfig,
@@ -118,6 +126,9 @@ export function createHttpAdapter(db: AppDatabase, keyring: KeyringConfig, remot
         )).limit(1);
         if (!row?.encryptedAccessToken) {
           throw new AppError({ code: 'CONNECTION_NOT_READY', statusCode: 400, safeMessage: `No saved key for ${url.host}. Add one in the automation step.` });
+        }
+        if (context.approvedKey !== undefined && hashToken(row.encryptedAccessToken) !== context.approvedKey) {
+          throw new AppError({ code: 'APPROVAL_INVALID', statusCode: 403, safeMessage: `The saved key for ${url.host} changed after approval.` });
         }
         secret = decryptSecret(row.encryptedAccessToken, buildConnectionAad(context.userId, row.provider), keyring);
         headers[(row.metadata as unknown as KeyMetadata).header.toLowerCase()] = secret;

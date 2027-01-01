@@ -22,6 +22,7 @@ import { registerAccountRecoveryRoutes } from './routes/account-recovery.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerGoogleSigninRoutes } from './routes/google-signin.js';
 import { registerHealthRoutes } from './routes/health.js';
+import { AttemptLimit } from './attempt-limit.js';
 import { registerIntegrationRoutes } from './routes/integrations.js';
 import { registerMcpRoutes } from './routes/mcp.js';
 import { registerToolRoutes } from './routes/tools.js';
@@ -187,6 +188,8 @@ export async function createApiServer(
   };
 
   const ctx: ApiContext = {
+    signups: new AttemptLimit(Number(env.SIGNUP_HOURLY_LIMIT) || 100, 60 * 60_000,
+      'Too many new accounts right now. Try again later.'),
     dbHandle,
     db: dbHandle.db,
     registry,
@@ -244,7 +247,11 @@ export async function createApiServer(
     trustProxy: true,
     bodyLimit: 4 * 1024 * 1024,
     logger: {
-      serializers: { req(request: { method?:string; url?:string }) { return { method:request.method, url:redactHookUrl(request.url) }; } },
+      serializers: { req(request: { method?:string; url?:string; headers?: Record<string, unknown> }) {
+        // A count only, never the addresses: it shows how many proxies sit in front of this service.
+        const forwarded = request.headers?.['x-forwarded-for'];
+        return { method:request.method, url:redactHookUrl(request.url), forwardedHops: typeof forwarded === 'string' ? forwarded.split(',').length : 0 };
+      } },
       level: options.loggerLevel ?? env.LOG_LEVEL ?? (env.NODE_ENV === 'test' ? 'silent' : 'info'),
       redact: {
         paths: [

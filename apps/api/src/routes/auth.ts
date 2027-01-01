@@ -27,6 +27,7 @@ import {
   verifyBrowserOrigin,
 } from '../auth.js';
 import type { ApiContext } from '../context.js';
+import { AttemptLimit } from '../attempt-limit.js';
 import { emailSender, verificationEmail } from '../account-email.js';
 
 const registerSchema = z.object({
@@ -52,6 +53,9 @@ const deleteAccountSchema = z.object({
 
 export async function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext) {
   const allowedOrigins = getAllowedOrigins(ctx.env);
+  // The per-address limits below cannot be relied on alone, so these do not use the address.
+  const logins = new AttemptLimit(10, 15 * 60_000, 'Too many sign-in attempts for this account. Try again in a few minutes.');
+  const deletions = new AttemptLimit(10, 15 * 60_000, 'Too many attempts. Try again in a few minutes.');
 
   app.post(
     '/api/auth/register',
@@ -72,6 +76,7 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext) 
       }
 
       const email = parsed.data.email.trim().toLowerCase();
+      ctx.signups.take('all');
       const passwordHash = await hashPassword(parsed.data.password);
       // Account, default gateway, policy rows and session are one transaction.
       // Unique email conflicts are handled by the database, including races.
@@ -137,6 +142,7 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext) 
       }
 
       const email = parsed.data.email.trim().toLowerCase();
+      logins.take(email);
       const [user] = await ctx.db
         .select()
         .from(users)
@@ -152,6 +158,7 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext) 
           safeMessage: 'Invalid email or password.',
         });
       }
+      logins.clear(email);
 
       const session = await createUserSession(ctx.db, user.id, request, ctx.env);
       setAuthCookies(reply, session.rawToken, session.csrfToken, session.expiresAt, ctx.env);
@@ -293,6 +300,7 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: ApiContext) 
       .limit(1);
 
     const [currentSession] = await ctx.db.select({createdAt:sessions.createdAt}).from(sessions).where(eq(sessions.id,auth.session.id)).limit(1);
+    deletions.take(auth.user.id);
     const valid = user?.googleSubject && user.passwordHash === 'google-only'
       ? parsed.data.confirmGoogleDeletion === true && !!currentSession && Date.now()-currentSession.createdAt.getTime() < 5*60*1000
       : !!user && !!parsed.data.password && await verifyPassword(parsed.data.password,user.passwordHash);

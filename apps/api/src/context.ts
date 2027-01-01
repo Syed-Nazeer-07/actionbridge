@@ -4,6 +4,7 @@ import type { ProviderRegistry, TokenManager } from '@actionbridge/providers';
 import type { KeyringConfig } from '@actionbridge/shared';
 import type { WorkflowEngine } from '@actionbridge/workflows';
 import type { MetricsCollector } from './metrics.js';
+import type { AttemptLimit } from './attempt-limit.js';
 
 export interface QueueCheckResult {
   driver: 'redis' | 'memory';
@@ -31,6 +32,8 @@ export interface ApiContext {
   toolEngine: ToolExecutionEngine;
   workflowEngine: WorkflowEngine;
   metrics: MetricsCollector;
+  /** New accounts per hour, however they are created. */
+  signups: AttemptLimit;
   fetchImpl: typeof fetch;
   /** Set only by tests; unset means the guarded public-HTTPS fetch. */
   remoteFetch?: typeof fetch;
