@@ -32,6 +32,11 @@ test('automated WCAG A/AA checks across the public site and authenticated worksp
     await expect(page.getByText(/not set up on this server|Open this page from the link/)).toBeVisible();
     await assertAccessible(page,heading);
   }
+  for (const [path, heading] of [['/privacy','Privacy policy'],['/terms','Terms of use']] as const) {
+    await page.goto(path);
+    await expect(page.getByRole('heading',{level:1,name:heading})).toBeVisible();
+    await assertAccessible(page,heading);
+  }
   await page.goto('/auth?mode=signup');
   await assertAccessible(page,'Sign up');
   await page.locator('#reg-name').fill('Accessibility Tester');

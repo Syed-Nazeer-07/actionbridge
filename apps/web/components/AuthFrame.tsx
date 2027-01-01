@@ -32,7 +32,7 @@ export function AuthFrame({ children, mode = 'signin' }: { children: React.React
           </aside>
         </div>
       </main>
-      <footer className="ab-container ab-account-footer"><span>ActionBridge</span><Link href="/#security">Security</Link></footer>
+      <footer className="ab-container ab-account-footer"><span className="ab-account-legal">By using ActionBridge you agree to the <Link href="/terms">terms of use</Link> and the <Link href="/privacy">privacy policy</Link>.</span><Link href="/#security">Security</Link></footer>
     </div>
   );
 }

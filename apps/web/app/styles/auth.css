@@ -10,7 +10,7 @@
 @media (min-width: 900px) { .ab-account-card { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 660px; } }
 .ab-account-content { min-width: 0; width: 100%; max-width: 440px; margin-inline: auto; padding: 1.5rem; align-self: center; }
 @media (min-width: 640px) { .ab-account-content { padding: 1.75rem 2rem; } }
-.ab-account-footer { display: flex; justify-content: space-between; padding-block: .9rem; font-size: .8rem; color: var(--ab-muted-text); }
+.ab-account-footer { display: flex; flex-wrap: wrap; gap: .25rem 1rem; justify-content: space-between; padding-block: .9rem; font-size: .8rem; color: var(--ab-muted-text); }
 
 .ab-account-art { display: none; flex-direction: column; justify-content: center; padding: 3.5rem; border-left: 1px solid var(--ab-border); background: radial-gradient(color-mix(in srgb, var(--ab-text) 17%, transparent) 1px, transparent 1.6px) 0 0 / 22px 22px, radial-gradient(70% 50% at 0% 0%, color-mix(in srgb, var(--ab-a) 30%, transparent), transparent 70%), radial-gradient(80% 55% at 100% 40%, color-mix(in srgb, var(--ab-a2) 24%, transparent), transparent 70%), radial-gradient(90% 60% at 30% 110%, color-mix(in srgb, var(--ab-a) 26%, transparent), transparent 70%), var(--ab-canvas); }
 @media (min-width: 900px) { .ab-account-art { display: flex; } }
@@ -53,3 +53,14 @@
 @keyframes ab-spin { to { transform: rotate(360deg); } }
 .ab-account-hint a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .ab-account-content > .ab-account-hint, .ab-account-content > .ab-account-submit, .ab-account-content > .ab-account-form { margin-top: 1rem; }
+
+/* Privacy and terms */
+.ab-account-links { display: inline-flex; gap: 1rem; }
+.ab-account-legal a, .ab-legal a { text-decoration: underline; text-underline-offset: 2px; }
+.ab-legal { flex: 1; width: 100%; max-width: 46rem; padding-block: 1.5rem 3rem; line-height: 1.65; overflow-wrap: anywhere; }
+.ab-legal h1, .ab-legal h2 { font-family: var(--font-bricolage), system-ui, sans-serif; font-weight: 700; letter-spacing: -.02em; line-height: 1.2; }
+.ab-legal h1 { font-size: 2.1rem; }
+.ab-legal h2 { margin-top: 2rem; font-size: 1.25rem; }
+.ab-legal p, .ab-legal ul { margin-top: .75rem; }
+.ab-legal ul { display: grid; gap: .4rem; padding-left: 1.25rem; list-style: disc; }
+.ab-legal-updated { font-size: .85rem; color: var(--ab-muted-text); }
