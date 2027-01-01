@@ -521,7 +521,7 @@ export class WorkflowEngine {
           }
           if (step.requireRunApproval === true) {
             if (step.allowAutomatedWrite === true) throw new AppError({code:'FORBIDDEN',statusCode:403,safeMessage:'Conflicting workflow write approval modes.'});
-            const approval = this.toolEngine.prepareWorkflowApproval({toolName,expectedProvider:provider,rawArguments:resolvedInput});
+            const approval = await this.toolEngine.prepareWorkflowApproval({userId:workflow.userId,toolName,expectedProvider:provider,rawArguments:resolvedInput});
             if (priorStep?.approvalConsumedAt) {
               approvedWriteStarted = true;
               throw new AppError({code:'IDEMPOTENCY_CONFLICT',statusCode:409,safeMessage:'A previously consumed approval cannot be replayed.'});

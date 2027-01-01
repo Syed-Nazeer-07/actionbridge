@@ -91,7 +91,7 @@ The script's addresses are set at the top of the file.
 
 **Sleeping hosts.** A free Render service sleeps when idle, delaying requests and scheduled runs. A free Supabase project can also pause. Neither comes with an uptime guarantee.
 
-**Cleanup.** The worker removes expired sessions, OAuth states and replay records shortly after start and then daily. Set `RETENTION_CLEANUP=off` to run `scripts/retention.mjs` by hand; without `--apply` it only counts.
+**Cleanup.** The worker removes expired sessions, OAuth states and replay records shortly after start and then daily. It also permanently deletes activity records and approvals older than `ACTIVITY_RETENTION_DAYS` (default 90; `0` keeps them). Set `RETENTION_CLEANUP=off` to run `scripts/retention.mjs` by hand; without `--apply` it only counts.
 
 **Backup and restore.** Take encrypted PostgreSQL custom-format backups and keep the matching encryption key versions separately. Restore into an isolated database with workers stopped and a fresh Redis namespace.
 

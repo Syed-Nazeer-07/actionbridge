@@ -32,8 +32,8 @@ describe('approval preview', () => {
       expect(approval?.argumentsPreview).toEqual({ ...args, body: expected });
 
       // Automations freeze their own preview before pausing.
-      const paused = engine.prepareWorkflowApproval({
-        toolName: 'github_create_issue', expectedProvider: 'github', rawArguments: args,
+      const paused = await engine.prepareWorkflowApproval({
+        userId: user.userId, toolName: 'github_create_issue', expectedProvider: 'github', rawArguments: args,
       });
       expect(paused.preview).toEqual({ ...args, body: expected });
     } finally {

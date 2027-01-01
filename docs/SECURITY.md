@@ -6,9 +6,9 @@
 
 **Permissions.** Every call is checked against the endpoint, the token, the per-action rule, the connection's scopes and rate limits. New write actions are blocked until you allow them.
 
-**Approvals.** A gated write is bound to a hash of its exact arguments, expires, and is consumed atomically on first use. A different argument, a second use or another client's token is refused.
+**Approvals.** A gated write is bound to a hash of its exact arguments and the connected account, expires, and is consumed atomically on first use. A different argument or account, a second use or another client's token is refused. Each account can hold 50 waiting requests, of up to 256 KB of arguments each and 20 MB a day.
 
-**Sign-in.** Passwords are hashed with scrypt. Sessions use `HttpOnly`, `SameSite=Lax` cookies, with CSRF tokens and origin checks on changes. Google sign-in verifies the identity token, uses state and PKCE, and never links to an existing password account by email.
+**Sign-in.** Passwords are hashed with scrypt. Sessions use `HttpOnly`, `SameSite=Lax` cookies, with CSRF tokens and origin checks on changes. Failed sign-ins are limited per account, and new accounts per hour, without relying on the caller's address. Google sign-in verifies the identity token, uses state and PKCE, and never links to an existing password account by email.
 
 **OAuth.** PKCE (`S256`), single-use state and codes, validated redirect URIs and single-flight token refresh.
 
@@ -21,7 +21,8 @@
 ## Limitations
 
 - Rate limits are held in memory per process. Multiple API replicas need a shared store.
-- Behind a reverse proxy, IP-based limits depend on a correctly trusted ingress chain.
+- Behind a reverse proxy, IP-based limits depend on a correctly trusted ingress chain. The service trusts `X-Forwarded-For`, so a direct caller can choose the address those limits see.
+- Anyone can use up an account's sign-in attempts, or the hourly sign-up allowance, and block it for that window.
 - A request already sent to a provider cannot be recalled by revoking a token or approval.
 - External writes are not guaranteed to happen exactly once. Uncertain outcomes are held for review.
 - Google classes some YouTube, Calendar and Gmail scopes as sensitive or restricted, and requires app verification for public users.

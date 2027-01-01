@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq, gt, lte } from 'drizzle-orm';
+import { and, eq, gt, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   actionApprovals,
@@ -9,6 +9,7 @@ import {
   mcpAccessTokens,
   providerConnections,
   toolPolicies,
+  users,
   type AppDatabase,
 } from '@actionbridge/db';
 import {
@@ -81,10 +82,21 @@ function summarizeForLog(value: unknown, maxBytes = 8192): Record<string, unknow
   }
 }
 
+// Approvals are stored with their full arguments, so each account gets a bounded share.
+const MAX_APPROVAL_BYTES = 256 * 1024;
+const MAX_PENDING_APPROVALS = 50;
+const MAX_APPROVAL_BYTES_PER_DAY = 20 * 1024 * 1024;
+
 // What a person approves. Secrets are hidden, but unlike a log entry it is never cut short:
 // the approval covers every byte of the arguments, so all of them must be reviewable.
+// Arguments too large for that are refused.
 function previewForApproval(args: Record<string, unknown>): Record<string, unknown> {
-  return redactSecrets(args);
+  const preview = redactSecrets(args);
+  if (Buffer.byteLength(JSON.stringify(preview)) > MAX_APPROVAL_BYTES) {
+    throw new AppError({ code: 'VALIDATION_ERROR', statusCode: 413,
+      safeMessage: 'These arguments are too large to review (limit 256 KB). Send a smaller request.' });
+  }
+  return preview;
 }
 
 export class ToolExecutionEngine {
@@ -125,9 +137,9 @@ export class ToolExecutionEngine {
   }
 
   // Side-effect-free, schema-validated preview for a persisted workflow write gate.
-  prepareWorkflowApproval(params: {toolName:string;expectedProvider:ProviderId;rawArguments:Record<string,unknown>}): {
+  async prepareWorkflowApproval(params: {userId:string;toolName:string;expectedProvider:ProviderId;rawArguments:Record<string,unknown>}): Promise<{
     argumentsHash:string;preview:Record<string,unknown>;summary:string;
-  } {
+  }> {
     const tool = this.workflowRegistry.getTool(params.toolName);
     if (!tool || tool.provider !== params.expectedProvider || tool.actionType !== 'write') {
       throw new AppError({code:'FORBIDDEN',statusCode:403,safeMessage:'Only registered non-destructive writes can use run approval.'});
@@ -135,8 +147,14 @@ export class ToolExecutionEngine {
     const parsed = tool.inputSchema.safeParse(params.rawArguments);
     if (!parsed.success) throw new AppError({code:'VALIDATION_ERROR',statusCode:400,safeMessage:'Workflow approval input is invalid.'});
     const args = parsed.data as Record<string,unknown>;
+    // An approval given for one connected account must not run against another.
+    const [connection] = await this.db
+      .select({ id: providerConnections.id, account: providerConnections.externalAccountId })
+      .from(providerConnections)
+      .where(and(eq(providerConnections.userId, params.userId), eq(providerConnections.provider, tool.provider)))
+      .limit(1);
     return {
-      argumentsHash:hashArguments({toolName:tool.name,provider:tool.provider,arguments:args}),
+      argumentsHash:hashArguments({toolName:tool.name,provider:tool.provider,arguments:args,connectionId:connection?.id ?? null,account:connection?.account ?? null}),
       preview:previewForApproval(args),
       summary:redactString(tool.summarizeAction(args)).slice(0,500),
     };
@@ -397,6 +415,9 @@ export class ToolExecutionEngine {
         });
       }
 
+      // Approvals and replay records are bound to the arguments and to the connected account.
+      const fingerprint = hashArguments({ argsHash, connectionId: connection.id, account: connection.externalAccountId });
+
       // Workflow consent is explicit, attached to the saved step, and never permits destructive tools.
       const testBypass = this.env.NODE_ENV === 'test' && params.skipApprovalGate === true;
       const workflowAuthorized = params.source === 'workflow' && !!params.workflowRunId &&
@@ -446,12 +467,12 @@ export class ToolExecutionEngine {
             });
           }
 
-          if (existingApproval.argumentsHash !== argsHash) {
+          if (existingApproval.argumentsHash !== fingerprint) {
             throw new AppError({
               code: 'APPROVAL_INVALID',
               statusCode: 403,
               safeMessage:
-                'Approval arguments mismatch: exact arguments must match the approved action.',
+                'Approval arguments mismatch: exact arguments and the same connected account must match the approved action.',
             });
           }
 
@@ -502,23 +523,45 @@ export class ToolExecutionEngine {
           const expiresAt = new Date(Date.now() + ttlMinutes * 60_000);
           const summary = tool.summarizeAction(validatedArgs);
 
-          const [createdApproval] = await this.db
-            .insert(actionApprovals)
-            .values({
-              userId: params.userId,
-              endpointId: endpoint?.id ?? null,
-              provider: tool.provider,
-              toolName: tool.name,
-              riskLevel: tool.actionType,
-              argumentsHash: argsHash,
-              argumentsPreview: previewForApproval(validatedArgs),
-              summary,
-              status: 'pending',
-              requestedBySource: params.source,
-              mcpTokenId: params.mcpTokenId ?? null,
-              expiresAt,
-            })
-            .returning({ id: actionApprovals.id, expiresAt: actionApprovals.expiresAt });
+          const argumentsPreview = previewForApproval(validatedArgs);
+
+          const [createdApproval] = await this.db.transaction(async (tx) => {
+            // Lock the account so parallel requests are counted one at a time.
+            await tx.select({ id: users.id }).from(users).where(eq(users.id, params.userId)).for('no key update');
+            const now = new Date();
+            const [held] = await tx.select({
+              pending: sql<number>`count(*) filter (where ${actionApprovals.status} = 'pending' and ${actionApprovals.expiresAt} > ${now.toISOString()}::timestamptz)`.mapWith(Number),
+              bytes: sql<number>`coalesce(sum(octet_length(${actionApprovals.argumentsPreview}::text)), 0)`.mapWith(Number),
+            }).from(actionApprovals).where(and(
+              eq(actionApprovals.userId, params.userId),
+              gt(actionApprovals.createdAt, new Date(now.getTime() - 24 * 60 * 60_000)),
+            ));
+            if ((held?.pending ?? 0) >= MAX_PENDING_APPROVALS) {
+              throw new AppError({ code: 'RATE_LIMITED', statusCode: 429,
+                safeMessage: `${MAX_PENDING_APPROVALS} requests are already waiting for approval. Decide some of them, or wait for them to expire.` });
+            }
+            if ((held?.bytes ?? 0) + Buffer.byteLength(JSON.stringify(argumentsPreview)) > MAX_APPROVAL_BYTES_PER_DAY) {
+              throw new AppError({ code: 'RATE_LIMITED', statusCode: 429,
+                safeMessage: 'This account has reached its daily limit for approval data. Try again tomorrow.' });
+            }
+            return tx
+              .insert(actionApprovals)
+              .values({
+                userId: params.userId,
+                endpointId: endpoint?.id ?? null,
+                provider: tool.provider,
+                toolName: tool.name,
+                riskLevel: tool.actionType,
+                argumentsHash: fingerprint,
+                argumentsPreview,
+                summary,
+                status: 'pending',
+                requestedBySource: params.source,
+                mcpTokenId: params.mcpTokenId ?? null,
+                expiresAt,
+              })
+              .returning({ id: actionApprovals.id, expiresAt: actionApprovals.expiresAt });
+          });
 
           await writeLog({
             status: 'approval_required',
@@ -551,7 +594,6 @@ export class ToolExecutionEngine {
       // Check permissions and approvals before any replay. Preserve legacy successful
       // rows, but bind new results to the connection as well as the arguments.
       const mutation = tool.actionType !== 'read';
-      const fingerprint = hashArguments({ argsHash, connectionId: connection.id, account: connection.externalAccountId });
       const keyHash = idempotencyKeyRaw ? hashToken(idempotencyKeyRaw) : undefined;
       const key = { userId: params.userId, toolName: tool.name, keyHash: keyHash ?? '' };
       const keys = idempotencyKeys;
